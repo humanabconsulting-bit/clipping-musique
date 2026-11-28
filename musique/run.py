@@ -153,10 +153,15 @@ def etape_recherche(params: dict) -> None:
     if not choisis:
         log(f"Aucun passage de {dmin:.0f}–{dmax:.0f} s trouvé (morceau trop court ?)", "erreur")
         etat["erreurs"] += 1
+    # NUMÉRO DE SÉRIE (règle permanente) : chaque vidéo fabriquée reçoit son propre numéro M0001, M0002…,
+    # jamais réutilisé, même si on refait le même passage (l'ancienne version n'est jamais écrasée)
+    numero = max([int(str(x.get("code", "M0"))[1:] or 0) for x in lire(CLIPS, [])] + [0])
     for k, p in enumerate(choisis):
-        cid = f"{fiche['cle']}_{slug(params.get('titre') or source.stem)}_{int(p['debut'])}"
+        numero += 1
+        code = f"{PREFIXE_CODE}{numero:04d}"
+        cid = code
         etat["candidats"].append({
-            "id": cid, "artiste": fiche["cle"], "artiste_nom": fiche["nom"], "titre_son": params.get("titre", ""),
+            "id": cid, "code": code, "artiste": fiche["cle"], "artiste_nom": fiche["nom"], "titre_son": params.get("titre", ""),
             "mode": mode, "source": params.get("source") or ("demo" if params.get("demo") else source.name),
             "source_fichier": str(source), "debut": p["debut"], "fin": p["fin"],
             "duree": round(p["fin"] - p["debut"], 2), "score": p["score"], "type": p["type"],
@@ -295,13 +300,13 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
     else:
         # style des paroles par mode (réglage styles_paroles) : karaoké jaune en bas, ou « deux couleurs » au milieu
         c["style_paroles"] = style
-        couleurs = (cfg.get("couleurs_neon") or ["#FFFFFF", "#1FE5E0"]) if style == "neon" else \
+        couleurs = (cfg.get("couleurs_neon") or ["#FFFFFF", "#81D8D0"]) if style == "neon" else \
             (cfg.get("couleurs_paroles") or ["#FFFFFF", "#33B5FF", "#0B3D91"])
         ass = texte.fichier_ass(d / "texte.ass", duree, c["accroche"], _credit_video(cfg, fiche), mots,
                                 style_paroles=style, couleurs=tuple(couleurs),
                                 y_credit=(1920 - 320 - 60) if style == "neon" else None)
 
-    fichier = d / f"{c['artiste']}_{slug(c['titre_son'] or 'son', 16)}_{int(c['debut'])}.mp4"
+    fichier = d / f"{c['code']}_{c['artiste']}_{slug(c['titre_son'] or 'son', 16)}.mp4"
     if c["mode"] in ("clip", "video"):
         traj = None
         try:
@@ -445,8 +450,9 @@ def etape_sauvegarde() -> None:
     statut = "approuve" if cfg.get("auto_approuver") else "en_attente"
     numero = max([int(str(x.get("code", "M0"))[1:] or 0) for x in clips] + [0])
     for c in etat["prets"]:
-        numero += 1
-        c["code"] = f"{PREFIXE_CODE}{numero:04d}"
+        if not c.get("code") or any(x.get("code") == c["code"] and x["id"] != c["id"] for x in clips):
+            numero += 1
+            c["code"] = f"{PREFIXE_CODE}{numero:04d}"
         c["statut"] = statut
         c["traite_le"] = maintenant()
         for k in ("chemin", "source_fichier"):

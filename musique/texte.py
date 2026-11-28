@@ -153,17 +153,18 @@ def _neon(mots: list[dict], duree: float, couleurs: tuple, y: int) -> list[str]:
         texte_mot = b["mot"]
         if b["petit"]:
             texte_mot = f"{{\\fs{int(taille * 0.42)}}}{b['petit']}\\N{{\\fs{taille}}}{b['mot']}"
-        apparition = "\\fscx118\\fscy118\\t(0,90,\\fscx100\\fscy100)"
+        apparition = "\\fscx107\\fscy107\\t(0,80,\\fscx100\\fscy100)"
         debut_t, fin_t = _t(max(b["debut"], 0)), _t(fin)
-        # 4 couches : ombre douce (lisibilité sur fond clair), halo large discret, halo serré, lettres nettes
-        pos = f"\\an5\\pos(540,{y})\\fs{taille}"
-        ev.append(f"Dialogue: 2,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c&H000000&\\3c&H000000&\\bord10\\blur18"
-                  f"\\alpha&H90&{apparition}}}{texte_mot}")
-        ev.append(f"Dialogue: 3,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c{couleur}\\3c{couleur}\\bord7\\blur16"
-                  f"\\alpha&HB0&{apparition}}}{texte_mot}")
-        ev.append(f"Dialogue: 4,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c{couleur}\\3c{couleur}\\bord2.5\\blur4"
-                  f"\\alpha&H60&{apparition}}}{texte_mot}")
-        ev.append(f"Dialogue: 5,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c{couleur}\\bord0\\shad0\\blur0.4"
+        # Rendu « HD » : lettres parfaitement nettes (aucun flou, aucun contour), léger espacement des lettres,
+        # profondeur par une ombre douce, et pour la couleur de marque un halo discret qui ne bave pas sur les bords.
+        espace = max(1, round(taille * 0.025))
+        pos = f"\\an5\\pos(540,{y})\\fs{taille}\\fsp{espace}"
+        ev.append(f"Dialogue: 2,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c&H000000&\\3c&H000000&\\bord8\\blur14"
+                  f"\\alpha&HA8&{apparition}}}{texte_mot}")
+        if couleur != c1:
+            ev.append(f"Dialogue: 3,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c{couleur}\\3c{couleur}\\bord5\\blur13"
+                      f"\\alpha&HC8&{apparition}}}{texte_mot}")
+        ev.append(f"Dialogue: 5,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c{couleur}\\bord0\\shad0\\blur0"
                   f"{apparition}}}{texte_mot}")
     return ev
 

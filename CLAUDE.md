@@ -1,5 +1,16 @@
 # Clipping Musique — règles pour Claude
 
+## RÈGLES PERMANENTES (28/11, demandées par le propriétaire — toujours les appliquer)
+1. **Numéro de série** : chaque vidéo fabriquée reçoit son propre numéro (M0001, M0002…), jamais réutilisé ;
+   refaire une vidéo donne un NOUVEAU numéro (l'ancienne n'est jamais écrasée). Fichier : `<numéro>_<artiste>_<son>.mp4`.
+2. **Couleurs de marque : blanc + bleu Tiffany (#81D8D0)** — paroles, salle de projection, tout visuel.
+3. **Écriture ultra raffinée, rendu « super HD »** : lettres parfaitement nettes (aucun flou ni contour sur la lettre),
+   léger espacement, ombre douce pour la profondeur, halo discret seulement sur le bleu. Toujours vérifier une image
+   en pleine résolution avant d'envoyer.
+4. **Rien d'écrit sur la vidéo pour l'artiste** (pas de @LaFouine…) : les @ et hashtags restent dans la LÉGENDE.
+5. Les raisons de refus de la salle de projection sont lues et corrigées (ex. paroles : `corrections` de l'artiste,
+   mots ou phrases entières).
+
 ## Règle d'or (demandée par le propriétaire)
 **Rien de payant sans son accord explicite, AVANT de le faire.** Aucune API d'IA payante, aucun abonnement,
 aucune option payante (Buffer, Pexels, GitHub, hébergeurs…). En cas de doute : demander d'abord, ne rien lancer.
@@ -71,7 +82,7 @@ API Pexels gratuite, plan gratuit Buffer, GitHub Actions gratuit.
 
 ## Retours du propriétaire (24/11) — à faire
 - ✅ Typographie : style « neon » d'après son exemple (vibe lyrics) : UN mot à la fois, Montserrat Black énorme,
-  blanc / bleu turquoise (turquoise #1FE5E0, choisi le 24/11) en alternance avec halo, images assombries (étalonnage « sombre »), pas d'accroche.
+  blanc / bleu Tiffany (#81D8D0, choisi le 28/11 — remplace le turquoise) en alternance avec halo, images assombries (étalonnage « sombre »), pas d'accroche.
   Réglages : styles_paroles, couleurs_neon, etalonnage. Pas encore fait : la texture « usée » des lettres.
 - Paroles (24/11) : 1) fichier fourni ; 2) son déjà sorti → paroles cherchées sur LRCLIB / lyrics.ovh (gratuits) ;
   les deux sont VÉRIFIÉES contre ce qui est entendu (≥ 35 % de mots communs) ; 3) sinon Whisper large-v3-turbo sur la

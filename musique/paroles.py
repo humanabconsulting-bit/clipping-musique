@@ -164,12 +164,29 @@ def taux_accord(alignes: list[dict], reconnus: list[dict]) -> float:
 
 
 def corriger(mots: list[dict], corrections: dict) -> list[dict]:
-    """Corrections notées une fois pour toutes (réglage `corrections`, général et par artiste) :
-    {"refraiement": "rafraîchissement", "la fouine": "La Fouine"}."""
+    """Corrections notées une fois pour toutes (réglage `corrections`, général et par artiste), mot ou PHRASE :
+    {"quatre pompes": "quatre pots", "en barraque de refrement qu'a la pelle": "on barra trop de refré manque à l'appel"}.
+    Une phrase remplacée garde ses horaires : les nouveaux mots se répartissent sur la durée des anciens."""
     if not corrections:
         return mots
-    table = {_norm(k): v for k, v in corrections.items()}
-    return [dict(w, mot=table.get(_norm(w["mot"]), w["mot"])) for w in mots]
+    mots = list(mots)
+    for avant, apres in sorted(corrections.items(), key=lambda kv: -len(kv[0].split())):
+        cle = [_norm(x) for x in avant.split() if _norm(x)]
+        nouveaux = apres.split()
+        if not cle or not nouveaux:
+            continue
+        i = 0
+        while i + len(cle) <= len(mots):
+            if [_norm(w["mot"]) for w in mots[i:i + len(cle)]] == cle:
+                t0, t1 = mots[i]["debut"], mots[i + len(cle) - 1]["fin"]
+                pas = (t1 - t0) / len(nouveaux)
+                remplace = [{"debut": round(t0 + k * pas, 3), "fin": round(t0 + (k + 1) * pas, 3), "mot": m,
+                             "phrase": mots[i].get("phrase", False) if k == 0 else False} for k, m in enumerate(nouveaux)]
+                mots[i:i + len(cle)] = remplace
+                i += len(remplace)
+            else:
+                i += 1
+    return mots
 
 
 def paroles_passage(audio_passage: Path, dossier: Path, cfg: dict, fichier_paroles: Path | None,
