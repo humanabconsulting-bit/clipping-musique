@@ -49,6 +49,14 @@ API Pexels gratuite, plan gratuit Buffer, GitHub Actions gratuit.
 - 24/11 : plus de @artiste écrit sur la vidéo (`credit_sur_video: ""`) ; il sera remplacé par le nom de la chaîne
   quand elle existera (mettre "@nomdelachaine"). La légende TikTok garde la mention @artiste.
 
+## Salle de projection (tableau de bord)
+- Artifact : https://claude.ai/artifact/DkaXyHfxBeniePiM27KAxT (page : `artifact/salle-de-projection.html`).
+- Le propriétaire y regarde chaque vidéo (aperçu 720p), valide ou refuse avec raisons + explication ; planning des
+  créneaux TikTok calculé dans la page ; onglets Artistes (accords) / Matière (banques, HD) / Règles.
+- Après chaque montage, et quand il le demande : synchroniser avec `outils/sync_artifact.py` (procédure en tête du
+  fichier) : 1) ArtifactData list `decisions` → `rapatrier` ; 2) `apercus` + envoi des aperçus (Artifact asset:true)
+  → `data/assets_artifact.json` ; 3) `ecritures` → ArtifactData batch. LIRE les raisons des refus et en tenir compte.
+
 ## Codes et réglages
 - Codes courts `M0001`… dans `data/clips.json`. Clips 1080×1920, 30 i/s, ~16 Mo, 15–30 s par défaut.
 - `auto_approuver: false` : rien ne part sans validation (tableau de bord, ou workflow « Valider ou rejeter »).

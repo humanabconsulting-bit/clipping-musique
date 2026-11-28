@@ -1,0 +1,477 @@
+<title>Salle de projection</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;700;900&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Mise en page : une salle obscure — écrans verticaux 9:16 alignés comme des cabines, la décision sous chaque écran.
+   Identité : le noir de la salle + le turquoise néon des paroles (blanc / #1FE5E0), Montserrat Black comme sur les vidéos. */
+:root {
+  --salle: #07090c;          /* fond de la salle */
+  --rang: #10141a;           /* surfaces (cabines, panneaux) */
+  --rang-2: #171d25;
+  --trait: #232b36;
+  --texte: #e9eef3;
+  --texte-2: #93a1b0;
+  --neon: #1fe5e0;           /* turquoise des paroles */
+  --neon-sombre: #0c3e3d;
+  --ok: #3ddc84;
+  --ok-fond: #0f2c1d;
+  --refus: #ff5d6c;
+  --refus-fond: #34121a;
+  --attente: #f2c14e;
+  --attente-fond: #33290f;
+  --f-titre: "Montserrat", "Arial Black", system-ui, sans-serif;
+  --f-texte: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --f-chiffre: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  --r: 10px;
+  color-scheme: dark;
+}
+html, body { background: var(--salle); }
+body { color: var(--texte); font: 15px/1.5 var(--f-texte); margin: 0; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--salle); }
+.page { max-width: 1280px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 0 48px; }
+
+/* En-tête */
+header.tete { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: color-mix(in srgb, var(--salle) 92%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--trait); }
+.tete-in { max-width: 1280px; margin: 0 auto; padding: 14px max(16px, env(safe-area-inset-right, 0px)) 0 max(16px, env(safe-area-inset-left, 0px)); display: grid; gap: 12px; }
+.marque { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+h1 { font: 900 clamp(22px, 4vw, 30px)/1 var(--f-titre); letter-spacing: .01em; margin: 0; text-transform: uppercase; }
+h1 span { color: var(--neon); text-shadow: 0 0 18px color-mix(in srgb, var(--neon) 45%, transparent); }
+.synchro { color: var(--texte-2); font: 12px var(--f-chiffre); }
+nav.onglets { display: flex; gap: 4px; overflow-x: auto; }
+nav.onglets a { color: var(--texte-2); text-decoration: none; padding: 10px 14px; border-bottom: 2px solid transparent; font-weight: 600; white-space: nowrap; }
+nav.onglets a[aria-current="page"] { color: var(--texte); border-color: var(--neon); }
+nav.onglets a:focus-visible, button:focus-visible, textarea:focus-visible, video:focus-visible { outline: 2px solid var(--neon); outline-offset: 2px; }
+.compte { font: 500 12px var(--f-chiffre); background: var(--rang-2); border-radius: 99px; padding: 1px 7px; margin-left: 6px; color: var(--texte); }
+
+/* Bandeau de chiffres */
+.bilan { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 20px 0 8px; }
+.bilan div { background: var(--rang); border: 1px solid var(--trait); border-radius: var(--r); padding: 12px 14px; }
+.bilan b { display: block; font: 900 26px/1.1 var(--f-titre); font-variant-numeric: tabular-nums; }
+.bilan small { color: var(--texte-2); }
+.bilan .attente b { color: var(--attente); } .bilan .ok b { color: var(--ok); } .bilan .refus b { color: var(--refus); } .bilan .prevu b { color: var(--neon); }
+
+/* Filtres */
+.filtres { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0; }
+.chip { background: var(--rang); color: var(--texte-2); border: 1px solid var(--trait); border-radius: 99px; padding: 7px 14px; font: 600 13px var(--f-texte); cursor: pointer; }
+.chip[aria-pressed="true"] { background: var(--neon-sombre); color: var(--neon); border-color: var(--neon); }
+
+/* Cabines */
+.cabines { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 22px; align-items: start; }
+.cabine { background: var(--rang); border: 1px solid var(--trait); border-radius: 14px; overflow: hidden; display: grid; min-width: 0; }
+.cabine[data-statut="approuve"] { border-color: color-mix(in srgb, var(--ok) 55%, var(--trait)); }
+.cabine[data-statut="rejete"] { border-color: color-mix(in srgb, var(--refus) 55%, var(--trait)); }
+.ecran { background: #000; aspect-ratio: 9 / 16; max-width: 100%; position: relative; }
+.ecran video { width: 100%; height: 100%; display: block; object-fit: contain; background: #000; }
+.ecran .vide { position: absolute; inset: 0; display: grid; place-items: center; color: var(--texte-2); padding: 24px; text-align: center; font-size: 13px; }
+.code { position: absolute; top: 10px; left: 10px; font: 700 13px var(--f-chiffre); background: rgba(0,0,0,.65); padding: 3px 8px; border-radius: 6px; pointer-events: none; }
+.etat { position: absolute; top: 10px; right: 10px; font: 700 11px var(--f-texte); text-transform: uppercase; letter-spacing: .06em; padding: 4px 8px; border-radius: 6px; pointer-events: none; }
+.etat.attente { background: var(--attente-fond); color: var(--attente); }
+.etat.approuve { background: var(--ok-fond); color: var(--ok); }
+.etat.rejete { background: var(--refus-fond); color: var(--refus); }
+.infos { padding: 14px 16px 4px; display: grid; gap: 6px; min-width: 0; }
+.infos h3 { margin: 0; font: 800 17px/1.25 var(--f-titre); }
+.ligne { display: flex; flex-wrap: wrap; gap: 6px; }
+.tag { font: 500 12px var(--f-texte); color: var(--texte-2); background: var(--rang-2); border-radius: 6px; padding: 2px 8px; }
+.tag.neon { color: var(--neon); background: var(--neon-sombre); }
+.tag.alerte { color: var(--attente); background: var(--attente-fond); }
+.tag.mono { font-family: var(--f-chiffre); }
+.legende { font-size: 13px; color: var(--texte-2); overflow-wrap: anywhere; }
+details.paroles { font-size: 13px; color: var(--texte-2); }
+details.paroles summary { cursor: pointer; color: var(--texte); font-weight: 600; }
+details.paroles p { margin: 6px 0 0; max-height: 160px; overflow-y: auto; overflow-wrap: anywhere; }
+
+/* Décision */
+.decision { padding: 12px 16px 16px; display: grid; gap: 10px; border-top: 1px solid var(--trait); margin-top: 8px; }
+.boutons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+button { font: 700 14px var(--f-texte); border-radius: 8px; padding: 10px 12px; cursor: pointer; border: 1px solid transparent; }
+button[disabled] { opacity: .5; cursor: default; }
+.b-ok { background: var(--ok-fond); color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); }
+.b-ok[aria-pressed="true"] { background: var(--ok); color: #04170c; }
+.b-refus { background: var(--refus-fond); color: var(--refus); border-color: color-mix(in srgb, var(--refus) 40%, transparent); }
+.b-refus[aria-pressed="true"] { background: var(--refus); color: #26050a; }
+.b-neutre { background: var(--rang-2); color: var(--texte); border-color: var(--trait); }
+.raisons { display: grid; gap: 8px; }
+.raisons[hidden] { display: none; }
+.raisons .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.raisons .chip { padding: 5px 10px; font-size: 12px; }
+.raisons .chip[aria-pressed="true"] { background: var(--refus-fond); color: var(--refus); border-color: var(--refus); }
+textarea { width: 100%; box-sizing: border-box; min-height: 74px; resize: vertical; background: var(--salle); color: var(--texte); border: 1px solid var(--trait); border-radius: 8px; padding: 9px 10px; font: 14px/1.4 var(--f-texte); }
+.note { font-size: 12px; color: var(--texte-2); }
+.note.ok { color: var(--ok); } .note.err { color: var(--refus); }
+
+/* Planning */
+.section { margin-top: 22px; }
+h2 { font: 900 18px var(--f-titre); text-transform: uppercase; letter-spacing: .02em; margin: 0 0 4px; }
+.sous { color: var(--texte-2); margin: 0 0 14px; max-width: 70ch; }
+.alerte-bloc { background: var(--attente-fond); color: var(--attente); border-radius: var(--r); padding: 12px 14px; margin: 0 0 16px; font-size: 14px; max-width: 80ch; }
+.jours { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.jour { background: var(--rang); border: 1px solid var(--trait); border-radius: var(--r); padding: 12px; display: grid; gap: 8px; align-content: start; }
+.jour h4 { margin: 0; font: 800 14px var(--f-titre); text-transform: capitalize; }
+.creneau { display: grid; grid-template-columns: 52px 1fr; gap: 10px; align-items: center; background: var(--rang-2); border-radius: 8px; padding: 6px; min-width: 0; }
+.creneau img { width: 52px; aspect-ratio: 9/16; object-fit: cover; border-radius: 4px; background: #000; }
+.creneau .h { font: 700 15px var(--f-chiffre); color: var(--neon); }
+.creneau .t { font-size: 13px; overflow-wrap: anywhere; }
+.creneau.libre { grid-template-columns: 52px 1fr; color: var(--texte-2); font-size: 13px; }
+.creneau.libre .h { color: var(--texte-2); }
+.table { overflow-x: auto; border: 1px solid var(--trait); border-radius: var(--r); }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--trait); vertical-align: top; }
+th { color: var(--texte-2); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; background: var(--rang); }
+td.num { font-family: var(--f-chiffre); font-variant-numeric: tabular-nums; }
+.vide-page { color: var(--texte-2); background: var(--rang); border: 1px dashed var(--trait); border-radius: var(--r); padding: 28px; text-align: center; }
+.regles { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.regles div { background: var(--rang); border: 1px solid var(--trait); border-radius: var(--r); padding: 14px; }
+.regles h4 { margin: 0 0 6px; font: 800 14px var(--f-titre); color: var(--neon); }
+.regles p { margin: 0; color: var(--texte-2); font-size: 14px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<header class="tete">
+  <div class="tete-in">
+    <div class="marque">
+      <h1>Salle de <span>projection</span></h1>
+      <span class="synchro" id="synchro">Chargement…</span>
+    </div>
+    <nav class="onglets" aria-label="Sections">
+      <a href="#salle" data-vue="salle">Vidéos<span class="compte" id="n-attente">0</span></a>
+      <a href="#planning" data-vue="planning">Planning</a>
+      <a href="#artistes" data-vue="artistes">Artistes et matière</a>
+      <a href="#regles" data-vue="regles">Règles</a>
+    </nav>
+  </div>
+</header>
+
+<main class="page">
+  <!-- VIDÉOS -->
+  <section id="vue-salle" data-vue="salle">
+    <div class="bilan" id="bilan">
+      <div class="attente"><b id="b-attente">–</b><small>à regarder</small></div>
+      <div class="ok"><b id="b-ok">–</b><small>validées</small></div>
+      <div class="refus"><b id="b-refus">–</b><small>refusées</small></div>
+      <div class="prevu"><b id="b-prevu">–</b><small>prêtes à publier</small></div>
+    </div>
+    <div class="filtres" role="group" aria-label="Filtrer les vidéos">
+      <button class="chip" data-filtre="attente" aria-pressed="true">À regarder</button>
+      <button class="chip" data-filtre="approuve" aria-pressed="false">Validées</button>
+      <button class="chip" data-filtre="rejete" aria-pressed="false">Refusées</button>
+      <button class="chip" data-filtre="tout" aria-pressed="false">Toutes</button>
+    </div>
+    <div class="cabines" id="cabines">
+      <div class="vide-page">Les vidéos arrivent… Si rien ne s'affiche, Claude n'a pas encore synchronisé la salle.</div>
+    </div>
+  </section>
+
+  <!-- PLANNING -->
+  <section id="vue-planning" data-vue="planning" hidden>
+    <div class="section">
+      <h2>Planning des publications</h2>
+      <p class="sous">Les vidéos validées sont placées sur les créneaux de la chaîne TikTok (heure de France), la meilleure d'abord, jamais deux fois le même son dans une journée. Ce planning se met à jour dès que tu valides ou refuses une vidéo.</p>
+      <div class="alerte-bloc" id="alerte-planning" hidden></div>
+      <div class="jours" id="jours"></div>
+    </div>
+    <div class="section">
+      <h2>Validées sans créneau</h2>
+      <p class="sous">Vidéos validées qui ne peuvent pas encore partir, avec la raison.</p>
+      <div class="table"><table><thead><tr><th>Code</th><th>Artiste</th><th>Son</th><th>Raison</th></tr></thead><tbody id="bloquees"></tbody></table></div>
+    </div>
+  </section>
+
+  <!-- ARTISTES -->
+  <section id="vue-artistes" data-vue="artistes" hidden>
+    <div class="section">
+      <h2>Artistes</h2>
+      <p class="sous">Un artiste sans accord noté n'est jamais publié. Donne à Claude où et quand l'accord a été donné.</p>
+      <div class="table"><table><thead><tr><th>Artiste</th><th>Accord</th><th>Vidéos faites</th><th>Validées</th><th>Note</th></tr></thead><tbody id="artistes"></tbody></table></div>
+    </div>
+    <div class="section">
+      <h2>Matière disponible</h2>
+      <p class="sous">Ce qu'il y a dans chaque dossier. En dessous de 720p, une vidéo n'est pas utilisée pour les extraits.</p>
+      <div class="table"><table><thead><tr><th>Dossier</th><th>Vidéos</th><th>En HD (720p et plus)</th><th>À savoir</th></tr></thead><tbody id="banques"></tbody></table></div>
+    </div>
+  </section>
+
+  <!-- RÈGLES -->
+  <section id="vue-regles" data-vue="regles" hidden>
+    <div class="section">
+      <h2>Comment ça marche</h2>
+      <div class="regles" id="regles"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+(() => {
+  "use strict";
+  const RAISONS = ["Mauvais passage", "Paroles fausses", "Texte / typo", "Image floue", "Rythme des coupes",
+                   "Extraits mal choisis", "Son", "Trop long", "Trop court", "Autre"];
+  const etat = { clips: [], decisions: {}, resume: null, filtre: "attente", db: null, moi: null, brouillons: {} };
+  const $ = (s, r = document) => r.querySelector(s);
+  const el = (tag, attrs = {}, ...enfants) => {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v === null || v === undefined || v === false) continue;
+      if (k === "class") n.className = v; else if (k === "text") n.textContent = v; else n.setAttribute(k, v === true ? "" : v);
+    }
+    for (const e of enfants) if (e !== null && e !== undefined) n.append(e);
+    return n;
+  };
+  const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+  const fr = new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris", weekday: "long", day: "numeric", month: "long" });
+  const frCourt = new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const urlSure = u => (typeof u === "string" && (u.startsWith("/_blob/") || u.startsWith("https://"))) ? u : null;
+
+  const statutDe = c => (etat.decisions[c.id] && etat.decisions[c.id].statut) || "attente";
+  const fiche = cle => ((etat.resume && etat.resume.artistes) || []).find(a => a.cle === cle) || { cle, nom: cle, accord: false };
+
+  // ---------- Vue
+  function vue() {
+    const v = (location.hash || "#salle").slice(1);
+    const nom = ["salle", "planning", "artistes", "regles"].includes(v) ? v : "salle";
+    document.querySelectorAll("main > section").forEach(s => { s.hidden = s.dataset.vue !== nom; });
+    document.querySelectorAll("nav.onglets a").forEach(a => { if (a.dataset.vue === nom) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+  }
+  window.addEventListener("hashchange", vue);
+
+  // ---------- Vidéos
+  function rendreBilan() {
+    const n = { attente: 0, approuve: 0, rejete: 0 };
+    etat.clips.forEach(c => { n[statutDe(c)] = (n[statutDe(c)] || 0) + 1; });
+    $("#b-attente").textContent = n.attente; $("#b-ok").textContent = n.approuve; $("#b-refus").textContent = n.rejete;
+    $("#n-attente").textContent = n.attente;
+    $("#b-prevu").textContent = planifier().places.length;
+  }
+
+  function cabine(c) {
+    const st = statutDe(c);
+    const d = etat.decisions[c.id] || {};
+    const f = fiche(c.artiste);
+    const src = c.video_asset ? "/_blob/" + c.video_asset : null;
+    const poster = c.affiche_asset ? "/_blob/" + c.affiche_asset : null;
+    const ecran = el("div", { class: "ecran" });
+    if (src) {
+      const v = el("video", { controls: true, preload: "none", playsinline: true, src, poster, "aria-label": `Vidéo ${c.code}` });
+      ecran.append(v);
+    } else {
+      ecran.append(el("div", { class: "vide", text: "Vidéo pas encore envoyée dans la salle (prochaine synchronisation)." }));
+    }
+    ecran.append(el("span", { class: "code", text: c.code }));
+    ecran.append(el("span", { class: "etat " + st, text: st === "approuve" ? "Validée" : st === "rejete" ? "Refusée" : "À regarder" }));
+
+    const tags = el("div", { class: "ligne" },
+      el("span", { class: "tag neon", text: ({ base: "Base + extraits", son: "Son + vidéos", lifestyle: "Lifestyle", react: "React", clip: "Clip", video: "Vidéo" })[c.mode] || c.mode }),
+      el("span", { class: "tag mono", text: `${mmss(c.debut)} → ${mmss(c.fin)} · ${Math.round(c.duree)} s` }),
+      c.paroles_source ? el("span", { class: "tag", text: ({ paroles_en_ligne: "Paroles vérifiées en ligne", fichier_paroles: "Paroles fournies", "whisper+voix_separee": "Paroles reconnues", whisper: "Paroles reconnues" })[c.paroles_source] || c.paroles_source }) : null,
+      f.accord ? null : el("span", { class: "tag alerte", text: "Pas d'accord : non publiable" })
+    );
+    const paroles = c.paroles ? el("details", { class: "paroles" }, el("summary", { text: "Paroles affichées" }), el("p", { text: c.paroles })) : null;
+    const infos = el("div", { class: "infos" },
+      el("h3", { text: `${f.nom || c.artiste_nom}${c.titre_son ? " — " + c.titre_son : ""}` }),
+      tags,
+      c.legende ? el("div", { class: "legende", text: "Légende : " + c.legende }) : null,
+      paroles);
+
+    // décision
+    const bOk = el("button", { class: "b-ok", type: "button", "aria-pressed": String(st === "approuve"), text: st === "approuve" ? "✓ Validée" : "Valider" });
+    const bNon = el("button", { class: "b-refus", type: "button", "aria-pressed": String(st === "rejete"), text: st === "rejete" ? "✕ Refusée" : "Refuser" });
+    const brouillon = etat.brouillons[c.id] || { raisons: [...(d.raisons || [])], commentaire: d.commentaire || "" };
+    etat.brouillons[c.id] = brouillon;
+    const zone = el("div", { class: "raisons" });
+    zone.hidden = !(st === "rejete" || brouillon.ouvert);
+    const chips = el("div", { class: "chips", role: "group", "aria-label": "Pourquoi tu refuses" });
+    RAISONS.forEach(r => {
+      const b = el("button", { class: "chip", type: "button", "aria-pressed": String(brouillon.raisons.includes(r)), text: r });
+      b.addEventListener("click", () => {
+        const i = brouillon.raisons.indexOf(r);
+        if (i >= 0) brouillon.raisons.splice(i, 1); else brouillon.raisons.push(r);
+        b.setAttribute("aria-pressed", String(i < 0));
+      });
+      chips.append(b);
+    });
+    const idTexte = "pq-" + c.id;
+    const txt = el("textarea", { id: idTexte, placeholder: "Explique ce qui ne va pas (ex. : le passage commence trop tard, mauvaise phrase à 0:12…)" });
+    txt.value = brouillon.commentaire;
+    txt.addEventListener("input", () => { brouillon.commentaire = txt.value; });
+    const note = el("div", { class: "note", "aria-live": "polite" });
+    const enregistrer = el("button", { class: "b-refus", type: "button", "aria-pressed": "true", text: "Enregistrer le refus" });
+    zone.append(el("label", { class: "note", for: idTexte, text: "Pourquoi ? Choisis une ou plusieurs raisons, puis explique." }), chips, txt, enregistrer);
+
+    bOk.addEventListener("click", () => decider(c, { statut: "approuve", raisons: [], commentaire: "" }, note));
+    bNon.addEventListener("click", () => { brouillon.ouvert = true; zone.hidden = false; txt.focus(); });
+    enregistrer.addEventListener("click", () => {
+      if (!brouillon.raisons.length && !brouillon.commentaire.trim()) { note.className = "note err"; note.textContent = "Choisis au moins une raison ou écris une explication."; return; }
+      decider(c, { statut: "rejete", raisons: brouillon.raisons, commentaire: brouillon.commentaire.trim() }, note);
+    });
+    const actions = [bOk, bNon];
+    if (!etat.db) actions.forEach(b => b.disabled = true);
+    const decision = el("div", { class: "decision" }, el("div", { class: "boutons" }, ...actions), zone, note);
+    if (d.maj) {
+      note.textContent = (st === "approuve" ? "Validée" : st === "rejete" ? "Refusée" : "Remise à regarder") + " le " + frCourt.format(new Date(d.maj));
+    }
+    if (st !== "attente") {
+      const annuler = el("button", { class: "b-neutre", type: "button", text: "Remettre à regarder" });
+      annuler.addEventListener("click", () => decider(c, { statut: "attente", raisons: [], commentaire: "" }, note));
+      if (!etat.db) annuler.disabled = true;
+      decision.append(annuler);
+    }
+    return el("article", { class: "cabine", "data-statut": st }, ecran, infos, decision);
+  }
+
+  async function decider(c, valeurs, note) {
+    if (!etat.db) return;
+    note.className = "note"; note.textContent = "Enregistrement…";
+    try {
+      await etat.db.collection("decisions").doc(c.id).set({ ...valeurs, code: c.code, maj: new Date().toISOString(), par: etat.moi || "" });
+      delete etat.brouillons[c.id];
+      note.className = "note ok"; note.textContent = valeurs.statut === "approuve" ? "Validée ✓" : valeurs.statut === "rejete" ? "Refus enregistré ✓" : "Remise à regarder";
+    } catch (e) {
+      note.className = "note err";
+      note.textContent = "Pas enregistré : " + (e && e.code === "not_granted" ? "tu n'as pas le droit de modifier cette page." : "réessaie dans un instant.");
+    }
+  }
+
+  function rendreVideos() {
+    const box = $("#cabines");
+    box.replaceChildren();
+    const liste = etat.clips
+      .filter(c => etat.filtre === "tout" || statutDe(c) === etat.filtre)
+      .sort((a, b) => String(b.traite_le || "").localeCompare(String(a.traite_le || "")));
+    if (!liste.length) {
+      box.append(el("div", { class: "vide-page", text: etat.filtre === "attente" ? "Rien à regarder pour l'instant : tout a été décidé. Lance un nouveau montage avec Claude." : "Aucune vidéo dans cette catégorie." }));
+      return;
+    }
+    liste.forEach(c => box.append(cabine(c)));
+  }
+  document.querySelectorAll(".filtres .chip").forEach(b => b.addEventListener("click", () => {
+    etat.filtre = b.dataset.filtre;
+    document.querySelectorAll(".filtres .chip").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+    rendreVideos();
+  }));
+
+  // ---------- Planning (mêmes règles que le programme : créneaux de la chaîne, 1 fois le même son par jour)
+  function planifier() {
+    const r = etat.resume || {};
+    const ch = (r.chaines || [])[0] || { heures: [12, 18, 21], par_jour: 3, nom: "TikTok musique" };
+    const heures = [...(ch.heures || [12, 18, 21])].sort((a, b) => a - b);
+    const parJour = ch.par_jour || heures.length;
+    const valides = etat.clips.filter(c => statutDe(c) === "approuve").sort((a, b) => (b.score || 0) - (a.score || 0));
+    const places = [], bloquees = [];
+    const pris = {}, sons = {};
+    const deja = r.planifies || {};
+    // jours en heure de France
+    const jours = [];
+    const auj = new Date();
+    for (let k = 0; k < 14; k++) {
+      const d = new Date(auj.getTime() + k * 86400000);
+      const iso = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(d);
+      jours.push({ iso, date: d });
+    }
+    const heureParis = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Paris", hour: "2-digit", hour12: false }).format(auj));
+    for (const c of valides) {
+      const f = fiche(c.artiste);
+      if (!f.accord) { bloquees.push({ c, raison: `Pas d'accord noté pour ${f.nom || c.artiste}` }); continue; }
+      if (deja[c.id]) { places.push({ c, jour: deja[c.id].jour, heure: deja[c.id].heure, fixe: true }); continue; }
+      const son = c.artiste + "/" + (c.titre_son || "");
+      let place = null;
+      for (const j of jours) {
+        const n = (pris[j.iso] || []).length;
+        if (n >= parJour || (sons[j.iso] || new Set()).has(son)) continue;
+        for (const h of heures) {
+          if ((pris[j.iso] || []).includes(h)) continue;
+          if (j.iso === jours[0].iso && h <= heureParis) continue;
+          place = { jour: j.iso, heure: h }; break;
+        }
+        if (place) break;
+      }
+      if (!place) { bloquees.push({ c, raison: "Plus de créneau libre sur 14 jours" }); continue; }
+      (pris[place.jour] = pris[place.jour] || []).push(place.heure);
+      (sons[place.jour] = sons[place.jour] || new Set()).add(son);
+      places.push({ c, ...place });
+    }
+    return { places, bloquees, ch, heures, jours };
+  }
+
+  function rendrePlanning() {
+    const { places, bloquees, ch, heures, jours } = planifier();
+    const alerte = $("#alerte-planning");
+    const msgs = [];
+    if (!ch.actif || !ch.buffer_id) msgs.push("La chaîne TikTok n'est pas encore branchée à Buffer : ce planning est une prévision, rien ne part pour l'instant.");
+    if (!places.length) msgs.push("Aucune vidéo validée et publiable : valide des vidéos d'un artiste qui a donné son accord.");
+    alerte.hidden = !msgs.length; alerte.textContent = msgs.join(" ");
+    const box = $("#jours"); box.replaceChildren();
+    jours.slice(0, 7).forEach(j => {
+      const carte = el("div", { class: "jour" }, el("h4", { text: fr.format(j.date) }));
+      heures.forEach(h => {
+        const p = places.find(x => x.jour === j.iso && x.heure === h);
+        if (p) {
+          const img = p.c.affiche_asset ? el("img", { src: "/_blob/" + p.c.affiche_asset, alt: "" }) : el("img", { alt: "" });
+          carte.append(el("div", { class: "creneau" }, img, el("div", {}, el("div", { class: "h", text: `${String(h).padStart(2, "0")}h00` }),
+            el("div", { class: "t", text: `${p.c.code} · ${fiche(p.c.artiste).nom}${p.c.titre_son ? " — " + p.c.titre_son : ""}` }))));
+        } else {
+          carte.append(el("div", { class: "creneau libre" }, el("div", { class: "h", text: `${String(h).padStart(2, "0")}h` }), el("div", { text: "Libre" })));
+        }
+      });
+      box.append(carte);
+    });
+    const tb = $("#bloquees"); tb.replaceChildren();
+    if (!bloquees.length) tb.append(el("tr", {}, el("td", { colspan: "4", text: "Aucune." })));
+    bloquees.forEach(b => tb.append(el("tr", {}, el("td", { class: "num", text: b.c.code }), el("td", { text: fiche(b.c.artiste).nom }),
+      el("td", { text: b.c.titre_son || "—" }), el("td", { text: b.raison }))));
+  }
+
+  // ---------- Artistes et matière
+  function rendreArtistes() {
+    const r = etat.resume || {};
+    const tb = $("#artistes"); tb.replaceChildren();
+    const arts = (r.artistes || []).filter(a => a.cle !== "demo");
+    if (!arts.length) tb.append(el("tr", {}, el("td", { colspan: "5", text: "Aucun artiste pour l'instant." })));
+    arts.forEach(a => {
+      const faits = etat.clips.filter(c => c.artiste === a.cle);
+      const ok = faits.filter(c => statutDe(c) === "approuve").length;
+      tb.append(el("tr", {},
+        el("td", { text: a.nom }),
+        el("td", {}, el("span", { class: "tag " + (a.accord ? "neon" : "alerte"), text: a.accord ? "Oui" : "À noter" })),
+        el("td", { class: "num", text: String(faits.length) }), el("td", { class: "num", text: String(ok) }),
+        el("td", { text: a.accord ? (a.accord_note || "") : "Publication bloquée tant que l'accord n'est pas noté" })));
+    });
+    const tb2 = $("#banques"); tb2.replaceChildren();
+    (r.banques || []).forEach(b => tb2.append(el("tr", {},
+      el("td", { text: b.nom }), el("td", { class: "num", text: String(b.total) }), el("td", { class: "num", text: String(b.hd) }),
+      el("td", { text: b.note || "" }))));
+    if (!(r.banques || []).length) tb2.append(el("tr", {}, el("td", { colspan: "4", text: "—" })));
+  }
+
+  function rendreRegles() {
+    const box = $("#regles"); box.replaceChildren();
+    const r = (etat.resume && etat.resume.regles) || [];
+    r.forEach(x => box.append(el("div", {}, el("h4", { text: x.titre }), el("p", { text: x.texte }))));
+  }
+
+  // pas de re-rendu des vidéos pendant qu'une vidéo joue (elle repartirait de zéro) : on le fait à la pause
+  let enAttente = false;
+  const uneVideoJoue = () => [...document.querySelectorAll("#cabines video")].some(v => !v.paused && !v.ended);
+  document.addEventListener("pause", () => { if (enAttente && !uneVideoJoue()) { enAttente = false; rendreVideos(); } }, true);
+  document.addEventListener("ended", () => { if (enAttente && !uneVideoJoue()) { enAttente = false; rendreVideos(); } }, true);
+  function toutRendre() {
+    rendreBilan();
+    if (uneVideoJoue()) enAttente = true; else rendreVideos();
+    rendrePlanning(); rendreArtistes(); rendreRegles();
+    const r = etat.resume;
+    $("#synchro").textContent = r && r.synchro ? "Synchronisé le " + frCourt.format(new Date(r.synchro)) : "En attente de synchronisation";
+  }
+
+  // ---------- Données partagées
+  vue(); toutRendre();
+  (async () => {
+    const timer = setTimeout(() => { $("#synchro").textContent = "Données indisponibles : ouvre la page en étant connecté à claude.ai."; }, 10000);
+    const db = await claude.use("db");
+    if (!db) { clearTimeout(timer); $("#synchro").textContent = "Lecture seule : connecte-toi pour valider ou refuser."; return; }
+    etat.db = db;
+    try { const user = await claude.use("user"); etat.moi = user ? await user.id() : null; } catch (e) { etat.moi = null; }
+    const err = () => { clearTimeout(timer); $("#synchro").textContent = "Impossible de lire les données pour l'instant."; };
+    db.collection("clips").onSnapshot(s => { clearTimeout(timer); etat.clips = s.docs.map(d => ({ id: d.id, ...d.data() })); toutRendre(); }, err);
+    db.collection("decisions").onSnapshot(s => { const o = {}; s.docs.forEach(d => { o[d.id] = d.data(); }); etat.decisions = o; toutRendre(); }, err);
+    db.doc("etat/resume").onSnapshot(s => { etat.resume = s.exists ? s.data() : null; toutRendre(); }, err);
+  })();
+})();
+</script>
