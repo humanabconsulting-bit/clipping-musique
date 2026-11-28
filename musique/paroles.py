@@ -170,19 +170,25 @@ def corriger(mots: list[dict], corrections: dict) -> list[dict]:
     if not corrections:
         return mots
     mots = list(mots)
-    for avant, apres in sorted(corrections.items(), key=lambda kv: -len(kv[0].split())):
-        cle = [_norm(x) for x in avant.split() if _norm(x)]
+    # comparaison sur le texte « collé » (sans espaces ni ponctuation) : marche même si la reconnaissance a
+    # découpé les mots autrement (« qu' à » / « qu'à », « refré ment »…)
+    for avant, apres in sorted(corrections.items(), key=lambda kv: -len(kv[0])):
+        cle = "".join(_norm(x) for x in avant.split())
         nouveaux = apres.split()
         if not cle or not nouveaux:
             continue
         i = 0
-        while i + len(cle) <= len(mots):
-            if [_norm(w["mot"]) for w in mots[i:i + len(cle)]] == cle:
-                t0, t1 = mots[i]["debut"], mots[i + len(cle) - 1]["fin"]
+        while i < len(mots):
+            texte, j = "", i
+            while j < len(mots) and len(texte) < len(cle):
+                texte += _norm(mots[j]["mot"])
+                j += 1
+            if texte == cle and _norm(mots[i]["mot"]):
+                t0, t1 = mots[i]["debut"], mots[j - 1]["fin"]
                 pas = (t1 - t0) / len(nouveaux)
                 remplace = [{"debut": round(t0 + k * pas, 3), "fin": round(t0 + (k + 1) * pas, 3), "mot": m, "proba": 1.0,
                              "phrase": mots[i].get("phrase", False) if k == 0 else False} for k, m in enumerate(nouveaux)]
-                mots[i:i + len(cle)] = remplace
+                mots[i:j] = remplace
                 i += len(remplace)
             else:
                 i += 1
@@ -239,7 +245,10 @@ def paroles_passage(audio_passage: Path, dossier: Path, cfg: dict, fichier_parol
     # 3) reconnaissance automatique : on cache les mots trop incertains plutôt que d'afficher une faute
     # les corrections du propriétaire passent AVANT de cacher les mots douteux (sinon une phrase à corriger
     # dont un mot est caché n'est plus reconnue) ; un mot corrigé est sûr
+    avant = " ".join(w["mot"] for w in mots)
     mots = corriger(mots, corrections)
+    if " ".join(w["mot"] for w in mots) != avant:
+        log("   corrections du propriétaire appliquées aux paroles")
     seuil = float(cfg.get("seuil_mots_douteux", 0.3))
     douteux = [w for w in mots if w.get("proba", 1) < seuil]
     if douteux and cfg.get("masquer_mots_douteux", True):

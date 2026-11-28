@@ -285,7 +285,8 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
         else:
             mots, langue, origine = paroles.paroles_passage(audio_p, d, cfg, f_paroles, c["debut"], log=log,
                                                             fiche=fiche, titre=c.get("titre_son", ""))
-        c.update(paroles_source=origine, langue=langue, paroles=" ".join(w["mot"] for w in mots))
+        c.update(paroles_source=origine, langue=langue, paroles=" ".join(w["mot"] for w in mots),
+                 paroles_mots=[[round(w["debut"], 2), w["mot"]] for w in mots])  # mot par mot (pour vérifier)
         log(f"   paroles : {len(mots)} mot(s) ({origine}{', ' + langue if langue else ''})")
     # en mise en page react, le haut est le visage du streamer : pas d'accroche sauf si demandée exprès
     style = (cfg.get("styles_paroles") or {}).get(c["mode"], "neon" if c["mode"] in ("lifestyle", "base") else "karaoke")
