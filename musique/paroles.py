@@ -180,7 +180,7 @@ def corriger(mots: list[dict], corrections: dict) -> list[dict]:
             if [_norm(w["mot"]) for w in mots[i:i + len(cle)]] == cle:
                 t0, t1 = mots[i]["debut"], mots[i + len(cle) - 1]["fin"]
                 pas = (t1 - t0) / len(nouveaux)
-                remplace = [{"debut": round(t0 + k * pas, 3), "fin": round(t0 + (k + 1) * pas, 3), "mot": m,
+                remplace = [{"debut": round(t0 + k * pas, 3), "fin": round(t0 + (k + 1) * pas, 3), "mot": m, "proba": 1.0,
                              "phrase": mots[i].get("phrase", False) if k == 0 else False} for k, m in enumerate(nouveaux)]
                 mots[i:i + len(cle)] = remplace
                 i += len(remplace)
@@ -237,9 +237,12 @@ def paroles_passage(audio_passage: Path, dossier: Path, cfg: dict, fichier_parol
         log(f"   paroles {nom_source} écartées : elles ne correspondent pas à ce qui est chanté "
             f"({int(accord * 100)} % seulement)", "alerte")
     # 3) reconnaissance automatique : on cache les mots trop incertains plutôt que d'afficher une faute
+    # les corrections du propriétaire passent AVANT de cacher les mots douteux (sinon une phrase à corriger
+    # dont un mot est caché n'est plus reconnue) ; un mot corrigé est sûr
+    mots = corriger(mots, corrections)
     seuil = float(cfg.get("seuil_mots_douteux", 0.3))
     douteux = [w for w in mots if w.get("proba", 1) < seuil]
     if douteux and cfg.get("masquer_mots_douteux", True):
         log(f"   {len(douteux)} mot(s) trop incertain(s) caché(s) : " + ", ".join(w["mot"] for w in douteux[:8]))
         mots = [w for w in mots if w.get("proba", 1) >= seuil]
-    return corriger(mots, corrections), langue_det, origine
+    return mots, langue_det, origine
