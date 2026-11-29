@@ -247,11 +247,13 @@ def paroles_passage(audio_passage: Path, dossier: Path, cfg: dict, fichier_parol
     # dont un mot est caché n'est plus reconnue) ; un mot corrigé est sûr
     avant = " ".join(w["mot"] for w in mots)
     mots = corriger(mots, corrections)
-    if " ".join(w["mot"] for w in mots) != avant:
-        log("   corrections du propriétaire appliquées aux paroles")
     seuil = float(cfg.get("seuil_mots_douteux", 0.3))
     douteux = [w for w in mots if w.get("proba", 1) < seuil]
     if douteux and cfg.get("masquer_mots_douteux", True):
         log(f"   {len(douteux)} mot(s) trop incertain(s) caché(s) : " + ", ".join(w["mot"] for w in douteux[:8]))
         mots = [w for w in mots if w.get("proba", 1) >= seuil]
+        # 2e passage : une phrase à corriger peut contenir un mot douteux (maintenant caché) qui la cachait
+        mots = corriger(mots, corrections)
+    if " ".join(w["mot"] for w in mots) != avant:
+        log("   corrections du propriétaire appliquées aux paroles")
     return mots, langue_det, origine
