@@ -5,7 +5,8 @@
    refaire une vidéo donne un NOUVEAU numéro (l'ancienne n'est jamais écrasée). Fichier : `<numéro>_<artiste>_<son>.mp4`.
 2. **Couleurs de marque : blanc + bleu Tiffany (#81D8D0)** — paroles, salle de projection, tout visuel.
 3. **Écriture ultra raffinée, rendu « super HD »** : lettres parfaitement nettes (aucun flou ni contour sur la lettre),
-   léger espacement, ombre douce pour la profondeur, halo discret seulement sur le bleu. Toujours vérifier une image
+   léger espacement, ombre douce, EFFET BRILLANT (29/11) : halo néon de la couleur du mot + reflet de lumière qui
+   balaie chaque mot à son apparition. Toujours vérifier une image
    en pleine résolution avant d'envoyer.
 4. **Rien d'écrit sur la vidéo pour l'artiste** (pas de @LaFouine…) : les @ et hashtags restent dans la LÉGENDE.
 5. Les raisons de refus de la salle de projection sont lues et corrigées (ex. paroles : `corrections` de l'artiste,

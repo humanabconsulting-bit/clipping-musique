@@ -155,17 +155,29 @@ def _neon(mots: list[dict], duree: float, couleurs: tuple, y: int) -> list[str]:
             texte_mot = f"{{\\fs{int(taille * 0.42)}}}{b['petit']}\\N{{\\fs{taille}}}{b['mot']}"
         apparition = "\\fscx107\\fscy107\\t(0,80,\\fscx100\\fscy100)"
         debut_t, fin_t = _t(max(b["debut"], 0)), _t(fin)
-        # Rendu « HD » : lettres parfaitement nettes (aucun flou, aucun contour), léger espacement des lettres,
-        # profondeur par une ombre douce, et pour la couleur de marque un halo discret qui ne bave pas sur les bords.
+        # Effet BRILLANT (demandé par le propriétaire) sur des lettres qui restent parfaitement nettes :
+        #  1. ombre douce noire (profondeur, lisible sur fond clair)
+        #  2. grand halo lumineux de la couleur du mot (lueur néon)
+        #  3. halo serré, plus intense, collé aux lettres
+        #  4. lettres nettes (sans flou ni contour)
+        #  5. reflet de lumière blanc qui balaie le mot quand il apparaît (bande qui glisse de gauche à droite)
         espace = max(1, round(taille * 0.025))
         pos = f"\\an5\\pos(540,{y})\\fs{taille}\\fsp{espace}"
-        ev.append(f"Dialogue: 2,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c&H000000&\\3c&H000000&\\bord8\\blur14"
-                  f"\\alpha&HA8&{apparition}}}{texte_mot}")
-        if couleur != c1:
-            ev.append(f"Dialogue: 3,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c{couleur}\\3c{couleur}\\bord5\\blur13"
-                      f"\\alpha&HC8&{apparition}}}{texte_mot}")
-        ev.append(f"Dialogue: 5,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c{couleur}\\bord0\\shad0\\blur0"
+        ev.append(f"Dialogue: 1,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c&H000000&\\3c&H000000&\\bord8\\blur16"
+                  f"\\alpha&HA0&{apparition}}}{texte_mot}")
+        ev.append(f"Dialogue: 2,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c{couleur}\\3c{couleur}\\bord16\\blur30"
+                  f"\\alpha&H90&{apparition}}}{texte_mot}")
+        ev.append(f"Dialogue: 3,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c{couleur}\\3c{couleur}\\bord4\\blur7"
+                  f"\\alpha&H50&{apparition}}}{texte_mot}")
+        ev.append(f"Dialogue: 4,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c{couleur}\\bord0\\shad0\\blur0"
                   f"{apparition}}}{texte_mot}")
+        demi = int(min(500, len(b["mot"]) * taille * 0.42 + 40))
+        x0, x1 = 540 - demi, 540 + demi
+        y0, y1 = int(y - taille * (1.6 if b["petit"] else 0.8)), int(y + taille * 0.8)
+        reflet = min(420, int((fin - b["debut"]) * 1000 * 0.6))
+        ev.append(f"Dialogue: 5,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c&HFFFFFF&\\bord0\\blur1.5\\alpha&H30&"
+                  f"\\clip({x0 - 70},{y0},{x0 - 20},{y1})\\t(40,{40 + reflet},\\clip({x1 + 20},{y0},{x1 + 70},{y1})){apparition}}}"
+                  f"{texte_mot}")
     return ev
 
 
