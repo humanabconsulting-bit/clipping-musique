@@ -273,6 +273,12 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
     mots = []
     if c["texte"] in ("tout", "paroles"):
         f_paroles = None
+        # paroles déjà notées pour ce son (réglage `paroles_par_son` : fichier du son → fichier de paroles)
+        if not params.get("paroles"):
+            connu = (cfg.get("paroles_par_son") or {}).get(Path(c.get("source", "")).name)
+            if connu:
+                params = dict(params, paroles=connu)
+                log(f"   paroles de ce son déjà notées : {connu}")
         if params.get("paroles"):
             try:
                 f_paroles = entrees.recuperer(params["paroles"])
