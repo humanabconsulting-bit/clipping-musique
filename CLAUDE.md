@@ -53,7 +53,7 @@ API Pexels gratuite, plan gratuit Buffer, GitHub Actions gratuit.
 - Le propriétaire donne UNE vidéo (souvent par WeTransfer) : elle sert de BASE, avec SON PROPRE SON.
 - Montage : la base reste le fil conducteur, images synchronisées avec le son ; ~30 % des mesures (`part_extraits`)
   sont remplacées par de petits extraits (banque de l'artiste + banque générale), jamais deux extraits de suite,
-  jamais sur le 1er plan ; paroles de la vidéo au MILIEU, style néon blanc / turquoise, image assombrie.
+  jamais sur le 1er plan ; paroles de la vidéo au MILIEU, style néon blanc / bleu Tiffany, image assombrie.
 - Lancement : workflow « Clips musique », mode `base`, source = le fichier déposé dans `entrees`.
 
 ## Crédit sur la vidéo

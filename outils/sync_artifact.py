@@ -71,12 +71,15 @@ def apercus(dossier: Path) -> None:
     sortie.mkdir(parents=True, exist_ok=True)
     for c in lire(DONNEES / "data/clips.json", []):
         v = c.get("video") or {}
-        if c["id"] in assets or v.get("type") != "release":
+        if c["id"] in assets or v.get("type") != "release" or c.get("remplacee_par"):
             continue
         hd = dossier / "hd" / v["nom"]
         hd.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["gh", "release", "download", v["tag"], "-p", v["nom"], "-D", str(hd.parent), "--clobber",
-                        "-R", DEPOT], check=True, capture_output=True)
+        # API REST (marche aussi là où « gh release download » n'est pas permis)
+        url = subprocess.run(["gh", "api", f"repos/{DEPOT}/releases/tags/{v['tag']}", "--jq",
+                              f'.assets[] | select(.name=="{v["nom"]}") | .url'], capture_output=True, text=True).stdout.strip()
+        with open(hd, "wb") as out:
+            subprocess.run(["gh", "api", "-H", "Accept: application/octet-stream", url], check=True, stdout=out)
         subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(hd), "-vf", "scale=720:1280:flags=lanczos",
                         "-c:v", "libx264", "-preset", "slow", "-crf", "24", "-maxrate", "2500k", "-bufsize", "5000k",
                         "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
@@ -131,6 +134,9 @@ def ecritures(dossier: Path) -> None:
     writes = []
     for c in lire(DONNEES / "data/clips.json", []):
         if (c.get("video") or {}).get("type") == "supprime" and c["id"] not in assets:
+            continue
+        if c.get("remplacee_par"):  # ancienne version : retirée de la salle
+            writes.append({"op": "delete", "collection": "clips", "doc_id": c["id"]})
             continue
         d = {k: c[k] for k in CHAMPS_CLIP if k in c}
         a = assets.get(c["id"], {})
