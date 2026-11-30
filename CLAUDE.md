@@ -76,7 +76,7 @@ API Pexels gratuite, plan gratuit Buffer, GitHub Actions gratuit.
 - `auto_approuver: false` : rien ne part sans validation (tableau de bord, ou workflow « Valider ou rejeter »).
 - Publication : TikTok **@clipgamebybon4** (décision du propriétaire le 30/11 : cette chaîne devient la chaîne musique,
   elle servait avant à la campagne CLIPUP du programme stream). Compte Buffer n°4 : secret `BUFFER_API_KEY_MUSIQUE`
-  dans CE dépôt (même clé que `BUFFER_API_KEY_CLIPUP` du stream). Créneaux 12 h / 18 h / 21 h (heure de France).
+  dans CE dépôt (même clé que `BUFFER_API_KEY_CLIPUP` du stream). Pour commencer : 1 seul créneau par jour, 19 h (heure de France, décision du 30/11).
   Dépôt public tampon `media-temp` partagé avec le stream, fichiers préfixés `musique-` (accès via DONNEES_TOKEN).
 - Les décisions de la salle de projection n'arrivent dans le dépôt de données qu'à la synchro faite par Claude :
   synchroniser après chaque série de validations, sinon rien n'est planifié.
