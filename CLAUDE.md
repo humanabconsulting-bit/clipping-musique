@@ -9,7 +9,9 @@
    balaie chaque mot à son apparition — STYLE VALIDÉ le 30/11 (M0017, M0018) : on le garde tel quel. Toujours vérifier une image
    en pleine résolution avant d'envoyer.
 4. **Rien d'écrit sur la vidéo pour l'artiste** (pas de @LaFouine…) : les @ et hashtags restent dans la LÉGENDE.
-5. Les raisons de refus de la salle de projection sont lues et corrigées (ex. paroles : `corrections` de l'artiste,
+5. **Accords (30/11)** : le propriétaire a les accords des artistes qu'il donne — NE PLUS LUI POSER LA QUESTION.
+   Quand il annonce un artiste, mettre `accord: true` avec la note « accord confirmé par le propriétaire le <date> ».
+6. Les raisons de refus de la salle de projection sont lues et corrigées (ex. paroles : `corrections` de l'artiste,
    mots ou phrases entières).
 
 ## Règle d'or (demandée par le propriétaire)
