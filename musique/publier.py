@@ -173,6 +173,43 @@ def nettoyer(cfg: dict, clips: list[dict], decisions: dict, maintenant_utc: date
             print(f"Release : {c.get('code')} supprimée (publiée depuis plus de 72 h)")
 
 
+def maintenant_code(code: str) -> None:
+    """Publie TOUT DE SUITE une vidéo validée (sur la 1ʳᵉ chaîne active), en remplaçant son créneau prévu."""
+    cfg = reglages()
+    clips_l = lire(CLIPS, [])
+    decisions = lire(DECISIONS, {})
+    c = next((x for x in clips_l if x.get("code") == code.strip().upper()), None)
+    if not c:
+        raise SystemExit(f"{code} introuvable")
+    d = decisions.setdefault(c["id"], {})
+    fiche = artiste(cfg, c["artiste"])
+    pb = controles.publiable(c, fiche, d)
+    if d.get("statut") != "approuve" and d.get("statut") != "publie":
+        pb.append("vidéo pas validée dans la salle de projection")
+    if pb:
+        raise SystemExit(f"{c['code']} bloquée : {' ; '.join(pb)}")
+    ch = next(x for x in cfg.get("chaines", []) if x.get("actif") and x.get("buffer_id"))
+    buffer.CLE = ch.get("buffer_cle", "BUFFER_API_KEY_MUSIQUE")
+    for info in (d.get("buffer") or {}).values():  # ancien post programmé : supprimé
+        if info.get("post"):
+            try:
+                buffer.supprimer(info["post"])
+            except Exception as e:
+                print(f"ancien post : {e}")
+    v = c["video"]
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run(["gh", "release", "download", v["tag"], "-p", v["nom"], "-D", tmp], check=True, capture_output=True)
+        d["cloud_url"] = cloud.envoyer(Path(tmp) / v["nom"], c["code"])
+    d.update(cloud_id=c["code"], cloud_le=maintenant())
+    d.pop("cloud_supprime", None)
+    pid = buffer.programmer(ch["buffer_id"], "tiktok", d.get("legende") or c.get("legende", ""), d["cloud_url"], None)
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    d["buffer"] = {ch["buffer_id"]: {"post": pid, "chaine": ch["nom"], "le": maintenant(), "prevu": now}}
+    d.update(statut="publie", chaine=ch["nom"], prevu_le=now, publie_le=now, maj=maintenant())
+    ecrire(DECISIONS, decisions)
+    print(f"✔ {c['code']} envoyée tout de suite sur {ch['nom']} (post Buffer {pid})")
+
+
 def main(planning_seul: bool = False) -> None:
     cfg = reglages()
     clips_l = lire(CLIPS, [])
@@ -192,4 +229,7 @@ def main(planning_seul: bool = False) -> None:
 
 
 if __name__ == "__main__":
-    main(planning_seul=sys.argv[1:2] == ["planning"])
+    if sys.argv[1:2] == ["maintenant"]:
+        maintenant_code(sys.argv[2])
+    else:
+        main(planning_seul=sys.argv[1:2] == ["planning"])

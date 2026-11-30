@@ -10,6 +10,9 @@ on:
         description: "Planning seulement (rien n'est envoyé)"
         type: boolean
         default: false
+      maintenant:
+        description: "Code à publier TOUT DE SUITE (ex. M0017), vide = normal"
+        default: ""
 
 permissions:
   contents: read
@@ -26,6 +29,7 @@ env:
   BUFFER_API_KEY_MUSIQUE: ${{ secrets.BUFFER_API_KEY_MUSIQUE }}
   PUBLIC_REPO_TOKEN: ${{ secrets.PUBLIC_REPO_TOKEN || secrets.DONNEES_TOKEN }}  # DONNEES_TOKEN a aussi accès à media-temp
   PLANNING_SEUL: ${{ inputs.planning_seul }}
+  MAINTENANT: ${{ inputs.maintenant }}
 
 jobs:
   publier:
@@ -39,7 +43,8 @@ jobs:
           lourd: "false"
       - name: "📅 Planning + 📤 programmation Buffer + 🧹 nettoyage"
         run: |
-          if [ "$PLANNING_SEUL" = "true" ]; then python -m musique.publier planning; else python -m musique.publier; fi
+          if [ -n "$MAINTENANT" ]; then python -m musique.publier maintenant "$MAINTENANT"
+          elif [ "$PLANNING_SEUL" = "true" ]; then python -m musique.publier planning; else python -m musique.publier; fi
       - name: "📊 Sauvegarde"
         env:
           MESSAGE: "Publications programmées"
