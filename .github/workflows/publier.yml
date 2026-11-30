@@ -24,7 +24,7 @@ env:
   GH_REPO: humanabconsulting-bit/clipping-musique-donnees
   GH_TOKEN: ${{ secrets.DONNEES_TOKEN }}
   BUFFER_API_KEY_MUSIQUE: ${{ secrets.BUFFER_API_KEY_MUSIQUE }}
-  PUBLIC_REPO_TOKEN: ${{ secrets.PUBLIC_REPO_TOKEN }}
+  PUBLIC_REPO_TOKEN: ${{ secrets.PUBLIC_REPO_TOKEN || secrets.DONNEES_TOKEN }}  # DONNEES_TOKEN a aussi accès à media-temp
   PLANNING_SEUL: ${{ inputs.planning_seul }}
 
 jobs:

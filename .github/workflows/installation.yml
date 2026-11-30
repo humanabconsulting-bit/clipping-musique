@@ -45,7 +45,7 @@ jobs:
 
       - name: "🌐 Dépôt public tampon (publication, plus tard)"
         env:
-          PUBLIC_REPO_TOKEN: ${{ secrets.PUBLIC_REPO_TOKEN }}
+          PUBLIC_REPO_TOKEN: ${{ secrets.PUBLIC_REPO_TOKEN || secrets.DONNEES_TOKEN }}
         run: |
           if [ -z "$PUBLIC_REPO_TOKEN" ]; then echo "ℹ PUBLIC_REPO_TOKEN pas encore ajouté (nécessaire seulement pour publier)"; exit 0; fi
           GH_TOKEN="$PUBLIC_REPO_TOKEN" gh repo view humanabconsulting-bit/media-temp --json name -q .name && echo "✔ media-temp accessible"

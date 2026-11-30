@@ -74,8 +74,12 @@ API Pexels gratuite, plan gratuit Buffer, GitHub Actions gratuit.
 ## Codes et réglages
 - Codes courts `M0001`… dans `data/clips.json`. Clips 1080×1920, 30 i/s, ~16 Mo, 15–30 s par défaut.
 - `auto_approuver: false` : rien ne part sans validation (tableau de bord, ou workflow « Valider ou rejeter »).
-- Publication : TikTok seul pour commencer, compte Buffer « musique » (secret `BUFFER_API_KEY_MUSIQUE`),
-  dépôt public tampon `media-temp` partagé avec le stream, fichiers préfixés `musique-`.
+- Publication : TikTok **@clipgamebybon4** (décision du propriétaire le 30/11 : cette chaîne devient la chaîne musique,
+  elle servait avant à la campagne CLIPUP du programme stream). Compte Buffer n°4 : secret `BUFFER_API_KEY_MUSIQUE`
+  dans CE dépôt (même clé que `BUFFER_API_KEY_CLIPUP` du stream). Créneaux 12 h / 18 h / 21 h (heure de France).
+  Dépôt public tampon `media-temp` partagé avec le stream, fichiers préfixés `musique-` (accès via DONNEES_TOKEN).
+- Les décisions de la salle de projection n'arrivent dans le dépôt de données qu'à la synchro faite par Claude :
+  synchroniser après chaque série de validations, sinon rien n'est planifié.
 
 ## Dépôt de fichiers
 - Le propriétaire donne la matière par artiste (clips, vidéos) : lien WeTransfer / Drive dans le chat, ou fichiers.
