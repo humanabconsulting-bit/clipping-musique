@@ -41,11 +41,12 @@ def choisir_accroche(c: dict, cfg: dict) -> str:
 
 
 def mention(fiche: dict) -> str:
-    """@compte TikTok de l'artiste (réglage `tiktok`), sinon @NomSansEspaces."""
+    """@compte TikTok de l'artiste (réglage `tiktok`). Sans compte noté : rien (jamais un @ inventé qui
+    pourrait taguer quelqu'un d'autre) — le hashtag du nom reste dans la légende."""
     t = (fiche.get("tiktok") or "").strip()
     if t:
         return t if t.startswith("@") else f"@{t}"
-    return "@" + "".join(ch for ch in fiche.get("nom", "") if ch.isalnum())
+    return ""
 
 
 def legende(c: dict, fiche: dict, cfg: dict) -> str:
@@ -62,7 +63,7 @@ def legende(c: dict, fiche: dict, cfg: dict) -> str:
     # reacts de streamers : on les crédite toujours (« react @streamer »)
     reacts = [x for x in c.get("credits_visuels", []) if x.startswith("react @")]
     credit = (" " + " ".join(reacts[:2])) if reacts else ""
-    texte = f"{accroche} {mention(fiche)}{credit} {' '.join(propres[:5])}".strip()
+    texte = " ".join(x for x in [accroche, mention(fiche), credit.strip(), " ".join(propres[:5])] if x).strip()
     if fiche.get("contenu_de_marque"):
         texte = f"Publicité · {texte}"
     return texte
