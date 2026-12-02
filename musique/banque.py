@@ -225,13 +225,34 @@ def indexer(banque: str | None = None, dossier: Path | None = None) -> dict:
     return index
 
 
+def nettoyer(banque: str, minimum: int) -> None:
+    """Supprime d'une banque les vidéos trop petites (côté court < minimum px) : fichier ET fiche d'index."""
+    index = lire_index()
+    fiches = index.get(banque, {})
+    a_supprimer = [n for n, f in fiches.items() if min(f.get("largeur", 0), f.get("hauteur", 0)) < minimum]
+    for nom in a_supprimer:
+        r = subprocess.run(["gh", "release", "delete-asset", banque, nom, "-y"], capture_output=True, text=True)
+        if r.returncode == 0 or "not found" in (r.stderr or "").lower():
+            del fiches[nom]
+            print(f"– {nom} supprimée")
+        else:
+            print(f"✘ {nom} : {r.stderr.strip()[-200:]}")
+    ecrire(BANQUE, index)
+    print(f"{banque} : {len(a_supprimer)} vidéo(s) sous {minimum}p supprimée(s), {len(fiches)} restante(s)")
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
-    p.add_argument("action", choices=["indexer", "liste"])
+    p.add_argument("action", choices=["indexer", "liste", "nettoyer"])
+    p.add_argument("--sous", type=int, default=720, help="nettoyer : supprime les vidéos sous cette qualité (px)")
     p.add_argument("--banque", default="")
     p.add_argument("--dossier", type=Path)
     a = p.parse_args()
-    if a.action == "liste":
+    if a.action == "nettoyer":
+        if not a.banque:
+            raise SystemExit("--banque obligatoire pour nettoyer")
+        nettoyer(a.banque, a.sous)
+    elif a.action == "liste":
         print(json.dumps({b: sorted(v) for b, v in lire_index().items()}, ensure_ascii=False, indent=1))
     else:
         indexer(a.banque or None, a.dossier)

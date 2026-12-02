@@ -3,6 +3,18 @@ name: "Banque : indexer"
 # Après avoir déposé des vidéos dans la Release « banque » : analyse les nouvelles (durée, couleurs, mouvement…).
 on:
   workflow_dispatch:
+    inputs:
+      action:
+        description: "indexer (nouvelles vidéos) ou nettoyer (supprime les vidéos sous la qualité minimale)"
+        type: choice
+        options: [indexer, nettoyer]
+        default: indexer
+      banque:
+        description: "Dossier (ex. banque-lafouine) ; vide = toutes les banques pour indexer"
+        default: ""
+      sous:
+        description: "nettoyer : qualité minimale gardée (px, côté court)"
+        default: "720"
 
 permissions:
   contents: read
@@ -27,10 +39,16 @@ jobs:
         with:
           jeton: ${{ secrets.DONNEES_TOKEN }}
       - name: "🗂️ Indexer la banque"
-        run: python -m musique.banque indexer
+        env:
+          I_ACTION: ${{ inputs.action || 'indexer' }}
+          I_BANQUE: ${{ inputs.banque }}
+          I_SOUS: ${{ inputs.sous || '720' }}
+        run: |
+          if [ "$I_ACTION" = "nettoyer" ]; then python -m musique.banque nettoyer --banque "$I_BANQUE" --sous "$I_SOUS"
+          else python -m musique.banque indexer ${I_BANQUE:+--banque "$I_BANQUE"}; fi
       - name: "📊 Sauvegarde"
         env:
-          MESSAGE: "Banque lifestyle indexée"
+          MESSAGE: "Banque mise à jour"
         run: |
           cd donnees
           git config user.name "clipping-musique-bot"
