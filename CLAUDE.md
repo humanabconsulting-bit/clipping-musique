@@ -63,6 +63,13 @@ API Pexels gratuite, plan gratuit Buffer, GitHub Actions gratuit.
 - 24/11 : plus de @artiste écrit sur la vidéo (`credit_sur_video: ""`) ; il sera remplacé par le nom de la chaîne
   quand elle existera (mettre "@nomdelachaine"). La légende TikTok garde la mention @artiste.
 
+## Produire une vidéo en peu d'étapes (économie de tokens, 04/12)
+1. `python3 outils/produire.py monter --mode son --source <fichier> --artiste <cle> --titre "<son>" --passage 0:28-1:10`
+   (lance, attend, résume en ~8 lignes, fabrique les aperçus, affiche DOSSIER et A_ENVOYER) ;
+2. Artifact publish asset:true avec les fichiers A_ENVOYER → écrire le résultat dans <DOSSIER>/assets.txt ;
+3. ArtifactData get etat/resume (pour sa version) → `python3 outils/produire.py salle <DOSSIER> <DOSSIER>/assets.txt <version>`
+   → passer le JSON affiché à ArtifactData batch. Ne pas relire les journaux complets.
+
 ## Salle de projection (tableau de bord)
 - Artifact : https://claude.ai/artifact/DkaXyHfxBeniePiM27KAxT (page : `artifact/salle-de-projection.html`).
 - Le propriétaire y regarde chaque vidéo (aperçu 720p), valide ou refuse avec raisons + explication ; planning des
