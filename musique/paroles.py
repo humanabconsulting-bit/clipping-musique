@@ -197,7 +197,7 @@ def corriger(mots: list[dict], corrections: dict) -> list[dict]:
 
 def paroles_passage(audio_passage: Path, dossier: Path, cfg: dict, fichier_paroles: Path | None,
                     debut_dans_morceau: float, langue: str | None = None, log=print,
-                    fiche: dict | None = None, titre: str = "") -> tuple[list[dict], str, str]:
+                    fiche: dict | None = None, titre: str = "", rapide: bool = False) -> tuple[list[dict], str, str]:
     """Mots horodatés (relatifs au passage), langue, source utilisée.
 
     Ordre : 1) paroles fournies ; 2) paroles trouvées en ligne (son déjà sorti) ; 3) reconnaissance automatique
@@ -208,6 +208,24 @@ def paroles_passage(audio_passage: Path, dossier: Path, cfg: dict, fichier_parol
     duree = montage.duree_video(audio_passage)
     source_audio = audio_passage
     origine = "whisper"
+    if rapide and cfg.get("separer_voix", True) and not (fichier_paroles and fichier_paroles.exists()):
+        # mode rapide (07/12) : paroles trouvées en ligne → on se cale sur le morceau complet, sans séparer
+        # la voix (≈ 3 min de gagnées) ; si ça ne colle pas assez, on refait la méthode complète.
+        f = chercher_en_ligne(fiche.get("nom", ""), titre, dossier, log) if cfg.get("paroles_en_ligne", True) else None
+        if f:
+            vocab = " ".join(cfg.get("vocabulaire", []) + fiche.get("vocabulaire", []))
+            consigne = f"{fiche.get('nom', '')}. Rap français. {vocab}".strip()
+            mots, langue_det = montage.transcrire(audio_passage, cfg.get("modele_whisper_paroles", "large-v3-turbo"),
+                                                  langue or fiche.get("langue") or cfg.get("langue"), consigne,
+                                                  int(cfg.get("faisceau_whisper", 5)))
+            lignes = [{"debut": None, "texte": x["texte"]} for x in lire_paroles(f)]
+            alignes = aligner(lignes, mots, duree, debut_dans_morceau)
+            accord = taux_accord(alignes, mots) if alignes else 0.0
+            if alignes and accord >= 0.35:
+                log(f"   mode rapide (sans séparer la voix) : {int(accord * 100)} % des mots entendus correspondent")
+                corrections = {**cfg.get("corrections", {}), **fiche.get("corrections", {})}
+                return corriger(alignes, corrections), langue_det, "paroles_en_ligne_rapide"
+            log(f"   mode rapide : seulement {int(accord * 100)} % → méthode complète (voix séparée)", "alerte")
     if cfg.get("separer_voix", True):
         voix = separer_voix(audio_passage, dossier / "demucs")
         if voix:

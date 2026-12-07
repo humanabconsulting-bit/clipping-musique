@@ -292,7 +292,8 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
             origine, langue = "demo", "fr"
         else:
             mots, langue, origine = paroles.paroles_passage(audio_p, d, cfg, f_paroles, c["debut"], log=log,
-                                                            fiche=fiche, titre=c.get("titre_son", ""))
+                                                            fiche=fiche, titre=c.get("titre_son", ""),
+                                                            rapide=bool(params.get("rapide")))
         c.update(paroles_source=origine, langue=langue, paroles=" ".join(w["mot"] for w in mots),
                  paroles_mots=[[round(w["debut"], 2), w["mot"]] for w in mots])  # mot par mot (pour vérifier)
         log(f"   paroles : {len(mots)} mot(s) ({origine}{', ' + langue if langue else ''})")
@@ -505,6 +506,7 @@ def main() -> int:
     p.add_argument("--qualite-min", dest="qualite_min", default="", help="forcer la qualité minimale (px), 0 = tout accepter")
     p.add_argument("--react", default="", help="mode react : fichier précis de banque-reacts (sinon choisi seul)")
     p.add_argument("--tags", default="", help="tags de la banque / mots Pexels, séparés par des virgules")
+    p.add_argument("--rapide", action="store_true", help="paroles en ligne sans séparer la voix (plus rapide)")
     p.add_argument("--demo", action="store_true")
     # options supplémentaires du workflow (champ « options »), ex. --paroles jefe.lrc --debut 1:12 --fin 1:40
     import shlex

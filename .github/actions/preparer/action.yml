@@ -21,13 +21,26 @@ runs:
         python-version: "3.12"
         cache: pip
         cache-dependency-path: requirements.txt
+    # outils Python gardés d'un passage à l'autre (≈ 5 min de gagnées) : réinstallés seulement si
+    # requirements.txt change
+    - name: "💾 Cache des outils Python"
+      id: cache-outils
+      if: inputs.lourd == 'true'
+      uses: actions/cache@v4
+      with:
+        path: ${{ env.pythonLocation }}
+        key: outils-${{ runner.os }}-py312-${{ hashFiles('requirements.txt') }}-v1
     - name: "🧰 Outils"
       shell: bash
       run: |
         if [ "${{ inputs.lourd }}" = "true" ]; then
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-noto-core > /dev/null
-          pip install -q torch torchaudio --index-url https://download.pytorch.org/whl/cpu
-          pip install -q -r requirements.txt demucs
+          if [ "${{ steps.cache-outils.outputs.cache-hit }}" != "true" ]; then
+            pip install -q torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+            pip install -q -r requirements.txt demucs
+          else
+            echo "outils Python repris du cache"
+          fi
         else
           pip install -q requests
         fi
