@@ -331,7 +331,33 @@ td.num { font-family: var(--f-chiffre); font-variant-numeric: tabular-nums; }
     const src = hd || (c.video_asset ? "/_blob/" + c.video_asset : null);
     if (!src) return null;
     const nom = `${c.code}_${(c.artiste || "").replace(/[^a-z0-9_-]/gi, "")}_${(c.titre_son || "").replace(/[^a-z0-9]+/gi, "-")}.mp4`;
-    const telecharger = el("a", { class: "b-neon", href: src, download: nom, text: hd ? "⬇ Télécharger (HD)" : "⬇ Télécharger" });
+    // Téléchargement par la plateforme (marche dans l'appli Claude sur téléphone : feuille de partage →
+    // « Enregistrer la vidéo ») ; sinon simple lien de téléchargement (navigateur d'ordinateur).
+    const telecharger = el("button", { class: "b-neon", type: "button", text: hd ? "⬇ Télécharger (HD)" : "⬇ Télécharger" });
+    telecharger.addEventListener("click", async () => {
+      const dl = await claude.use("downloads");
+      note.className = "note"; note.textContent = "Préparation de la vidéo…";
+      try {
+        const rep = await fetch(src);
+        if (!rep.ok) throw { code: "fetch" };
+        const blob = await rep.blob();
+        if (dl) {
+          await dl.save({ filename: nom, data: blob });
+          note.className = "note ok"; note.textContent = "Vidéo enregistrée ✓ (sur iPhone : choisis « Enregistrer la vidéo »)";
+        } else {
+          const a = el("a", { href: URL.createObjectURL(blob), download: nom });
+          document.body.append(a); a.click(); a.remove();
+          note.className = "note ok"; note.textContent = "Téléchargement lancé ✓";
+        }
+      } catch (e) {
+        const code = e && e.code;
+        note.className = "note err";
+        note.textContent = code === "declined" ? "Téléchargement annulé." :
+          code === "host_unavailable" ? "Cette appli ne peut pas enregistrer de fichier : ouvre la salle dans Safari ou Chrome." :
+          code === "rate_limited" ? "Patiente quelques secondes puis réessaie." :
+          "Le téléchargement n'a pas marché : réessaie, ou ouvre la salle sur claude.ai dans ton navigateur.";
+      }
+    });
     const texte = c.legende_tiktok || c.legende || "";
     const zone = el("textarea", { readonly: true, "aria-label": `Légende TikTok de ${c.code}` });
     zone.value = texte;
@@ -344,7 +370,7 @@ td.num { font-family: var(--f-chiffre); font-variant-numeric: tabular-nums; }
     const son = urlSure(c.son_tiktok) ? el("a", { class: "son", href: c.son_tiktok, target: "_blank", rel: "noopener", text: "🎵 Ouvrir le son TikTok à utiliser" }) : null;
     return el("div", { class: "poster" }, el("h4", { text: "Poster sur TikTok" }),
       el("div", { class: "boutons" }, telecharger, copier), zone, son, note,
-      el("div", { class: "note", text: "Sur iPhone : la vidéo s'ouvre → bouton Partager → « Enregistrer la vidéo »." }));
+      el("div", { class: "note", text: "Sur iPhone : appuie sur Télécharger, accepte, puis choisis « Enregistrer la vidéo »." }));
   }
 
   async function decider(c, valeurs, note) {
