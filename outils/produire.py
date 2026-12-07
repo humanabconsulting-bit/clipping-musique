@@ -96,8 +96,10 @@ def monter(a) -> None:
 
 
 def salle(dossier: Path, resultat: Path, version_resume: int) -> None:
-    sync.noter_assets(dossier, resultat)
-    sync.ecritures(dossier)
+    import contextlib
+    with contextlib.redirect_stdout(sys.stderr):  # seul le JSON sort sur stdout
+        sync.noter_assets(dossier, resultat)
+        sync.ecritures(dossier)
     codes = {p.stem for p in (dossier / "apercus").glob("*.mp4")}
     w = [e for e in sync.lire(dossier / "ecritures.json", [])
          if (e["collection"] == "clips" and e["doc_id"] in codes and e["op"] == "set")
