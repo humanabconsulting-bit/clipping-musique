@@ -52,8 +52,14 @@ def attendre(workflow: str, depuis: str) -> tuple[str, str]:
 def journal(rid: str) -> list[str]:
     with tempfile.TemporaryDirectory() as t:
         z = Path(t) / "l.zip"
-        z.write_bytes(subprocess.run(["gh", "api", f"repos/{CODE}/actions/runs/{rid}/logs"],
-                                     capture_output=True, check=True).stdout)
+        for essai in range(8):  # les journaux arrivent parfois quelques secondes après la fin
+            r = subprocess.run(["gh", "api", f"repos/{CODE}/actions/runs/{rid}/logs"], capture_output=True)
+            if r.returncode == 0:
+                break
+            time.sleep(15)
+        else:
+            return ["(journal indisponible)"]
+        z.write_bytes(r.stdout)
         lignes = []
         with zipfile.ZipFile(z) as f:
             for n in f.namelist():
@@ -78,6 +84,10 @@ def monter(a) -> None:
     gh(*cmd)
     time.sleep(10)
     rid, fin = attendre("musique.yml", debut)
+    suite(rid, fin, debut)
+
+
+def suite(rid: str, fin: str, debut: str) -> None:
     lignes = journal(rid)
     subprocess.run(["git", "-C", str(DONNEES), "pull", "-q", "--rebase", "origin", "main"], capture_output=True)
     clips = sync.lire(DONNEES / "data/clips.json", [])
@@ -123,6 +133,9 @@ if __name__ == "__main__":
     m.add_argument("--duree", default="15-45")
     m.add_argument("--nb", type=int, default=1)
     m.add_argument("--options", default="")
+    re_ = s.add_parser("reprendre", help="finir après un montage déjà terminé")
+    re_.add_argument("run")
+    re_.add_argument("depuis", help="date UTC du lancement, ex. 2026-12-07T10:00:00Z")
     sa = s.add_parser("salle")
     sa.add_argument("dossier", type=Path)
     sa.add_argument("resultat", type=Path)
@@ -130,5 +143,7 @@ if __name__ == "__main__":
     a = p.parse_args()
     if a.action == "monter":
         monter(a)
+    elif a.action == "reprendre":
+        suite(a.run, "success", a.depuis)
     else:
         salle(a.dossier, a.resultat, a.version_resume)
