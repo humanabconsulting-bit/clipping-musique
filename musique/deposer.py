@@ -132,28 +132,54 @@ def google_drive(url: str, dossier: Path) -> list[Path]:
 
 
 def tiktok_video(lien: str, dossier: Path) -> list[Path]:
-    """Vidéo TikTok (vm.tiktok.com/… ou tiktok.com/@…/video/…) → mp4 + fiche .json (description, son, durée)
-    pour retrouver le passage du clip et du son que le propriétaire montre en exemple."""
+    """Vidéo TikTok (vm.tiktok.com/… ou tiktok.com/@…/video/…) → mp4 + fiche .txt (description, son, durée)
+    pour retrouver le passage du clip et du son que le propriétaire montre en exemple.
+    1) page web (données de la page) ; 2) sinon yt-dlp sur l'adresse complète."""
     import json as _json
-    try:
-        import yt_dlp  # noqa: F401
-    except ImportError:
-        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "yt-dlp"], check=True)
-    r = subprocess.run([sys.executable, "-m", "yt_dlp", "-q", "--no-warnings", "-f", "best[ext=mp4]/best",
-                        "--write-info-json", "-o", str(dossier / "tiktok-%(id)s.%(ext)s"), lien],
-                       capture_output=True, text=True)
-    if r.returncode != 0:
-        raise RuntimeError(f"TikTok : vidéo impossible à télécharger ({(r.stderr or '').strip()[-200:]})")
-    sortie = []
-    for f in dossier.glob("tiktok-*.info.json"):
-        i = _json.loads(f.read_text(encoding="utf-8"))
-        fiche = dossier / f.name.replace(".info.json", ".txt")
-        fiche.write_text("\n".join(f"{k} : {i.get(k)}" for k in ("description", "track", "artist", "duration",
-                                                                   "uploader")) + "\n", encoding="utf-8")
-        f.unlink()
-        sortie.append(fiche)
-        print(f"TikTok : {i.get('track') or '?'} — {i.get('artist') or '?'} ({i.get('duration')} s)")
-    return sortie + [f for f in dossier.glob("tiktok-*.mp4")]
+    s = requests.Session()
+    s.headers.update(NAVIGATEUR | {"Accept-Language": "fr-FR,fr;q=0.9"})
+    r = s.get(lien, timeout=60, allow_redirects=True)
+    complet, page = r.url.split("?")[0], r.text
+    ident = re.search(r"/video/(\d+)", complet)
+    ident = ident.group(1) if ident else "inconnu"
+    fiche, video = {}, None
+    m = re.search(r'<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>(.*?)</script>', page, re.S)
+    if m:
+        try:
+            it = _json.loads(m.group(1))["__DEFAULT_SCOPE__"]["webapp.video-detail"]["itemInfo"]["itemStruct"]
+            mu = it.get("music") or {}
+            fiche = {"description": it.get("desc"), "son": mu.get("title"), "auteur du son": mu.get("authorName"),
+                     "son original": mu.get("original"), "duree": (it.get("video") or {}).get("duration"),
+                     "compte": (it.get("author") or {}).get("uniqueId"), "lien": complet}
+            v = it.get("video") or {}
+            for cle in ("downloadAddr", "playAddr"):
+                if v.get(cle):
+                    dest = dossier / f"tiktok-{ident}.mp4"
+                    try:
+                        _telecharger(v[cle], dest, s)
+                        if dest.stat().st_size > 50_000:
+                            video = dest
+                            break
+                    except Exception as e:
+                        print(f"TikTok : {cle} refusé ({e})")
+        except (KeyError, ValueError) as e:
+            print(f"TikTok : données de page illisibles ({e})")
+    if video is None:
+        try:
+            import yt_dlp  # noqa: F401
+        except ImportError:
+            subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-U", "yt-dlp"], check=True)
+        r2 = subprocess.run([sys.executable, "-m", "yt_dlp", "-q", "--no-warnings", "-f", "best[ext=mp4]/best",
+                             "-o", str(dossier / f"tiktok-{ident}.%(ext)s"), complet], capture_output=True, text=True)
+        trouves = list(dossier.glob(f"tiktok-{ident}.*"))
+        if r2.returncode != 0 or not trouves:
+            raise RuntimeError(f"TikTok : vidéo impossible à télécharger ({(r2.stderr or '').strip()[-200:]}). "
+                               "Envoie la vidéo en fichier à Claude.")
+        video = trouves[0]
+    txt = dossier / f"tiktok-{ident}.txt"
+    txt.write_text("\n".join(f"{k} : {v}" for k, v in fiche.items()) + "\n", encoding="utf-8")
+    print(f"TikTok : son « {fiche.get('son', '?')} » ({fiche.get('duree', '?')} s)")
+    return [video, txt]
 
 
 def recuperer(lien: str, dossier: Path) -> list[Path]:
