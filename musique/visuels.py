@@ -32,17 +32,17 @@ class VisuelsRefuses(RuntimeError):
 # Réglage `themes_paroles` (config) pour en ajouter : {"mot1|mot2": ["tag1", "tag2"]}.
 THEMES = {
     "kiff|kiffe|kiffer|kiffes|kiffeuse|plaisir|vacances|detente|chill|tranquille|douceur|bien": [
-        "hotel", "chambre", "piscine", "yacht", "villa", "couple", "riviera"],
+        "hotel", "chambre", "piscine", "yacht", "yaucht", "villa", "couple", "riviera"],
     "argent|billet|billets|oseille|biff|euros|thune|liasse|riche|money|cash|sous": [
         "argent", "montre", "villa", "jetprive", "jet"],
     "voiture|gamos|bolide|rouler|roule|caisse|vitesse|moteur|volant|bmw|mercedes|ferrari|porsche": [
         "voiture", "ferrari", "rs3", "puissante", "course"],
     "mer|plage|bateau|yacht|soleil|ocean|vague|vagues|ile|bronzer": [
-        "yacht", "jetski", "paysage", "piscine", "riviera", "mere"],
+        "yacht", "yaucht", "jetski", "paysage", "piscine", "riviera", "mere"],
     "manger|resto|restaurant|diner|caviar|champagne|table|bouteille|verre": [
-        "restaurant", "restuurant", "caviar", "illimune"],
+        "restaurant", "restuurant", "luxieux", "caviar", "illimune"],
     "luxe|marque|gucci|prada|vuitton|dior|montre|rolex|bijoux|diamant|diamants|chaine": [
-        "montre", "argent", "villa", "yacht", "luxe"],
+        "montre", "argent", "villa", "yacht", "yaucht", "luxe", "luxieux"],
     "avion|jet|voyage|voyager|monde|pays|partir|loin|ciel": [
         "jet", "jetprive", "helicoptere", "suisse", "montagne"],
     "nuit|soiree|lumiere|lumieres|ville": ["restaurant", "illimune", "voiture", "noir"],
