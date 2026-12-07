@@ -67,27 +67,60 @@ def rendre_segment(source: Path, depart: float, nb_images: int, sortie: Path, zo
 
 
 def images_sur_le_beat(choix: list[dict], chemins: list[Path], segs: list[tuple[float, float, float]],
-                       dossier: Path, zoom: bool = True, largeur: int = LARGEUR, hauteur: int = HAUTEUR) -> Path:
-    """Vidéo muette des plans coupés sur les mesures (taille largeur × hauteur)."""
+                       dossier: Path, zoom: bool = True, largeur: int = LARGEUR, hauteur: int = HAUTEUR,
+                       fondu: float = 0.0) -> Path:
+    """Vidéo muette des plans coupés sur les mesures (taille largeur × hauteur).
+    `fondu` (s) : fondu enchaîné court au début de chaque nouveau plan (0 = coupe sèche). Le nouveau plan
+    commence à apparaître pile sur la mesure ; la durée totale reste exacte (calée sur le son).
+    Des segments qui se suivent dans la MÊME vidéo au même moment (mode base) sont rendus d'un seul tenant."""
     dossier.mkdir(parents=True, exist_ok=True)
-    morceaux = []
+    groupes = []  # [debut_image, fin_image, choix, chemin, k]
     for k, ((a, b, _), c, src) in enumerate(zip(segs, choix, chemins)):
-        nb = int(round(b * IPS)) - int(round(a * IPS))  # cumul exact : pas de décalage avec le beat
-        if nb <= 0:
+        i0, i1 = int(round(a * IPS)), int(round(b * IPS))  # cumul exact : pas de décalage avec le beat
+        if i1 <= i0:
             continue
-        morceaux.append(rendre_segment(src, c["depart"], nb, dossier / f"seg{k:03d}.mp4", zoom, 1 if k % 2 == 0 else -1,
-                                       c["plan"].get("centre_visage"), largeur, hauteur))
-    liste = dossier / "liste.txt"
-    liste.write_text("".join(f"file '{m.resolve()}'\n" for m in morceaux), encoding="utf-8")
+        if groupes:
+            g = groupes[-1]
+            pc = g[2]
+            if (pc["nom"] == c["nom"] and pc.get("origine") == "base" and c.get("origine") == "base"
+                    and abs(pc["depart"] + (g[1] - g[0]) / IPS - c["depart"]) < 0.08):
+                g[1] = i1
+                continue
+        groupes.append([i0, i1, c, src, k])
+    t = int(round(fondu * IPS)) if fondu > 0 else 0
+    morceaux, longueurs = [], []
+    for n, (i0, i1, c, src, k) in enumerate(groupes):
+        nb = i1 - i0
+        extra = t if (t and n < len(groupes) - 1) else 0
+        morceaux.append(rendre_segment(src, c["depart"], nb + extra, dossier / f"seg{k:03d}.mp4", zoom,
+                                       1 if k % 2 == 0 else -1, c["plan"].get("centre_visage"), largeur, hauteur))
+        longueurs.append(nb)
     images = dossier / "images.mp4"
-    executer(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(liste), "-c", "copy",
-              str(images)])
+    if not t or len(morceaux) == 1:
+        liste = dossier / "liste.txt"
+        liste.write_text("".join(f"file '{m.resolve()}'\n" for m in morceaux), encoding="utf-8")
+        executer(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(liste),
+                  "-c", "copy", str(images)])
+        return images
+    entrees, f = [], []
+    for n, m in enumerate(morceaux):
+        entrees += ["-i", str(m)]
+        f.append(f"[{n}:v]settb=AVTB,fps={IPS},setpts=PTS-STARTPTS[s{n}]")
+    prec, cumul = "s0", 0
+    for n in range(1, len(morceaux)):
+        cumul += longueurs[n - 1]
+        sortie = f"x{n}"
+        f.append(f"[{prec}][s{n}]xfade=transition=fade:duration={t / IPS:.4f}:offset={cumul / IPS:.4f}[{sortie}]")
+        prec = sortie
+    executer(["ffmpeg", "-y", "-loglevel", "error", *entrees, "-filter_complex", ";".join(f), "-map", f"[{prec}]",
+              "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", str(images)])
     return images
 
 
 def monter(choix: list[dict], chemins: list[Path], segs: list[tuple[float, float, float]], audio: Path,
-           ass: Path, sortie: Path, dossier: Path, zoom: bool = True, etalonnage: str = "") -> Path:
-    images = images_sur_le_beat(choix, chemins, segs, dossier, zoom)
+           ass: Path, sortie: Path, dossier: Path, zoom: bool = True, etalonnage: str = "",
+           fondu: float = 0.0) -> Path:
+    images = images_sur_le_beat(choix, chemins, segs, dossier, zoom, fondu=fondu)
     duree = segs[-1][1]
     executer(["ffmpeg", "-y", "-loglevel", "error", "-i", str(images), "-i", str(audio),
               "-filter_complex", f"[0:v]{montage.sous_titres(ass, etalonnage)}[v]", "-map", "[v]", "-map", "1:a",

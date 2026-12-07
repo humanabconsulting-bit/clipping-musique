@@ -211,7 +211,8 @@ def _visuels_pour(c: dict, params: dict, cfg: dict, fiche: dict, log) -> list[di
     raise visuels.VisuelsRefuses(f"visuels « {choix_v} » inconnus (banque | clip_artiste | pexels)")
 
 
-def _choix_base(c: dict, source: Path, segs: list, params: dict, cfg: dict, fiche: dict, qmin: int, log) -> list[dict]:
+def _choix_base(c: dict, source: Path, segs: list, params: dict, cfg: dict, fiche: dict, qmin: int, log,
+                mots: list | None = None) -> list[dict]:
     """Mode `base` : la vidéo fournie est la BASE (son et images synchronisés), avec de petits extraits
     (vidéos de l'artiste / lifestyle) glissés sur certaines mesures. Réglage `part_extraits` (0,3 = 30 %)."""
     from . import banque as bq
@@ -238,7 +239,8 @@ def _choix_base(c: dict, source: Path, segs: list, params: dict, cfg: dict, fich
                                   cfg, fiche, log)
             plans = [p for p in plans if p["nom"] != source.name]
             plans = visuels.filtrer_qualite(plans, qmin, log)
-            for k, x in zip(inserts, visuels.choisir_plans(plans, [segs[k] for k in inserts], c["id"])):
+            for k, x in zip(inserts, visuels.choisir_plans(plans, [segs[k] for k in inserts], c["id"],
+                                                                       mots, cfg.get("themes_paroles"))):
                 choix_ext[k] = x
         except visuels.VisuelsRefuses as e:
             log(f"   pas d'extraits ajoutés ({e}) : la vidéo de base seule", "alerte")
@@ -342,11 +344,11 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
         qmin = params.get("qualite_min")
         qmin = int(qmin if qmin not in (None, "") else cfg.get("qualite_min_px", 720))
         if c["mode"] == "base":
-            choix = _choix_base(c, source, segs, params, cfg, fiche, qmin, log)
+            choix = _choix_base(c, source, segs, params, cfg, fiche, qmin, log, mots)
         else:
             plans = _visuels_pour(c, params, cfg, fiche, log)
             plans = visuels.filtrer_qualite(plans, qmin, log)
-            choix = visuels.choisir_plans(plans, segs, c["id"])
+            choix = visuels.choisir_plans(plans, segs, c["id"], mots, cfg.get("themes_paroles"))
         chemins = [visuels.chemin_plan(x["plan"]) for x in choix]
         c["visuels_source"] = choix[0]["origine"] if choix else ""
         c["plans"] = [{"nom": x["nom"], "depart": x["depart"], "duree": x["duree"], "origine": x["origine"]}
@@ -367,7 +369,8 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
             r_depart = round(max(0.0, min(r.get("duree", duree) - duree - 0.5, r.get("duree", duree) * 0.2)), 2)
             cadre = react.cadre_camera(r_chemin, r_depart, duree)
             bas = montage_beat.images_sur_le_beat(choix, chemins, segs, d / "segments", cfg.get("zooms", True),
-                                                  montage.LARGEUR, react.H_BAS)
+                                                  montage.LARGEUR, react.H_BAS,
+                                                  fondu=float(cfg.get("transition_fondu", 0) or 0))
             react.monter(r_chemin, r_depart, cadre, bas, audio_p, ass, duree, fichier)
             credit = f"react @{r.get('streamer') or '?'}"
             c["react"] = {"nom": r["nom"], "streamer": r.get("streamer"), "depart": r_depart,
@@ -377,7 +380,7 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
                 "pas de caméra fixe : react entier recadré") + ")")
         else:
             montage_beat.monter(choix, chemins, segs, audio_p, ass, fichier, d / "segments",
-                                zoom=cfg.get("zooms", True),
+                                zoom=cfg.get("zooms", True), fondu=float(cfg.get("transition_fondu", 0) or 0),
                                 etalonnage=(cfg.get("etalonnage") or {}).get(c["mode"], "sombre" if style == "neon" else ""))
     return fichier
 

@@ -27,6 +27,52 @@ class VisuelsRefuses(RuntimeError):
     pass
 
 
+# Paroles → ambiances (demande du 07/12 : « mettre des vidéos qui vont avec les paroles et le contexte »).
+# Un mot des paroles chanté pendant un plan donne un bonus aux vidéos dont le nom contient un de ces tags.
+# Réglage `themes_paroles` (config) pour en ajouter : {"mot1|mot2": ["tag1", "tag2"]}.
+THEMES = {
+    "kiff|kiffe|kiffer|kiffes|kiffeuse|plaisir|vacances|detente|chill|tranquille|douceur|bien": [
+        "hotel", "chambre", "piscine", "yacht", "villa", "couple", "riviera"],
+    "argent|billet|billets|oseille|biff|euros|thune|liasse|riche|money|cash|sous": [
+        "argent", "montre", "villa", "jetprive", "jet"],
+    "voiture|gamos|bolide|rouler|roule|caisse|vitesse|moteur|volant|bmw|mercedes|ferrari|porsche": [
+        "voiture", "ferrari", "rs3", "puissante", "course"],
+    "mer|plage|bateau|yacht|soleil|ocean|vague|vagues|ile|bronzer": [
+        "yacht", "jetski", "paysage", "piscine", "riviera", "mere"],
+    "manger|resto|restaurant|diner|caviar|champagne|table|bouteille|verre": [
+        "restaurant", "restuurant", "caviar", "illimune"],
+    "luxe|marque|gucci|prada|vuitton|dior|montre|rolex|bijoux|diamant|diamants|chaine": [
+        "montre", "argent", "villa", "yacht", "luxe"],
+    "avion|jet|voyage|voyager|monde|pays|partir|loin|ciel": [
+        "jet", "jetprive", "helicoptere", "suisse", "montagne"],
+    "nuit|soiree|lumiere|lumieres|ville": ["restaurant", "illimune", "voiture", "noir"],
+    "femme|meuf|cherie|bebe|baby|elle|amour|gow|go": ["couple", "femme", "piscine", "yacht"],
+}
+
+
+def _sans_accents(t: str) -> str:
+    import unicodedata
+    t = unicodedata.normalize("NFKD", (t or "").lower())
+    return "".join(ch for ch in t if not unicodedata.combining(ch))
+
+
+def tags_des_paroles(paroles: list[dict], a: float, b: float, themes: dict | None = None) -> set[str]:
+    """Tags d'ambiance suggérés par les mots chantés entre a et b (secondes, relatif au passage, ±0,8 s)."""
+    import re
+    table = dict(THEMES)
+    table.update(themes or {})
+    mots = set()
+    for w in paroles or []:
+        t = float(w.get("debut", 0))
+        if a - 0.8 <= t <= b + 0.8:
+            mots |= set(re.findall(r"[a-z0-9]+", _sans_accents(w.get("mot", ""))))
+    tags = set()
+    for cles, ts in table.items():
+        if mots & set(cles.split("|")):
+            tags |= {x.lower() for x in ts}
+    return tags
+
+
 def verifier_clip_artiste(nom_fichier: str, cle_artiste: str) -> None:
     """Le clip doit être celui du même artiste : son nom de fichier commence par la clé de l'artiste."""
     base = Path(nom_fichier).name.lower()
@@ -139,12 +185,14 @@ def chemin_plan(p: dict) -> Path:
     return bq.chemin_local(p["banque"], p["nom"])
 
 
-def choisir_plans(plans: list[dict], coupes: list[tuple[float, float, float]], graine: str) -> list[dict]:
+def choisir_plans(plans: list[dict], coupes: list[tuple[float, float, float]], graine: str,
+                  paroles: list[dict] | None = None, themes: dict | None = None) -> list[dict]:
     """Associe un plan à chaque segment (debut, fin, energie du segment).
 
     - énergie forte → plans qui bougent ; énergie faible → plans calmes ;
     - couleurs : on garde l'ambiance du premier plan choisi (couleur dominante / luminosité proches) ;
-    - jamais deux fois de suite le même plan ; dans un même plan long, on prend des moments différents.
+    - jamais deux fois de suite le même plan ; dans un même plan long, on prend des moments différents ;
+    - paroles : les vidéos qui collent aux mots chantés pendant le plan passent devant (THEMES).
     """
     if not plans:
         raise VisuelsRefuses("aucun plan disponible")
@@ -153,6 +201,7 @@ def choisir_plans(plans: list[dict], coupes: list[tuple[float, float, float]], g
     choix, utilises, ref = [], {}, None
     for (a, b, energie) in coupes:
         d = b - a
+        voulus = tags_des_paroles(paroles, a, b, themes) if paroles else set()
         possibles = [p for p in plans if p["duree"] >= d + 0.2] or plans
         def note(p):
             s = 1 - abs(p.get("mouvement", 0.5) - energie)
@@ -163,6 +212,8 @@ def choisir_plans(plans: list[dict], coupes: list[tuple[float, float, float]], g
                 s -= 5
             if p.get("orientation") == "vertical":
                 s += 0.2  # pas de perte en recadrant
+            if voulus and voulus & set(p.get("tags", [])):
+                s += 2.0  # colle aux paroles : passe devant les critères de mouvement / couleur
             # mélange : on alterne les sources (ex. lifestyle ↔ clip de l'artiste) quand il y en a plusieurs
             if choix and len(sources) > 1:
                 s += 0.8 if p.get("origine") != choix[-1]["origine"] else 0.0
