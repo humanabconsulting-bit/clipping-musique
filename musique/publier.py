@@ -174,7 +174,10 @@ def nettoyer(cfg: dict, clips: list[dict], decisions: dict, maintenant_utc: date
 
 
 def maintenant_code(code: str) -> None:
-    """Publie TOUT DE SUITE une vidéo validée (sur la 1ʳᵉ chaîne active), en remplaçant son créneau prévu."""
+    """Publie TOUT DE SUITE une vidéo validée (sur la 1ʳᵉ chaîne active), en remplaçant son créneau prévu.
+    « M0022:notif » : envoyée en notification Buffer (le propriétaire ajoute le son TikTok dans l'appli)."""
+    code, _, option = code.partition(":")
+    notif = option.strip().lower().startswith("notif")
     cfg = reglages()
     clips_l = lire(CLIPS, [])
     decisions = lire(DECISIONS, {})
@@ -202,12 +205,16 @@ def maintenant_code(code: str) -> None:
         d["cloud_url"] = cloud.envoyer(Path(tmp) / v["nom"], c["code"])
     d.update(cloud_id=c["code"], cloud_le=maintenant())
     d.pop("cloud_supprime", None)
-    pid = buffer.programmer(ch["buffer_id"], "tiktok", d.get("legende") or c.get("legende", ""), d["cloud_url"], None)
+    pid = buffer.programmer(ch["buffer_id"], "tiktok", d.get("legende") or c.get("legende", ""), d["cloud_url"], None,
+                              notification=notif)
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     d["buffer"] = {ch["buffer_id"]: {"post": pid, "chaine": ch["nom"], "le": maintenant(), "prevu": now}}
     d.update(statut="publie", chaine=ch["nom"], prevu_le=now, publie_le=now, maj=maintenant())
     ecrire(DECISIONS, decisions)
-    print(f"✔ {c['code']} envoyée tout de suite sur {ch['nom']} (post Buffer {pid})")
+    if notif:
+        d["mode_publication"] = "notification"
+    print(f"✔ {c['code']} envoyée tout de suite sur {ch['nom']} (post Buffer {pid})"
+          + (" — en notification : à finir dans l'appli TikTok" if notif else ""))
 
 
 def main(planning_seul: bool = False) -> None:

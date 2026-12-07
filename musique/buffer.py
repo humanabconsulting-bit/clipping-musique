@@ -42,8 +42,10 @@ def canaux(org_id: str) -> list[dict]:
 
 
 def programmer(channel_id: str, service: str, texte: str, video_url: str, quand_iso: str | None,
-               titre: str | None = None) -> str:
-    """Programme une vidéo. Retourne l'id du post Buffer (ou lève une erreur)."""
+               titre: str | None = None, notification: bool = False) -> str:
+    """Programme une vidéo. Retourne l'id du post Buffer (ou lève une erreur).
+    notification=True : Buffer envoie une notification sur le téléphone ; le propriétaire finit la publication
+    dans l'appli TikTok (pour ajouter un son TikTok, ce que l'API ne permet pas)."""
     meta = {}
     if service == "youtube":
         meta = {"youtube": {"title": (titre or texte)[:100], "categoryId": "20", "madeForKids": False,
@@ -58,6 +60,8 @@ def programmer(channel_id: str, service: str, texte: str, video_url: str, quand_
     }"""
     entree = {"channelId": channel_id, "text": texte, "schedulingType": "automatic", "mode": "customScheduled",
               "dueAt": quand_iso, "assets": [{"video": {"url": video_url}}]}
+    if notification:
+        entree["schedulingType"] = "notification"
     if quand_iso is None:  # publier tout de suite
         entree["mode"] = "shareNow"
         entree.pop("dueAt")
