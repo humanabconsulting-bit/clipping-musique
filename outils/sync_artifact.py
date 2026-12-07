@@ -96,7 +96,10 @@ def noter_assets(dossier: Path, texte: Path) -> None:
         m = re.search(r'/([^/"]+)\.(mp4|jpg)"[^\n]*\(id ([0-9a-f]{32})\)', ligne)
         if m:
             cle = "video" if m.group(2) == "mp4" else "affiche"
-            assets.setdefault(m.group(1), {})[cle] = m.group(3)
+            nom = m.group(1)
+            if nom.endswith("_hd"):  # version HD à télécharger (≤ 14 Mo) : bouton « Télécharger (HD) »
+                nom, cle = nom[:-3], "hd"
+            assets.setdefault(nom, {})[cle] = m.group(3)
     ecrire(DONNEES / "data/assets_artifact.json", assets)
     print(f"{len(assets)} vidéo(s) avec aperçu dans la page")
 
@@ -144,6 +147,13 @@ def ecritures(dossier: Path) -> None:
             d["video_asset"] = a["video"]
         if a.get("affiche"):
             d["affiche_asset"] = a["affiche"]
+        if a.get("hd"):
+            d["hd_asset"] = a["hd"]
+        dec = decisions.get(c["id"], {})
+        if dec.get("legende"):  # légende écrite pour TikTok (prête à copier)
+            d["legende_tiktok"] = dec["legende"]
+        if dec.get("son_tiktok"):
+            d["son_tiktok"] = dec["son_tiktok"]
         f = docs / f"clips__{c['id']}.json"
         ecrire(f, d)
         writes.append({"op": "set", "collection": "clips", "doc_id": c["id"], "file_path": str(f)})

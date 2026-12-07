@@ -99,6 +99,13 @@ button[disabled] { opacity: .5; cursor: default; }
 textarea { width: 100%; box-sizing: border-box; min-height: 74px; resize: vertical; background: var(--salle); color: var(--texte); border: 1px solid var(--trait); border-radius: 8px; padding: 9px 10px; font: 14px/1.4 var(--f-texte); }
 .note { font-size: 12px; color: var(--texte-2); }
 .note.ok { color: var(--ok); } .note.err { color: var(--refus); }
+/* Poster soi-même sur TikTok (07/12) : télécharger + copier la légende */
+.poster { padding: 12px 16px; display: grid; gap: 8px; border-top: 1px solid var(--trait); background: var(--neon-sombre); }
+.poster h4 { margin: 0; font: 700 13px var(--f-texte); color: var(--neon); text-transform: uppercase; letter-spacing: .05em; }
+.poster textarea { min-height: 64px; font-size: 13px; }
+.poster .boutons a, .poster .boutons button { display: block; text-align: center; text-decoration: none; font: 700 14px var(--f-texte); border-radius: 8px; padding: 10px 12px; }
+.b-neon { background: var(--neon); color: #04211f; border: 1px solid var(--neon); }
+.poster .son { font-size: 13px; color: var(--neon); overflow-wrap: anywhere; }
 
 /* Planning */
 .section { margin-top: 22px; }
@@ -314,7 +321,30 @@ td.num { font-family: var(--f-chiffre); font-variant-numeric: tabular-nums; }
       if (!etat.db) annuler.disabled = true;
       decision.append(annuler);
     }
-    return el("article", { class: "cabine", "data-statut": st }, ecran, infos, decision);
+    return el("article", { class: "cabine", "data-statut": st }, ecran, infos, posterTikTok(c, st), decision);
+  }
+
+  // Télécharger la vidéo (version HD si elle existe) + copier la légende prête à coller dans TikTok
+  function posterTikTok(c, st) {
+    if (st === "rejete") return null;
+    const hd = c.hd_asset ? "/_blob/" + c.hd_asset : null;
+    const src = hd || (c.video_asset ? "/_blob/" + c.video_asset : null);
+    if (!src) return null;
+    const nom = `${c.code}_${(c.artiste || "").replace(/[^a-z0-9_-]/gi, "")}_${(c.titre_son || "").replace(/[^a-z0-9]+/gi, "-")}.mp4`;
+    const telecharger = el("a", { class: "b-neon", href: src, download: nom, text: hd ? "⬇ Télécharger (HD)" : "⬇ Télécharger" });
+    const texte = c.legende_tiktok || c.legende || "";
+    const zone = el("textarea", { readonly: true, "aria-label": `Légende TikTok de ${c.code}` });
+    zone.value = texte;
+    const note = el("div", { class: "note", "aria-live": "polite" });
+    const copier = el("button", { class: "b-neutre", type: "button", text: "📋 Copier la légende" });
+    copier.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(texte); note.className = "note ok"; note.textContent = "Légende copiée ✓ — colle-la dans TikTok"; }
+      catch (e) { zone.focus(); zone.select(); note.className = "note"; note.textContent = "Sélectionnée : fais « Copier » sur ton téléphone"; }
+    });
+    const son = urlSure(c.son_tiktok) ? el("a", { class: "son", href: c.son_tiktok, target: "_blank", rel: "noopener", text: "🎵 Ouvrir le son TikTok à utiliser" }) : null;
+    return el("div", { class: "poster" }, el("h4", { text: "Poster sur TikTok" }),
+      el("div", { class: "boutons" }, telecharger, copier), zone, son, note,
+      el("div", { class: "note", text: "Sur iPhone : la vidéo s'ouvre → bouton Partager → « Enregistrer la vidéo »." }));
   }
 
   async function decider(c, valeurs, note) {
