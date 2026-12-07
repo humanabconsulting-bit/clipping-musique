@@ -14,6 +14,13 @@
 6. Les raisons de refus de la salle de projection sont lues et corrigées (ex. paroles : `corrections` de l'artiste,
    mots ou phrases entières).
 
+7. **Publication à la main (07/12)** : le propriétaire poste LUI-MÊME sur TikTok (pour choisir le son TikTok).
+   `publication_auto: false` (Buffer coupé). Pour chaque vidéo à poster : version HD ≤ 14 Mo (`<code>_hd.mp4`,
+   2 passes, 1080×1920) envoyée dans la salle (Artifact asset:true, noter avec `sync_artifact.py assets` → clé `hd`),
+   légende dans `decisions[code].legende`, son dans `decisions[code].son_tiktok` → la salle affiche
+   « Télécharger (HD) » + « Copier la légende » + lien du son. Montage : `transition_fondu` 0,25 s, `--tags`
+   pour choisir les ambiances, vidéos collées aux paroles (THEMES dans visuels.py), `--rapide` disponible.
+
 ## Règle d'or (demandée par le propriétaire)
 **Rien de payant sans son accord explicite, AVANT de le faire.** Aucune API d'IA payante, aucun abonnement,
 aucune option payante (Buffer, Pexels, GitHub, hébergeurs…). En cas de doute : demander d'abord, ne rien lancer.
