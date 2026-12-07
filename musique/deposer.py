@@ -131,11 +131,38 @@ def google_drive(url: str, dossier: Path) -> list[Path]:
     return [Path(f)]
 
 
+def tiktok_video(lien: str, dossier: Path) -> list[Path]:
+    """Vidéo TikTok (vm.tiktok.com/… ou tiktok.com/@…/video/…) → mp4 + fiche .json (description, son, durée)
+    pour retrouver le passage du clip et du son que le propriétaire montre en exemple."""
+    import json as _json
+    try:
+        import yt_dlp  # noqa: F401
+    except ImportError:
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "yt-dlp"], check=True)
+    r = subprocess.run([sys.executable, "-m", "yt_dlp", "-q", "--no-warnings", "-f", "best[ext=mp4]/best",
+                        "--write-info-json", "-o", str(dossier / "tiktok-%(id)s.%(ext)s"), lien],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"TikTok : vidéo impossible à télécharger ({(r.stderr or '').strip()[-200:]})")
+    sortie = []
+    for f in dossier.glob("tiktok-*.info.json"):
+        i = _json.loads(f.read_text(encoding="utf-8"))
+        fiche = dossier / f.name.replace(".info.json", ".txt")
+        fiche.write_text("\n".join(f"{k} : {i.get(k)}" for k in ("description", "track", "artist", "duration",
+                                                                   "uploader")) + "\n", encoding="utf-8")
+        f.unlink()
+        sortie.append(fiche)
+        print(f"TikTok : {i.get('track') or '?'} — {i.get('artist') or '?'} ({i.get('duration')} s)")
+    return sortie + [f for f in dossier.glob("tiktok-*.mp4")]
+
+
 def recuperer(lien: str, dossier: Path) -> list[Path]:
     dossier.mkdir(parents=True, exist_ok=True)
     hote = urlparse(lien).netloc.lower()
     if "tiktok.com" in hote and "/music/" in lien:
         fichiers = [tiktok_son(lien, dossier)]
+    elif "tiktok.com" in hote:
+        fichiers = tiktok_video(lien, dossier)
     elif "we.tl" in hote or "wetransfer" in hote:
         fichiers = [wetransfer(lien, dossier)]
     elif "drive.google" in hote or "docs.google" in hote:
