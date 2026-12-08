@@ -294,6 +294,12 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
             mots, langue, origine = paroles.paroles_passage(audio_p, d, cfg, f_paroles, c["debut"], log=log,
                                                             fiche=fiche, titre=c.get("titre_son", ""),
                                                             rapide=bool(params.get("rapide")))
+            decal = float(params.get("decalage_paroles") or 0)  # + = paroles affichées plus tard
+            if decal:
+                for w in mots:
+                    w["debut"] = max(0.0, w["debut"] + decal)
+                    w["fin"] = max(w["debut"] + 0.05, w["fin"] + decal)
+                log(f"   paroles décalées de {decal:+.2f} s")
         c.update(paroles_source=origine, langue=langue, paroles=" ".join(w["mot"] for w in mots),
                  paroles_mots=[[round(w["debut"], 2), w["mot"]] for w in mots])  # mot par mot (pour vérifier)
         log(f"   paroles : {len(mots)} mot(s) ({origine}{', ' + langue if langue else ''})")
@@ -509,6 +515,8 @@ def main() -> int:
     p.add_argument("--tags", default="", help="tags de la banque / mots Pexels, séparés par des virgules")
     p.add_argument("--etalonnage", default="", choices=["", "sombre", "clair", "aucun"],
                    help="couleur de l'image : sombre (néon), clair (vidéo déjà sombre), aucun")
+    p.add_argument("--decalage-paroles", dest="decalage_paroles", default="",
+                   help="décaler toutes les paroles (secondes, + = plus tard), ex. 0.6")
     p.add_argument("--rapide", action="store_true", help="paroles en ligne sans séparer la voix (plus rapide)")
     p.add_argument("--demo", action="store_true")
     # options supplémentaires du workflow (champ « options »), ex. --paroles jefe.lrc --debut 1:12 --fin 1:40
