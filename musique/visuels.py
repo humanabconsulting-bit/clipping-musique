@@ -186,13 +186,15 @@ def chemin_plan(p: dict) -> Path:
 
 
 def choisir_plans(plans: list[dict], coupes: list[tuple[float, float, float]], graine: str,
-                  paroles: list[dict] | None = None, themes: dict | None = None) -> list[dict]:
+                  paroles: list[dict] | None = None, themes: dict | None = None,
+                  recents: dict | None = None) -> list[dict]:
     """Associe un plan à chaque segment (debut, fin, energie du segment).
 
     - énergie forte → plans qui bougent ; énergie faible → plans calmes ;
     - couleurs : on garde l'ambiance du premier plan choisi (couleur dominante / luminosité proches) ;
     - jamais deux fois de suite le même plan ; dans un même plan long, on prend des moments différents ;
-    - paroles : les vidéos qui collent aux mots chantés pendant le plan passent devant (THEMES).
+    - paroles : les vidéos qui collent aux mots chantés pendant le plan passent devant (THEMES) ;
+    - recents : vidéos déjà utilisées dans les dernières vidéos (nom → nb) → reculent, pour varier à chaque fois.
     """
     if not plans:
         raise VisuelsRefuses("aucun plan disponible")
@@ -208,6 +210,7 @@ def choisir_plans(plans: list[dict], coupes: list[tuple[float, float, float]], g
             if ref is not None:
                 s += 0.6 * bq.proximite_couleurs(ref, p)
             s -= 0.5 * utilises.get(p["nom"], 0)
+            s -= 1.2 * min(3, (recents or {}).get(p["nom"], 0))  # varier d'une vidéo à l'autre
             if choix and choix[-1]["nom"] == p["nom"] and len(plans) > 1:
                 s -= 5
             if p.get("orientation") == "vertical":

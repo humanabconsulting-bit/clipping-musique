@@ -241,7 +241,8 @@ def _choix_base(c: dict, source: Path, segs: list, params: dict, cfg: dict, fich
             plans = [p for p in plans if p["nom"] != source.name]
             plans = visuels.filtrer_qualite(plans, qmin, log)
             for k, x in zip(inserts, visuels.choisir_plans(plans, [segs[k] for k in inserts], c["id"],
-                                                                       mots, cfg.get("themes_paroles"))):
+                                                                       mots, cfg.get("themes_paroles"),
+                                                                       _plans_recents())):
                 choix_ext[k] = x
         except visuels.VisuelsRefuses as e:
             log(f"   pas d'extraits ajoutés ({e}) : la vidéo de base seule", "alerte")
@@ -254,6 +255,16 @@ def _choix_base(c: dict, source: Path, segs: list, params: dict, cfg: dict, fich
                           "duree": round(b - a, 3), "origine": "base"})
     log(f"   montage base : {len(segs) - len(choix_ext)} plan(s) de la vidéo de base + {len(choix_ext)} extrait(s)")
     return choix
+
+
+def _plans_recents(n: int = 6) -> dict:
+    """Vidéos lifestyle / extraits utilisés dans les n dernières vidéos (nom → nombre), pour varier."""
+    compte: dict = {}
+    for c in lire(CLIPS, [])[-n:]:
+        for p in c.get("plans") or []:
+            if p.get("origine") != "base":
+                compte[p["nom"]] = compte.get(p["nom"], 0) + 1
+    return compte
 
 
 def _credit_video(cfg: dict, fiche: dict) -> str:
@@ -291,6 +302,20 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
             mots = [{"debut": 0.8 + 0.6 * i, "fin": 1.3 + 0.6 * i, "mot": m, "phrase": i % 4 == 0}
                     for i, m in enumerate("ceci est un test du mode démo sans paroles réelles".split())]
             origine, langue = "demo", "fr"
+        elif params.get("paroles_exactes") and f_paroles:
+            # .lrc mot à mot déjà calé à la main (ex. relevé sur une vidéo de référence) : horaires pris TELS QUELS
+            lig = [x for x in paroles.lire_paroles(f_paroles) if x["debut"] is not None]
+            mots = []
+            for i, x in enumerate(lig):
+                suiv = lig[i + 1]["debut"] if i + 1 < len(lig) else x["debut"] + 0.6
+                bouts = x["texte"].split()
+                pas = max(0.05, min(suiv - x["debut"], 1.2) / len(bouts))
+                for j, m in enumerate(bouts):
+                    a = x["debut"] + j * pas - c["debut"]
+                    if a >= 0:
+                        mots.append({"debut": a, "fin": a + pas, "mot": m, "phrase": i == 0 and j == 0})
+            origine, langue = "fichier_mot_a_mot", "fr"
+            log(f"   paroles mot à mot prises telles quelles ({len(mots)} mots)")
         else:
             mots, langue, origine = paroles.paroles_passage(audio_p, d, cfg, f_paroles, c["debut"], log=log,
                                                             fiche=fiche, titre=c.get("titre_son", ""),
@@ -357,7 +382,8 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
         else:
             plans = _visuels_pour(c, params, cfg, fiche, log)
             plans = visuels.filtrer_qualite(plans, qmin, log)
-            choix = visuels.choisir_plans(plans, segs, c["id"], mots, cfg.get("themes_paroles"))
+            choix = visuels.choisir_plans(plans, segs, c["id"], mots, cfg.get("themes_paroles"),
+                                           _plans_recents())
         chemins = [visuels.chemin_plan(x["plan"]) for x in choix]
         c["visuels_source"] = choix[0]["origine"] if choix else ""
         c["plans"] = [{"nom": x["nom"], "depart": x["depart"], "duree": x["duree"], "origine": x["origine"]}
@@ -521,6 +547,8 @@ def main() -> int:
                    help="décaler toutes les paroles (secondes, + = plus tard), ex. 0.6")
     p.add_argument("--intensite", default="", choices=["", "normal", "forte"],
                    help="écriture néon : normal (validé le 30/11) ou forte (plus grosse, halo plus intense)")
+    p.add_argument("--paroles-exactes", dest="paroles_exactes", action="store_true",
+                   help="le .lrc est déjà calé mot à mot : ne pas réaligner")
     p.add_argument("--rapide", action="store_true", help="paroles en ligne sans séparer la voix (plus rapide)")
     p.add_argument("--demo", action="store_true")
     # options supplémentaires du workflow (champ « options »), ex. --paroles jefe.lrc --debut 1:12 --fin 1:40
