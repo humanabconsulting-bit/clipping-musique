@@ -21,6 +21,12 @@
    « Télécharger (HD) » + « Copier la légende » + lien du son. Montage : `transition_fondu` 0,25 s, `--tags`
    pour choisir les ambiances, vidéos collées aux paroles (THEMES dans visuels.py), `--rapide` disponible.
 
+8. **Rendu (08/12)** : TOUJOURS l'effet sombre (étalonnage « sombre », il cache la faible qualité des vidéos) ;
+   écriture néon INTENSE par défaut (`neon_intensite: forte` : mots plus gros, halo plus fort) ;
+   vidéos lifestyle DIFFÉRENTES à chaque vidéo (celles des 6 dernières vidéos reculent automatiquement).
+   Paroles d'une exclu : relevées sur une vidéo de référence → `.lrc` mot à mot + `--paroles-exactes`
+   (pas de réalignement) ; sinon `--decalage-paroles` pour corriger un décalage.
+
 ## Règle d'or (demandée par le propriétaire)
 **Rien de payant sans son accord explicite, AVANT de le faire.** Aucune API d'IA payante, aucun abonnement,
 aucune option payante (Buffer, Pexels, GitHub, hébergeurs…). En cas de doute : demander d'abord, ne rien lancer.
