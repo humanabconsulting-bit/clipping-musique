@@ -124,6 +124,8 @@ def sous_titres(ass: Path, etalonnage: str = "") -> str:
     avant = ""
     if etalonnage == "sombre":
         avant = "eq=brightness=-0.05:contrast=1.08:saturation=0.85,vignette=PI/4.5,"
+    elif etalonnage == "clair":  # vidéo déjà sombre (soirée, studio) : on éclaircit un peu, sans vignette
+        avant = "eq=brightness=0.06:contrast=1.06:gamma=1.25:saturation=0.95,"
     return f"{avant}subtitles='{chemin_ass(ass)}':fontsdir='{chemin_ass(POLICES)}'"
 
 

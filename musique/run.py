@@ -168,7 +168,7 @@ def etape_recherche(params: dict) -> None:
             "details": p["details"], "texte": params.get("texte", "tout"),
             "texte_perso": params.get("texte_perso", ""), "visuels": params.get("visuels"),
             "paroles_fichier": params.get("paroles", ""), "clip": params.get("clip", ""), "tags": params.get("tags", ""),
-            "react_impose": params.get("react", ""),
+            "react_impose": params.get("react", ""), "etalonnage": params.get("etalonnage", ""),
             "demo": bool(params.get("demo")),
         })
         d = p["details"]
@@ -382,7 +382,8 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
         else:
             montage_beat.monter(choix, chemins, segs, audio_p, ass, fichier, d / "segments",
                                 zoom=cfg.get("zooms", True), fondu=float(cfg.get("transition_fondu", 0) or 0),
-                                etalonnage=(cfg.get("etalonnage") or {}).get(c["mode"], "sombre" if style == "neon" else ""))
+                                etalonnage=c.get("etalonnage") or (cfg.get("etalonnage") or {}).get(
+                                    c["mode"], "sombre" if style == "neon" else ""))
     return fichier
 
 
@@ -506,6 +507,8 @@ def main() -> int:
     p.add_argument("--qualite-min", dest="qualite_min", default="", help="forcer la qualité minimale (px), 0 = tout accepter")
     p.add_argument("--react", default="", help="mode react : fichier précis de banque-reacts (sinon choisi seul)")
     p.add_argument("--tags", default="", help="tags de la banque / mots Pexels, séparés par des virgules")
+    p.add_argument("--etalonnage", default="", choices=["", "sombre", "clair", "aucun"],
+                   help="couleur de l'image : sombre (néon), clair (vidéo déjà sombre), aucun")
     p.add_argument("--rapide", action="store_true", help="paroles en ligne sans séparer la voix (plus rapide)")
     p.add_argument("--demo", action="store_true")
     # options supplémentaires du workflow (champ « options »), ex. --paroles jefe.lrc --debut 1:12 --fin 1:40
