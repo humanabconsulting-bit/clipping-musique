@@ -169,6 +169,7 @@ def etape_recherche(params: dict) -> None:
             "texte_perso": params.get("texte_perso", ""), "visuels": params.get("visuels"),
             "paroles_fichier": params.get("paroles", ""), "clip": params.get("clip", ""), "tags": params.get("tags", ""),
             "react_impose": params.get("react", ""), "etalonnage": params.get("etalonnage", ""),
+            "intensite": params.get("intensite", ""),
             "demo": bool(params.get("demo")),
         })
         d = p["details"]
@@ -310,6 +311,7 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
     avec_accroche = ("accroche", "perso") if sans_accroche_auto else ("tout", "accroche", "perso")
     c["accroche"] = (c["texte_perso"] if c["texte"] == "perso" else legende.choisir_accroche(c, cfg)) \
         if c["texte"] in avec_accroche else ""
+    texte.INTENSITE = c.get("intensite") or cfg.get("neon_intensite", "normal")
     if c["mode"] == "react":
         ass = texte.fichier_ass(d / "texte.ass", duree, c["accroche"], _credit_video(cfg, fiche), mots,
                                 y_paroles=react.Y_PAROLES_REACT, y_credit=react.Y_CREDIT_REACT)
@@ -517,6 +519,8 @@ def main() -> int:
                    help="couleur de l'image : sombre (néon), clair (vidéo déjà sombre), aucun")
     p.add_argument("--decalage-paroles", dest="decalage_paroles", default="",
                    help="décaler toutes les paroles (secondes, + = plus tard), ex. 0.6")
+    p.add_argument("--intensite", default="", choices=["", "normal", "forte"],
+                   help="écriture néon : normal (validé le 30/11) ou forte (plus grosse, halo plus intense)")
     p.add_argument("--rapide", action="store_true", help="paroles en ligne sans séparer la voix (plus rapide)")
     p.add_argument("--demo", action="store_true")
     # options supplémentaires du workflow (champ « options »), ex. --paroles jefe.lrc --debut 1:12 --fin 1:40

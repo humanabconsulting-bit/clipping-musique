@@ -107,11 +107,13 @@ def _deux_couleurs(mots: list[dict], duree: float, couleurs: tuple, y: int, par_
 
 
 POLICE_NEON = "Montserrat Black"
+# « normal » = style validé le 30/11 ; « forte » = demandé le 08/12 : mots plus gros, halo plus intense, plus visibles
+INTENSITE = "normal"
 
 
-def _taille_mot(mot: str, base: int = 190, largeur_max: int = 900) -> int:
+def _taille_mot(mot: str, base: int = 190, largeur_max: int = 900, facteur: float = 0.78) -> int:
     """Taille de police pour qu'un mot tienne en largeur (Montserrat Black ≈ 0,78 × taille par lettre)."""
-    return int(max(70, min(base, largeur_max / max(len(mot), 1) / 0.78)))
+    return int(max(70, min(base, largeur_max / max(len(mot), 1) / facteur)))
 
 
 def _neon(mots: list[dict], duree: float, couleurs: tuple, y: int) -> list[str]:
@@ -149,7 +151,8 @@ def _neon(mots: list[dict], duree: float, couleurs: tuple, y: int) -> list[str]:
         fin = blocs[i + 1]["debut"] if i + 1 < len(blocs) and blocs[i + 1]["debut"] - b["fin"] < 0.8 else b["fin"] + 0.35
         fin = min(max(fin, b["debut"] + 0.12), duree)
         couleur = c2 if i % 2 == 1 else c1
-        taille = _taille_mot(b["mot"])
+        fort = INTENSITE == "forte"
+        taille = _taille_mot(b["mot"], 250, 980, 0.62) if fort else _taille_mot(b["mot"])
         texte_mot = b["mot"]
         if b["petit"]:
             texte_mot = f"{{\\fs{int(taille * 0.42)}}}{b['petit']}\\N{{\\fs{taille}}}{b['mot']}"
@@ -163,15 +166,19 @@ def _neon(mots: list[dict], duree: float, couleurs: tuple, y: int) -> list[str]:
         #  5. reflet de lumière blanc qui balaie le mot quand il apparaît (bande qui glisse de gauche à droite)
         espace = max(1, round(taille * 0.025))
         pos = f"\\an5\\pos(540,{y})\\fs{taille}\\fsp{espace}"
-        ev.append(f"Dialogue: 1,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c&H000000&\\3c&H000000&\\bord8\\blur16"
-                  f"\\alpha&HA0&{apparition}}}{texte_mot}")
-        ev.append(f"Dialogue: 2,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c{couleur}\\3c{couleur}\\bord16\\blur30"
-                  f"\\alpha&H90&{apparition}}}{texte_mot}")
-        ev.append(f"Dialogue: 3,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c{couleur}\\3c{couleur}\\bord4\\blur7"
-                  f"\\alpha&H50&{apparition}}}{texte_mot}")
+        ombre, grand, serre = (("\\bord11\\blur18\\alpha&H48&", "\\bord22\\blur36\\alpha&H58&",
+                                "\\bord5\\blur6\\alpha&H18&") if fort else
+                               ("\\bord8\\blur16\\alpha&HA0&", "\\bord16\\blur30\\alpha&H90&",
+                                "\\bord4\\blur7\\alpha&H50&"))
+        ev.append(f"Dialogue: 1,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c&H000000&\\3c&H000000&{ombre}"
+                  f"{apparition}}}{texte_mot}")
+        ev.append(f"Dialogue: 2,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c{couleur}\\3c{couleur}{grand}"
+                  f"{apparition}}}{texte_mot}")
+        ev.append(f"Dialogue: 3,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c{couleur}\\3c{couleur}{serre}"
+                  f"{apparition}}}{texte_mot}")
         ev.append(f"Dialogue: 4,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c{couleur}\\bord0\\shad0\\blur0"
                   f"{apparition}}}{texte_mot}")
-        demi = int(min(500, len(b["mot"]) * taille * 0.42 + 40))
+        demi = int(min(520, len(b["mot"]) * taille * (0.33 if fort else 0.42) + 40))
         x0, x1 = 540 - demi, 540 + demi
         y0, y1 = int(y - taille * (1.6 if b["petit"] else 0.8)), int(y + taille * 0.8)
         reflet = min(420, int((fin - b["debut"]) * 1000 * 0.6))
