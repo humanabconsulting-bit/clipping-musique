@@ -174,8 +174,8 @@ def _neon(mots: list[dict], duree: float, couleurs: tuple, y: int) -> list[str]:
         #  5. reflet de lumière blanc qui balaie le mot quand il apparaît (bande qui glisse de gauche à droite)
         espace = max(1, round(taille * 0.025))
         pos = f"\\an5\\pos(540,{y})\\fs{taille}\\fsp{espace}" + ("\\fnKanit SemiBold" if padres else "")
-        ombre, grand, serre = (("\\bord4\\blur6\\alpha&H60&", None,
-                                "\\bord2\\blur3\\alpha&HA8&") if padres else
+        ombre, grand, serre = (("\\bord4\\blur6\\alpha&H60&", "\\bord10\\blur20\\alpha&HC8&",
+                                "\\bord3\\blur4\\alpha&H88&") if padres else
                                ("\\bord11\\blur18\\alpha&H48&", "\\bord22\\blur36\\alpha&H58&",
                                 "\\bord5\\blur6\\alpha&H18&") if fort else
                                ("\\bord8\\blur16\\alpha&HA0&", "\\bord16\\blur30\\alpha&H90&",
