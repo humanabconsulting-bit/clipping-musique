@@ -257,10 +257,11 @@ def _choix_base(c: dict, source: Path, segs: list, params: dict, cfg: dict, fich
     return choix
 
 
-def _plans_recents(n: int = 6) -> dict:
-    """Vidéos lifestyle / extraits utilisés dans les n dernières vidéos (nom → nombre), pour varier."""
+def _plans_recents(n: int = 4) -> dict:
+    """Vidéos lifestyle / extraits utilisés dans les n dernières vidéos QUI EN ONT (nom → nombre), pour varier."""
     compte: dict = {}
-    for c in lire(CLIPS, [])[-n:]:
+    avec = [c for c in lire(CLIPS, []) if any(p.get("origine") != "base" for p in c.get("plans") or [])]
+    for c in avec[-n:]:
         for p in c.get("plans") or []:
             if p.get("origine") != "base":
                 compte[p["nom"]] = compte.get(p["nom"], 0) + 1

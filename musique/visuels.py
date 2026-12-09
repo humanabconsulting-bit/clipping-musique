@@ -209,8 +209,10 @@ def choisir_plans(plans: list[dict], coupes: list[tuple[float, float, float]], g
             s = 1 - abs(p.get("mouvement", 0.5) - energie)
             if ref is not None:
                 s += 0.6 * bq.proximite_couleurs(ref, p)
-            s -= 0.5 * utilises.get(p["nom"], 0)
-            s -= 1.2 * min(3, (recents or {}).get(p["nom"], 0))  # varier d'une vidéo à l'autre
+            # DIVERSITÉ (demande du 09/12) : une vidéo différente à chaque extrait tant qu'il en reste,
+            # et celles des dernières vidéos passent derrière toutes les autres
+            s -= 4.0 * utilises.get(p["nom"], 0)
+            s -= 3.0 * (recents or {}).get(p["nom"], 0)
             if choix and choix[-1]["nom"] == p["nom"] and len(plans) > 1:
                 s -= 5
             if p.get("orientation") == "vertical":

@@ -25,7 +25,7 @@
    écriture : style « padres » par défaut (09/12, photos du propriétaire) : police Kanit SemiBold, TOUS les
    mots en bleu Tiffany, PLUS PETITS que « forte » (jugé trop grand), rendu BRUT (09/12 : juste un TOUT PETIT halo néon, pas de reflet ;
    juste une ombre légère pour la lisibilité) (`neon_intensite: padres`) ;
-   vidéos lifestyle DIFFÉRENTES à chaque vidéo (celles des 6 dernières vidéos reculent automatiquement).
+   vidéos lifestyle DIFFÉRENTES à chaque vidéo (09/12 : une vidéo DIFFÉRENTE à chaque extrait, celles des 4 dernières vidéos passent derrière toutes les autres ; `part_extraits` 0,45).
    Paroles d'une exclu : relevées sur une vidéo de référence → `.lrc` mot à mot + `--paroles-exactes`
    (pas de réalignement) ; sinon `--decalage-paroles` pour corriger un décalage.
 
