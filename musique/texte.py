@@ -109,7 +109,7 @@ def _deux_couleurs(mots: list[dict], duree: float, couleurs: tuple, y: int, par_
 POLICE_NEON = "Montserrat Black"
 # « normal » = style validé le 30/11 ; « forte » = demandé le 08/12 : mots plus gros, halo plus intense, plus visibles
 INTENSITE = "normal"
-# « padres » (09/12, d'après les photos du propriétaire) : police Kanit SemiBold (plus fine, un peu serrée),
+# « padres » (09/12, d'après les photos du propriétaire ; rendu BRUT : pas de grand halo ni de reflet) : police Kanit SemiBold (plus fine, un peu serrée),
 # TOUS les mots en bleu Tiffany, taille plus petite, halo néon large de la même couleur
 INTENSITE_STYLES = ("normal", "forte", "padres")
 
@@ -174,20 +174,23 @@ def _neon(mots: list[dict], duree: float, couleurs: tuple, y: int) -> list[str]:
         #  5. reflet de lumière blanc qui balaie le mot quand il apparaît (bande qui glisse de gauche à droite)
         espace = max(1, round(taille * 0.025))
         pos = f"\\an5\\pos(540,{y})\\fs{taille}\\fsp{espace}" + ("\\fnKanit SemiBold" if padres else "")
-        ombre, grand, serre = (("\\bord8\\blur14\\alpha&H70&", "\\bord18\\blur28\\alpha&H60&",
-                                "\\bord4\\blur5\\alpha&H28&") if padres else
+        ombre, grand, serre = (("\\bord4\\blur6\\alpha&H60&", None,
+                                "\\bord2\\blur3\\alpha&HA8&") if padres else
                                ("\\bord11\\blur18\\alpha&H48&", "\\bord22\\blur36\\alpha&H58&",
                                 "\\bord5\\blur6\\alpha&H18&") if fort else
                                ("\\bord8\\blur16\\alpha&HA0&", "\\bord16\\blur30\\alpha&H90&",
                                 "\\bord4\\blur7\\alpha&H50&"))
         ev.append(f"Dialogue: 1,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c&H000000&\\3c&H000000&{ombre}"
                   f"{apparition}}}{texte_mot}")
-        ev.append(f"Dialogue: 2,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c{couleur}\\3c{couleur}{grand}"
-                  f"{apparition}}}{texte_mot}")
+        if grand:  # « padres » (09/12) : plus de grand halo, rendu brut
+            ev.append(f"Dialogue: 2,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c{couleur}\\3c{couleur}{grand}"
+                      f"{apparition}}}{texte_mot}")
         ev.append(f"Dialogue: 3,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c{couleur}\\3c{couleur}{serre}"
                   f"{apparition}}}{texte_mot}")
         ev.append(f"Dialogue: 4,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c{couleur}\\bord0\\shad0\\blur0"
                   f"{apparition}}}{texte_mot}")
+        if padres:
+            continue  # pas de reflet qui balaie le mot : rendu brut
         demi = int(min(520, len(b["mot"]) * taille * (0.33 if fort else 0.3 if padres else 0.42) + 40))
         x0, x1 = 540 - demi, 540 + demi
         y0, y1 = int(y - taille * (1.6 if b["petit"] else 0.8)), int(y + taille * 0.8)

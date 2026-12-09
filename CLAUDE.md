@@ -23,7 +23,8 @@
 
 8. **Rendu (08/12)** : TOUJOURS l'effet sombre (étalonnage « sombre », il cache la faible qualité des vidéos) ;
    écriture : style « padres » par défaut (09/12, photos du propriétaire) : police Kanit SemiBold, TOUS les
-   mots en bleu Tiffany, PLUS PETITS que « forte » (jugé trop grand), halo néon (`neon_intensite: padres`) ;
+   mots en bleu Tiffany, PLUS PETITS que « forte » (jugé trop grand), rendu BRUT (09/12 : presque plus de halo, pas de reflet ;
+   juste une ombre légère pour la lisibilité) (`neon_intensite: padres`) ;
    vidéos lifestyle DIFFÉRENTES à chaque vidéo (celles des 6 dernières vidéos reculent automatiquement).
    Paroles d'une exclu : relevées sur une vidéo de référence → `.lrc` mot à mot + `--paroles-exactes`
    (pas de réalignement) ; sinon `--decalage-paroles` pour corriger un décalage.
