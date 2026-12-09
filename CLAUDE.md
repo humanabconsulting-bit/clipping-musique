@@ -22,7 +22,8 @@
    pour choisir les ambiances, vidéos collées aux paroles (THEMES dans visuels.py), `--rapide` disponible.
 
 8. **Rendu (08/12)** : TOUJOURS l'effet sombre (étalonnage « sombre », il cache la faible qualité des vidéos) ;
-   écriture néon INTENSE par défaut (`neon_intensite: forte` : mots plus gros, halo plus fort) ;
+   écriture : style « padres » par défaut (09/12, photos du propriétaire) : police Kanit SemiBold, TOUS les
+   mots en bleu Tiffany, PLUS PETITS que « forte » (jugé trop grand), halo néon (`neon_intensite: padres`) ;
    vidéos lifestyle DIFFÉRENTES à chaque vidéo (celles des 6 dernières vidéos reculent automatiquement).
    Paroles d'une exclu : relevées sur une vidéo de référence → `.lrc` mot à mot + `--paroles-exactes`
    (pas de réalignement) ; sinon `--decalage-paroles` pour corriger un décalage.

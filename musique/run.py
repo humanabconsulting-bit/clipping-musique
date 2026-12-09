@@ -545,7 +545,7 @@ def main() -> int:
                    help="couleur de l'image : sombre (néon), clair (vidéo déjà sombre), aucun")
     p.add_argument("--decalage-paroles", dest="decalage_paroles", default="",
                    help="décaler toutes les paroles (secondes, + = plus tard), ex. 0.6")
-    p.add_argument("--intensite", default="", choices=["", "normal", "forte"],
+    p.add_argument("--intensite", default="", choices=["", "normal", "forte", "padres"],
                    help="écriture néon : normal (validé le 30/11) ou forte (plus grosse, halo plus intense)")
     p.add_argument("--paroles-exactes", dest="paroles_exactes", action="store_true",
                    help="le .lrc est déjà calé mot à mot : ne pas réaligner")
