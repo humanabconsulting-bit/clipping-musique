@@ -338,6 +338,7 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
     c["accroche"] = (c["texte_perso"] if c["texte"] == "perso" else legende.choisir_accroche(c, cfg)) \
         if c["texte"] in avec_accroche else ""
     texte.INTENSITE = c.get("intensite") or cfg.get("neon_intensite", "normal")
+    visuels.FAVORIS = [str(f).lower() for f in cfg.get("lifestyle_favoris", [])]
     if c["mode"] == "react":
         ass = texte.fichier_ass(d / "texte.ass", duree, c["accroche"], _credit_video(cfg, fiche), mots,
                                 y_paroles=react.Y_PAROLES_REACT, y_credit=react.Y_CREDIT_REACT)

@@ -185,6 +185,9 @@ def chemin_plan(p: dict) -> Path:
     return bq.chemin_local(p["banque"], p["nom"])
 
 
+FAVORIS: list = []  # mis à jour par run.py depuis `lifestyle_favoris`
+
+
 def choisir_plans(plans: list[dict], coupes: list[tuple[float, float, float]], graine: str,
                   paroles: list[dict] | None = None, themes: dict | None = None,
                   recents: dict | None = None) -> list[dict]:
@@ -213,6 +216,8 @@ def choisir_plans(plans: list[dict], coupes: list[tuple[float, float, float]], g
             # et celles des dernières vidéos passent derrière toutes les autres
             s -= 4.0 * utilises.get(p["nom"], 0)
             s -= 3.0 * (recents or {}).get(p["nom"], 0)
+            if any(f in p["nom"].lower() for f in FAVORIS):
+                s += 1.0  # ambiances préférées du propriétaire (réglage `lifestyle_favoris`)
             if choix and choix[-1]["nom"] == p["nom"] and len(plans) > 1:
                 s -= 5
             if p.get("orientation") == "vertical":
