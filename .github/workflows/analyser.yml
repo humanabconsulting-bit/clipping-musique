@@ -1,0 +1,54 @@
+name: Analyser des sons (paroles + qui rappe quand)
+
+# Avant le montage des featurings : paroles en ligne (LRCLIB) + partie de chaque rappeur.
+# Résultat dans le dépôt PRIVÉ (data/analyses/) ; le journal ne montre que les horaires.
+on:
+  workflow_dispatch:
+    inputs:
+      artiste:
+        description: "Clé de l'artiste (fichiers <cle>_<son>.mp3 dans « sons »)"
+        default: "genezio"
+      nom:
+        description: "Nom de l'artiste (pour chercher les paroles)"
+        default: "Genezio"
+      sons:
+        description: "Sons à analyser : son=TITRE=invités, séparés par des virgules"
+        default: ""
+      references:
+        description: "Sons SOLO de l'artiste (voix de référence) : son=TITRE, séparés par des virgules"
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  DEPOT_DONNEES: humanabconsulting-bit/clipping-musique-donnees
+  DONNEES: donnees
+  GH_REPO: humanabconsulting-bit/clipping-musique-donnees
+  GH_TOKEN: ${{ secrets.DONNEES_TOKEN }}
+  I_ARTISTE: ${{ inputs.artiste }}
+  I_NOM: ${{ inputs.nom }}
+  I_SONS: ${{ inputs.sons }}
+  I_REFS: ${{ inputs.references }}
+
+jobs:
+  analyser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/preparer
+        with:
+          jeton: ${{ secrets.DONNEES_TOKEN }}
+      - name: "🔎 Analyser"
+        run: python -m musique.analyse_son --artiste "$I_ARTISTE" --nom "$I_NOM" --sons "$I_SONS" --references "$I_REFS"
+      - name: "📊 Sauvegarde"
+        run: |
+          cd donnees
+          git config user.name "clipping-musique-bot"
+          git config user.email "clipping-musique-bot@users.noreply.github.com"
+          git add -A data/analyses
+          git diff --cached --quiet && exit 0
+          git commit -q -m "Analyse des sons de $I_ARTISTE"
+          for i in 1 2 3 4; do git pull -q --rebase && git push -q && exit 0; sleep $((i * 5)); done
+          exit 1
