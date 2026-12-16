@@ -1,0 +1,61 @@
+name: Transcrire un son (mots horodatés)
+
+# Transcrit un fichier de la Release « entrees » (dépôt privé) avec Whisper.
+# Résultat dans le dépôt PRIVÉ (data/transcriptions/) ; le journal n'affiche rien des paroles.
+on:
+  workflow_dispatch:
+    inputs:
+      fichier:
+        description: "Nom du fichier dans la Release « entrees »"
+        required: true
+      modele:
+        description: "Modèle Whisper"
+        default: "large-v3-turbo"
+      langue:
+        description: "Langue"
+        default: "fr"
+
+permissions:
+  contents: read
+
+env:
+  DONNEES: donnees
+  GH_REPO: humanabconsulting-bit/clipping-musique-donnees
+  GH_TOKEN: ${{ secrets.DONNEES_TOKEN }}
+  I_FICHIER: ${{ inputs.fichier }}
+  I_MODELE: ${{ inputs.modele }}
+  I_LANGUE: ${{ inputs.langue }}
+
+jobs:
+  transcrire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/preparer
+        with:
+          jeton: ${{ secrets.DONNEES_TOKEN }}
+      - name: "🎙️ Transcrire"
+        run: |
+          mkdir -p travail donnees/data/transcriptions
+          gh release download entrees -p "$I_FICHIER" -D travail --clobber
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          from musique import montage
+          f = os.environ["I_FICHIER"]
+          mots, langue = montage.transcrire(Path("travail") / f, os.environ["I_MODELE"], os.environ["I_LANGUE"] or None, faisceau=5)
+          sortie = Path("donnees/data/transcriptions") / (Path(f).stem + ".json")
+          sortie.write_text(json.dumps({"fichier": f, "langue": langue, "mots": mots}, ensure_ascii=False, indent=1))
+          print(f"{len(mots)} mots transcrits")
+          PY
+      - name: "📊 Sauvegarde"
+        run: |
+          cd donnees
+          git config user.name "clipping-musique-bot"
+          git config user.email "clipping-musique-bot@users.noreply.github.com"
+          git add -A data/transcriptions
+          git diff --cached --quiet && exit 0
+          git commit -q -m "Transcription de $I_FICHIER"
+          for i in 1 2 3 4; do git pull -q --rebase && git push -q && exit 0; sleep $((i * 5)); done
+          exit 1
