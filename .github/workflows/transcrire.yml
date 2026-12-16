@@ -19,6 +19,7 @@ permissions:
   contents: read
 
 env:
+  DEPOT_DONNEES: humanabconsulting-bit/clipping-musique-donnees
   DONNEES: donnees
   GH_REPO: humanabconsulting-bit/clipping-musique-donnees
   GH_TOKEN: ${{ secrets.DONNEES_TOKEN }}
