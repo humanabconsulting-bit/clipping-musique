@@ -3,7 +3,7 @@
 ## RÈGLES PERMANENTES (28/11, demandées par le propriétaire — toujours les appliquer)
 1. **Numéro de série** : chaque vidéo fabriquée reçoit son propre numéro (M0001, M0002…), jamais réutilisé ;
    refaire une vidéo donne un NOUVEAU numéro (l'ancienne n'est jamais écrasée). Fichier : `<numéro>_<artiste>_<son>.mp4`.
-2. **Couleurs de marque : blanc + bleu Tiffany (#81D8D0)** — paroles, salle de projection, tout visuel.
+2. **Couleurs de marque : blanc + bleu Tiffany (#81D8D0)** — salle de projection, visuels. **Paroles : ROSE depuis le 16/12** (voir règle 8).
 3. **Écriture ultra raffinée, rendu « super HD »** : lettres parfaitement nettes (aucun flou ni contour sur la lettre),
    léger espacement, ombre douce, EFFET BRILLANT (29/11) : halo néon de la couleur du mot + reflet de lumière qui
    balaie chaque mot à son apparition — STYLE VALIDÉ le 30/11 (M0017, M0018) : on le garde tel quel. Toujours vérifier une image
@@ -23,7 +23,12 @@
    pour choisir les ambiances, vidéos collées aux paroles (THEMES dans visuels.py), `--rapide` disponible.
 
 8. **Rendu (08/12)** : TOUJOURS l'effet sombre (étalonnage « sombre », il cache la faible qualité des vidéos) ;
-   écriture : style « padres » par défaut (09/12, photos du propriétaire) : police Kanit SemiBold, TOUS les
+   **ÉCRITURE (16/12, validée sur M0050) : style « calligraphie »** (`neon_intensite: calligraphie`) = même modèle que
+   « padres » (un mot à la fois au milieu, montage et effet sombre inchangés) mais police calligraphie **Monsieur La Doulaise**
+   (gratuite, OFL, proche de Bickham Script), lettres rose pastel #FFB6D5 + petit halo rose poudré #DA76A2, majuscule ornée
+   au début de chaque mot (pas tout en majuscules), petits mots sur la MÊME ligne, ~660 px de large max, lettres un peu
+   épaissies (\bord1.6). Refusés : fond blanc, défilement de phrases de bas en haut.
+   Ancien style (avant le 16/12) : style « padres » (09/12, photos du propriétaire) : police Kanit SemiBold, TOUS les
    mots en bleu Tiffany, PLUS PETITS que « forte » (jugé trop grand), rendu BRUT (09/12 : juste un TOUT PETIT halo néon, pas de reflet ;
    juste une ombre légère pour la lisibilité) (`neon_intensite: padres`) ;
    vidéos lifestyle DIFFÉRENTES à chaque vidéo (09/12 : une vidéo DIFFÉRENTE à chaque extrait, celles des 4 dernières vidéos passent derrière toutes les autres ; `part_extraits` 0,45).

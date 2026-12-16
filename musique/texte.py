@@ -111,7 +111,32 @@ POLICE_NEON = "Montserrat Black"
 INTENSITE = "normal"
 # « padres » (09/12, d'après les photos du propriétaire ; rendu BRUT : pas de grand halo ni de reflet) : police Kanit SemiBold (plus fine, un peu serrée),
 # TOUS les mots en bleu Tiffany, taille plus petite, halo néon large de la même couleur
-INTENSITE_STYLES = ("normal", "forte", "padres")
+# « calligraphie » (16/12, validé par le propriétaire sur M0050) : même modèle que « padres » (un mot à la fois au
+# milieu, montage sombre), mais police calligraphie Monsieur La Doulaise (proche de Bickham Script), mots en rose
+# pastel lumineux #FFB6D5 avec halo serré rose poudré #DA76A2, majuscule ornée au début de chaque mot (pas tout en
+# majuscules), petits mots sur la MÊME ligne, lettres un peu épaissies.
+INTENSITE_STYLES = ("normal", "forte", "padres", "calligraphie")
+POLICE_CALLI = "Monsieur La Doulaise"
+FICHIER_CALLI = Path(__file__).resolve().parent.parent / "polices" / "MonsieurLaDoulaise-Regular.ttf"
+COULEURS_CALLI = ("#FFB6D5", "#DA76A2")  # lettres, halo
+
+
+def _taille_calli(texte_ligne: str) -> int:
+    """Taille ASS pour que la ligne tienne en ~660 px (libass dessine cette police ≈ 0,65 × la taille PIL)."""
+    try:
+        from PIL import ImageDraw, ImageFont, Image
+        d = ImageDraw.Draw(Image.new("L", (10, 10)))
+        n = 180
+        while n > 80 and d.textlength(texte_ligne, font=ImageFont.truetype(str(FICHIER_CALLI), n)) > 660:
+            n -= 5
+    except Exception:
+        n = int(max(80, min(180, 660 / max(len(texte_ligne), 1) / 0.42)))
+    return int(n / 0.65)
+
+
+def _joli(t: str) -> str:
+    t = t.lower()
+    return t[:1].upper() + t[1:]
 
 
 def _taille_mot(mot: str, base: int = 190, largeur_max: int = 900, facteur: float = 0.78) -> int:
@@ -129,7 +154,8 @@ def _neon(mots: list[dict], duree: float, couleurs: tuple, y: int) -> list[str]:
     blocs, att = [], []
     for w in ms:
         # style néon : pas de ponctuation collée au mot (« MISSILES, » → « MISSILES »)
-        t = majuscules(nettoyer(w["mot"])).strip(",.;:!?…\"«»()-")
+        t = nettoyer(w["mot"]) if INTENSITE == "calligraphie" else majuscules(nettoyer(w["mot"]))
+        t = t.strip(",.;:!?…\"«»()-")
         if not t:
             continue
         if len(t) <= 2 and not att:
@@ -155,14 +181,21 @@ def _neon(mots: list[dict], duree: float, couleurs: tuple, y: int) -> list[str]:
         fin = min(max(fin, b["debut"] + 0.12), duree)
         couleur = c2 if i % 2 == 1 else c1
         fort = INTENSITE == "forte"
-        padres = INTENSITE == "padres"
-        if padres:
+        calli = INTENSITE == "calligraphie"
+        padres = INTENSITE == "padres" or calli
+        if calli:
+            couleur, halo_c = couleur_ass(COULEURS_CALLI[0]), couleur_ass(COULEURS_CALLI[1])
+            ligne_c = (_joli(b["petit"]) + " " if b["petit"] else "") + _joli(b["mot"])
+            taille = _taille_calli(ligne_c)
+        elif padres:
             couleur = c2  # une seule couleur : bleu Tiffany
             taille = _taille_mot(b["mot"], 150, 720, 0.6)
         else:
             taille = _taille_mot(b["mot"], 250, 980, 0.62) if fort else _taille_mot(b["mot"])
         texte_mot = b["mot"]
-        if b["petit"]:
+        if calli:
+            texte_mot = ligne_c  # petits mots sur la même ligne
+        elif b["petit"]:
             texte_mot = f"{{\\fs{int(taille * 0.42)}}}{b['petit']}\\N{{\\fs{taille}}}{b['mot']}"
         apparition = "\\fscx107\\fscy107\\t(0,80,\\fscx100\\fscy100)"
         debut_t, fin_t = _t(max(b["debut"], 0)), _t(fin)
@@ -173,21 +206,28 @@ def _neon(mots: list[dict], duree: float, couleurs: tuple, y: int) -> list[str]:
         #  4. lettres nettes (sans flou ni contour)
         #  5. reflet de lumière blanc qui balaie le mot quand il apparaît (bande qui glisse de gauche à droite)
         espace = max(1, round(taille * 0.025))
-        pos = f"\\an5\\pos(540,{y})\\fs{taille}\\fsp{espace}" + ("\\fnKanit SemiBold" if padres else "")
+        if calli:
+            espace = 1
+        pos = f"\\an5\\pos(540,{y})\\fs{taille}\\fsp{espace}" + (
+            f"\\fn{POLICE_CALLI}" if calli else "\\fnKanit SemiBold" if padres else "")
         ombre, grand, serre = (("\\bord4\\blur6\\alpha&H60&", "\\bord10\\blur20\\alpha&HC8&",
                                 "\\bord3\\blur4\\alpha&H88&") if padres else
                                ("\\bord11\\blur18\\alpha&H48&", "\\bord22\\blur36\\alpha&H58&",
                                 "\\bord5\\blur6\\alpha&H18&") if fort else
                                ("\\bord8\\blur16\\alpha&HA0&", "\\bord16\\blur30\\alpha&H90&",
                                 "\\bord4\\blur7\\alpha&H50&"))
+        if calli:  # traits plus fins que Kanit : ombre et halo serré un peu plus larges, lettres épaissies
+            ombre, serre = "\\bord5\\blur6\\alpha&H60&", "\\bord4\\blur4\\alpha&H88&"
         ev.append(f"Dialogue: 1,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c&H000000&\\3c&H000000&{ombre}"
                   f"{apparition}}}{texte_mot}")
         if grand:  # « padres » (09/12) : plus de grand halo, rendu brut
             ev.append(f"Dialogue: 2,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c{couleur}\\3c{couleur}{grand}"
                       f"{apparition}}}{texte_mot}")
-        ev.append(f"Dialogue: 3,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c{couleur}\\3c{couleur}{serre}"
+        ev.append(f"Dialogue: 3,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c{halo_c if calli else couleur}"
+                  f"\\3c{halo_c if calli else couleur}{serre}"
                   f"{apparition}}}{texte_mot}")
-        ev.append(f"Dialogue: 4,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c{couleur}\\bord0\\shad0\\blur0"
+        lettres = f"\\bord1.6\\3c{couleur}" if calli else "\\bord0"
+        ev.append(f"Dialogue: 4,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c{couleur}{lettres}\\shad0\\blur0"
                   f"{apparition}}}{texte_mot}")
         if padres:
             continue  # pas de reflet qui balaie le mot : rendu brut

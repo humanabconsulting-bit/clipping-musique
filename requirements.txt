@@ -2,6 +2,7 @@
 requests>=2.31
 yt-dlp>=2025.1.1
 numpy>=1.26
+pillow>=10.0          # mesure des mots (style calligraphie)
 soundfile>=0.12
 librosa>=0.10          # tempo, beats, énergie, auto-similarité (refrain / drop)
 faster-whisper>=1.0    # paroles mot par mot
