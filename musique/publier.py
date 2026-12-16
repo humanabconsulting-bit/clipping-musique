@@ -226,6 +226,41 @@ def maintenant_code(code: str) -> None:
           + (" — en notification : à finir dans l'appli TikTok" if notif else ""))
 
 
+def annuler_codes(codes: str, raison: str = "") -> None:
+    """Annule des vidéos déjà programmées (« M0047,M0049 ») : post Buffer supprimé, fichier retiré du dépôt
+    public, vidéo sortie du planning (statut « rejete »)."""
+    cfg = reglages()
+    clips_l = lire(CLIPS, [])
+    decisions = lire(DECISIONS, {})
+    cles = {ch.get("buffer_id"): ch.get("buffer_cle", "BUFFER_API_KEY_MUSIQUE") for ch in cfg.get("chaines", [])}
+    for code in [x.strip().upper() for x in codes.split(",") if x.strip()]:
+        c = next((x for x in clips_l if x.get("code") == code), None)
+        if not c:
+            print(f"✘ {code} introuvable")
+            continue
+        d = decisions.setdefault(c["id"], {})
+        for bid, info in (d.get("buffer") or {}).items():
+            if info.get("post"):
+                buffer.CLE = cles.get(bid, "BUFFER_API_KEY_MUSIQUE")
+                try:
+                    buffer.supprimer(info["post"])
+                    print(f"✔ {code} : post Buffer supprimé")
+                except Exception as e:
+                    print(f"✘ {code} : post Buffer non supprimé ({e})")
+        if d.get("cloud_id") and not d.get("cloud_supprime"):
+            try:
+                if cloud.supprimer(d["cloud_id"]):
+                    d["cloud_supprime"] = maintenant()
+                    print(f"✔ {code} : retirée du dépôt public")
+            except Exception as e:
+                print(f"✘ {code} : dépôt public ({e})")
+        for k in ("buffer", "prevu_le", "publie_le", "chaine", "son"):
+            d.pop(k, None)
+        d.update(statut="rejete", raison=raison or "annulée", maj=maintenant())
+        print(f"✔ {code} : sortie du planning")
+    ecrire(DECISIONS, decisions)
+
+
 def main(planning_seul: bool = False) -> None:
     cfg = reglages()
     clips_l = lire(CLIPS, [])
@@ -247,5 +282,7 @@ def main(planning_seul: bool = False) -> None:
 if __name__ == "__main__":
     if sys.argv[1:2] == ["maintenant"]:
         maintenant_code(sys.argv[2])
+    elif sys.argv[1:2] == ["annuler"]:
+        annuler_codes(sys.argv[2], " ".join(sys.argv[3:]))
     else:
         main(planning_seul=sys.argv[1:2] == ["planning"])

@@ -13,6 +13,9 @@ on:
       maintenant:
         description: "Code à publier TOUT DE SUITE (ex. M0017), vide = normal"
         default: ""
+      annuler:
+        description: "Codes à ANNULER (post Buffer supprimé), ex. M0047,M0049 ; vide = rien"
+        default: ""
 
 permissions:
   contents: read
@@ -30,6 +33,7 @@ env:
   PUBLIC_REPO_TOKEN: ${{ secrets.PUBLIC_REPO_TOKEN || secrets.DONNEES_TOKEN }}  # DONNEES_TOKEN a aussi accès à media-temp
   PLANNING_SEUL: ${{ inputs.planning_seul }}
   MAINTENANT: ${{ inputs.maintenant }}
+  ANNULER: ${{ inputs.annuler }}
 
 jobs:
   publier:
@@ -43,7 +47,8 @@ jobs:
           lourd: "false"
       - name: "📅 Planning + 📤 programmation Buffer + 🧹 nettoyage"
         run: |
-          if [ -n "$MAINTENANT" ]; then python -m musique.publier maintenant "$MAINTENANT"
+          if [ -n "$ANNULER" ]; then python -m musique.publier annuler "$ANNULER" "remplacée : passage « Bounce Music Saison 2 » retiré (demande du propriétaire le 16/12)"
+          elif [ -n "$MAINTENANT" ]; then python -m musique.publier maintenant "$MAINTENANT"
           elif [ "$PLANNING_SEUL" = "true" ]; then python -m musique.publier planning; else python -m musique.publier; fi
       - name: "📊 Sauvegarde"
         env:
