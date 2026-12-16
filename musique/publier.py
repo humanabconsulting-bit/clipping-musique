@@ -35,18 +35,27 @@ def statut(c: dict, decisions: dict) -> str:
     return decisions.get(c["id"], {}).get("statut", c.get("statut", "en_attente"))
 
 
+def _minutes(h) -> int:
+    """19 → 1140 ; "15:30" → 930."""
+    if isinstance(h, str) and ":" in h:
+        a, b = h.split(":", 1)
+        return int(a) * 60 + int(b)
+    return int(h) * 60
+
+
 def planifier(cfg: dict, clips: list[dict], decisions: dict, maintenant_utc: datetime) -> int:
     tz = ZoneInfo(cfg.get("fuseau", "Europe/Paris"))
     faits = 0
     for ch in [c for c in cfg.get("chaines", []) if c.get("actif")]:
-        heures = sorted(ch.get("heures") or [18])
+        # créneaux : 19 ou "15:30" (heure de France) → minutes depuis minuit
+        heures = sorted(_minutes(h) for h in (ch.get("heures") or [18]))
         par_jour = ch.get("par_jour", len(heures))
         pris = {}  # jour → [heures prises]
         sons = {}  # jour → {titres}
         for d in decisions.values():
             if d.get("chaine") == ch["nom"] and d.get("prevu_le"):
                 q = datetime.fromisoformat(d["prevu_le"]).astimezone(tz)
-                pris.setdefault(q.date(), []).append(q.hour)
+                pris.setdefault(q.date(), []).append(q.hour * 60 + q.minute)
                 sons.setdefault(q.date(), set()).add(d.get("son", ""))
         a_placer = [c for c in clips if statut(c, decisions) == "approuve"
                     and not decisions.get(c["id"], {}).get("prevu_le")
@@ -66,7 +75,7 @@ def planifier(cfg: dict, clips: list[dict], decisions: dict, maintenant_utc: dat
                 if len(pris.get(jour, [])) >= par_jour or son in sons.get(jour, set()):
                     continue
                 for h in heures:
-                    quand = datetime.combine(jour, datetime.min.time(), tz).replace(hour=h)
+                    quand = datetime.combine(jour, datetime.min.time(), tz).replace(hour=h // 60, minute=h % 60)
                     if h in pris.get(jour, []) or quand < maintenant_utc + timedelta(minutes=40):
                         continue
                     place = quand
@@ -76,14 +85,14 @@ def planifier(cfg: dict, clips: list[dict], decisions: dict, maintenant_utc: dat
             if not place:
                 print(f"• {c.get('code')} : plus de créneau libre sur 14 jours")
                 continue
-            pris.setdefault(place.date(), []).append(place.hour)
+            pris.setdefault(place.date(), []).append(place.hour * 60 + place.minute)
             sons.setdefault(place.date(), set()).add(son)
             decisions.setdefault(c["id"], {}).update(
                 chaine=ch["nom"], son=son, prevu_le=place.astimezone(timezone.utc).isoformat(timespec="seconds"),
                 legende=decisions.get(c["id"], {}).get("legende") or c.get("legende", ""), maj=maintenant())
             decisions[c["id"]].pop("bloque", None)
             faits += 1
-            print(f"✔ {c.get('code')} planifiée sur {ch['nom']} le {place:%d/%m à %Hh} (heure de France)")
+            print(f"✔ {c.get('code')} planifiée sur {ch['nom']} le {place:%d/%m à %Hh%M} (heure de France)")
     return faits
 
 

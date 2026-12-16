@@ -14,7 +14,7 @@
 6. Les raisons de refus de la salle de projection sont lues et corrigées (ex. paroles : `corrections` de l'artiste,
    mots ou phrases entières).
 
-7. **Publication AUTO de nouveau depuis le 13/12** : Buffer programme les vidéos VALIDÉES sur TikTok, 2 par jour à 13 h et 19 h (heure de France), `publication_auto: true`. Ce qui suit (07/12) reste valable pour les vidéos que le propriétaire poste lui-même.
+7. **Publication AUTO de nouveau depuis le 13/12** : Buffer programme les vidéos VALIDÉES sur TikTok, 3 par jour à 15 h 30, 18 h 30 et 21 h (heure de France, demande du 16/12 ; créneaux "HH:MM" acceptés dans `heures`), `publication_auto: true`. Ce qui suit (07/12) reste valable pour les vidéos que le propriétaire poste lui-même.
    **Publication à la main (07/12)** : le propriétaire poste LUI-MÊME sur TikTok (pour choisir le son TikTok).
    `publication_auto: false` (Buffer coupé). Pour chaque vidéo à poster : version HD ≤ 14 Mo (`<code>_hd.mp4`,
    2 passes, 1080×1920) envoyée dans la salle (Artifact asset:true, noter avec `sync_artifact.py assets` → clé `hd`),
