@@ -35,6 +35,10 @@
    Paroles d'une exclu : relevées sur une vidéo de référence → `.lrc` mot à mot + `--paroles-exactes`
    (pas de réalignement) ; sinon `--decalage-paroles` pour corriger un décalage.
 
+9. **Qualité TikTok (20/12)** : TOUJOURS envoyer à Buffer la VERSION MAÎTRE (CRF 17, ~50 Mo), jamais la version allégée de 13 Mo
+   (elle ne sert qu'à l'aperçu dans le chat). TikTok ne permet pas de remplacer la vidéo d'un post publié : il faut le supprimer
+   dans l'appli puis republier.
+
 ## Règle d'or (demandée par le propriétaire)
 **Rien de payant sans son accord explicite, AVANT de le faire.** Aucune API d'IA payante, aucun abonnement,
 aucune option payante (Buffer, Pexels, GitHub, hébergeurs…). En cas de doute : demander d'abord, ne rien lancer.
