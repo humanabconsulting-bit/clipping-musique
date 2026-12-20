@@ -186,6 +186,7 @@ def maintenant_code(code: str) -> None:
     """Publie TOUT DE SUITE une vidéo validée (sur la 1ʳᵉ chaîne active), en remplaçant son créneau prévu.
     « M0022:notif » : envoyée en notification Buffer (le propriétaire ajoute le son TikTok dans l'appli)."""
     code, _, option = code.partition(":")
+    code, _, nom_chaine = code.partition("@")  # « M0078@clipsgamebybon1 » : sur cette chaîne-là
     notif = option.strip().lower().startswith("notif")
     cfg = reglages()
     clips_l = lire(CLIPS, [])
@@ -200,10 +201,14 @@ def maintenant_code(code: str) -> None:
         pb.append("vidéo pas validée dans la salle de projection")
     if pb:
         raise SystemExit(f"{c['code']} bloquée : {' ; '.join(pb)}")
-    ch = next(x for x in cfg.get("chaines", []) if x.get("actif") and x.get("buffer_id"))
+    if nom_chaine:
+        ch = next(x for x in cfg.get("chaines", []) if x.get("buffer_id")
+                  and x["nom"].lstrip("@").lower() == nom_chaine.strip().lstrip("@").lower())
+    else:
+        ch = next(x for x in cfg.get("chaines", []) if x.get("actif") and x.get("buffer_id"))
     buffer.CLE = ch.get("buffer_cle", "BUFFER_API_KEY_MUSIQUE")
-    for info in (d.get("buffer") or {}).values():  # ancien post programmé : supprimé
-        if info.get("post"):
+    for bid, info in (d.get("buffer") or {}).items():  # ancien post PROGRAMMÉ sur cette chaîne : supprimé
+        if bid == ch["buffer_id"] and info.get("post") and d.get("statut") != "publie":
             try:
                 buffer.supprimer(info["post"])
             except Exception as e:
@@ -217,8 +222,12 @@ def maintenant_code(code: str) -> None:
     pid = buffer.programmer(ch["buffer_id"], "tiktok", d.get("legende") or c.get("legende", ""), d["cloud_url"], None,
                               notification=notif)
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    d["buffer"] = {ch["buffer_id"]: {"post": pid, "chaine": ch["nom"], "le": maintenant(), "prevu": now}}
-    d.update(statut="publie", chaine=ch["nom"], prevu_le=now, publie_le=now, maj=maintenant())
+    d.setdefault("buffer", {})[ch["buffer_id"]] = {"post": pid, "chaine": ch["nom"], "le": maintenant(), "prevu": now}
+    if d.get("statut") == "publie" and d.get("chaine") and d["chaine"] != ch["nom"]:
+        d.setdefault("autres_chaines", {})[ch["nom"]] = now
+    else:
+        d.update(statut="publie", chaine=ch["nom"], prevu_le=now, publie_le=now)
+    d["maj"] = maintenant()
     ecrire(DECISIONS, decisions)
     if notif:
         d["mode_publication"] = "notification"
