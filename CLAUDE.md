@@ -39,6 +39,9 @@
    (elle ne sert qu'à l'aperçu dans le chat). TikTok ne permet pas de remplacer la vidéo d'un post publié : il faut le supprimer
    dans l'appli puis republier.
 
+10. **Début / miniature (20/12)** : deux vidéos ne doivent JAMAIS commencer par la même image (la 1re image sert de miniature
+   TikTok). Le 1er plan de chaque vidéo est un extrait DIFFÉRENT de toutes les vidéos déjà faites pour le même son.
+
 ## Règle d'or (demandée par le propriétaire)
 **Rien de payant sans son accord explicite, AVANT de le faire.** Aucune API d'IA payante, aucun abonnement,
 aucune option payante (Buffer, Pexels, GitHub, hébergeurs…). En cas de doute : demander d'abord, ne rien lancer.
