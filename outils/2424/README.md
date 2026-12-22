@@ -116,3 +116,18 @@ node --test --test-concurrency=1 outils/2424/tests/unitaires.test.js outils/2424
 - Les formats de page (`analyse.js`) viennent du relevé du 20/12 : à confirmer à la 1re lecture réelle.
   Si la page change, le programme s'arrête avec `PAGE_CHANGEE` au lieu d'inventer des données.
 - Les conditions d'utilisation de 2424media n'ont pas été lues : à vérifier avant d'automatiser les actions.
+
+## Liste blanche des requêtes (22/12, après le premier test réel)
+`filtre.js` décide de CHAQUE requête du navigateur (lecture et actions) :
+- **pages permises** : `/api/auth/session`, `/clipper/campaigns`, `/login` (détection de session expirée), et seulement
+  les pages demandées pour ce lancement (`/clipper/offres/<id>` ou `/clipper/campaigns/<id>`) ;
+- **ressources techniques permises** : `/_next/static/…`, `/_next/image`, fichiers `.js .css .woff .png…`, scripts,
+  styles, polices et images d'autres domaines (sauf mesure d'audience `cloudflareinsights.com`) ;
+- **bloqué** : Paramètres, Paiements, Documents, Comptes, Parrainage, Déconnexion, toute autre campagne ou offre,
+  tout préchargement Next.js (`Next-Router-Prefetch`, `/_next/data/`, `Sec-Purpose: prefetch`), toute autre page ;
+- **écritures** : seul le POST du contrôle Cloudflare (`/cdn-cgi/challenge-platform/…` sur le domaine du site) passe,
+  journalisé avec méthode, domaine, chemin raccourci et statut. Tout autre POST est bloqué ; un POST « Cloudflare »
+  hors de cette règle exacte est bloqué ET arrête le lancement (`REQUETE_INTERDITE`). PUT / PATCH / DELETE : toujours bloqués.
+- « Voir plus » : cliqué seulement s'il est purement local (pas un lien ni un bouton de formulaire) et s'il ne déclenche
+  aucune requête ; sinon brief partiel avec `brief_complet: false` et un avertissement.
+- `lire-campagnes.js --detail <id>` : liste + UNE offre dans le même navigateur, fusionnées par identifiant.

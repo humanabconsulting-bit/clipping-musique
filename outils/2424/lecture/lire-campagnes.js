@@ -1,17 +1,21 @@
 #!/usr/bin/env node
-// LECTURE SEULE — liste des campagnes (offres ouvertes, rejointes, terminées) → data/campagnes.json.
-// Usage : node outils/2424/lecture/lire-campagnes.js [--sans-ecrire]
-// Ne peut ni rejoindre ni soumettre : navigateur en lecture seule (requêtes d'écriture bloquées).
+// LECTURE SEULE — liste des campagnes (nouvelles offres, en cours, terminées) → data/campagnes.json.
+// Usage : node outils/2424/lecture/lire-campagnes.js [--detail <identifiant>] [--sans-ecrire]
+//   --detail : lit aussi CETTE offre (et aucune autre) dans le même navigateur, puis fusionne liste + détail.
+// Ne peut ni rejoindre ni soumettre : navigateur en lecture seule (requêtes d'écriture bloquées, liste blanche).
 'use strict';
 
 const C = require('../commun');
 const A = require('../authentification');
 const N = require('../navigation');
-const { analyserListe } = require('../analyse');
+const { analyserListe, analyserDetail, fusionnerListeDetail } = require('../analyse');
 const { fusionnerCampagnes, vide } = require('../donnees');
 const { executer } = require('../lancer');
 
-async function lireCampagnes({ journal, env, chromium, reference = new Date() }) {
+async function lireCampagnes({ journal, env, chromium, detail = null, reference = new Date() }) {
+  if (detail !== null && !/^[a-z0-9]{12,40}$/i.test(String(detail))) {
+    throw new C.Erreur2424('INCONNUE', 'Identifiant de campagne invalide.');
+  }
   const s = await A.ouvrir({ lectureSeule: true, journal, env, chromium });
   try {
     await A.verifierSession(s);
@@ -20,7 +24,28 @@ async function lireCampagnes({ journal, env, chromium, reference = new Date() })
     const cartes = await N.cartesCampagnes(s.page);
     const liste = analyserListe(cartes, await N.texte(s.page), reference);
     A.verifierArret(s);
-    return { campagnes: liste, requetes_bloquees: s.bloquees.length, bloquees: s.bloquees, cloudflare: s.cloudflare };
+    for (const e of liste.erreurs) journal('carte_incomplete', e);
+    const res = { ...liste };
+    if (detail) {
+      const carte = liste.campagnes.find((c) => c.id === detail);
+      if (!carte) throw new C.Erreur2424('INCONNUE', `Campagne absente de la liste : ${detail}`);
+      const chemin = carte.statut_site === 'offre' ? `/clipper/offres/${detail}` : `/clipper/campaigns/${detail}`;
+      A.autoriserChemin(s, chemin); // seule page de campagne ajoutée à la liste blanche
+      await A.allerA(s, chemin);
+      await N.masquerFenetreBibliotheque(s.page);
+      const voirPlus = await N.developperBrief(s, journal);
+      A.verifierArret(s);
+      const titreH1 = await s.page.locator('h1').first().innerText().catch(() => '');
+      const det = analyserDetail(await N.texte(s.page), { id: detail, titreH1, reference,
+        liensRessources: await N.liensExternes(s.page), boutons: await N.boutons(s.page), briefDeveloppe: voirPlus.developpe });
+      A.verifierArret(s);
+      res.detail = fusionnerListeDetail(carte, det);
+      res.voir_plus = voirPlus;
+    }
+    res.requetes_bloquees = s.bloquees.length;
+    res.bloquees = s.bloquees;
+    res.cloudflare = s.cloudflare;
+    return res;
   } finally {
     await A.fermer(s);
   }
@@ -28,15 +53,16 @@ async function lireCampagnes({ journal, env, chromium, reference = new Date() })
 
 async function principal({ argv, env, sortie, chromium, sortir } = {}) {
   return executer('lire-campagnes', async ({ opts, journal }) => {
-    const lu = await lireCampagnes({ journal, env, chromium });
-    const { campagnes, requetes_bloquees } = lu;
-    journal('campagnes_lues', { nombre: campagnes.length, requetes_bloquees });
+    const lu = await lireCampagnes({ journal, env, chromium, detail: typeof opts.detail === 'string' ? opts.detail : null });
+    journal('campagnes_lues', { offres: lu.offres.length, en_cours: lu.en_cours.length, terminees: lu.terminees.length,
+      incompletes: lu.erreurs.length, requetes_bloquees: lu.requetes_bloquees });
     if (opts['sans-ecrire']) return lu;
+    const lues = lu.detail ? lu.campagnes.map((c) => (c.id === lu.detail.id ? lu.detail : c)) : lu.campagnes;
     const fichier = C.lireJSON(C.FICHIERS.campagnes(), vide.campagnes());
-    const bilan = fusionnerCampagnes(fichier, campagnes);
+    const bilan = fusionnerCampagnes(fichier, lues);
     C.ecrireJSON(C.FICHIERS.campagnes(), fichier);
     journal('campagnes_enregistrees', bilan);
-    return { campagnes, bilan };
+    return { ...lu, bilan };
   }, { argv, env, sortie, sortir });
 }
 

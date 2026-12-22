@@ -39,6 +39,42 @@ async function cliquerOnglet(page, nom) {
   await masquerFenetreBibliotheque(page);
 }
 
+const RE_VOIR_PLUS = /^↓?\s*voir plus$/i;
+
+/**
+ * Développe LOCALEMENT le brief avec « Voir plus », seulement si c'est sans risque :
+ *  avant : un seul « Voir plus » visible, qui n'est ni un lien, ni un champ, ni un bouton de formulaire ;
+ *  après : même adresse, AUCUNE nouvelle requête (ni lecture ni écriture), et plus de texte qu'avant.
+ * Sinon : { developpe: false, motif } (ou developpe: null si rien à développer) — brief partiel avec avertissement.
+ */
+async function developperBrief(s, journal = () => {}) {
+  const page = s.page;
+  const visibles = [];
+  for (const el of await page.$$('button, [role="button"], a, summary')) {
+    const ok = await el.evaluate((e, src) => e.getClientRects().length > 0
+      && new RegExp(src, 'i').test((e.innerText || '').trim()), RE_VOIR_PLUS.source);
+    if (ok) visibles.push(el);
+  }
+  if (!visibles.length) return { developpe: null, motif: 'aucun « Voir plus »' };
+  const refus = (motif) => { journal('voir_plus_non_clique', { motif }); return { developpe: false, motif }; };
+  if (visibles.length > 1) return refus('plusieurs « Voir plus » : ambigu');
+  const local = await visibles[0].evaluate((e) => {
+    if (e.closest('a[href]') || e.matches('input, select, textarea') || e.hasAttribute('formaction')) return false;
+    const f = e.closest('form');
+    return !f || (e.tagName === 'BUTTON' && (e.getAttribute('type') || '').toLowerCase() === 'button');
+  });
+  if (!local) return refus('« Voir plus » est un lien ou un bouton de formulaire');
+  const avant = { url: page.url(), n: s.autorisees, b: s.bloquees.length, e: s.ecritures_tentees, t: (await texte(page)).length };
+  await visibles[0].click();
+  await page.waitForTimeout(700);
+  if (page.url() !== avant.url) return refus('« Voir plus » a changé de page');
+  if (s.ecritures_tentees > avant.e) return refus('« Voir plus » a tenté une écriture (bloquée)');
+  if (s.autorisees > avant.n || s.bloquees.length > avant.b) return refus('« Voir plus » a déclenché une requête');
+  if ((await texte(page)).length <= avant.t) return refus('« Voir plus » n\'a fait apparaître aucun texte');
+  journal('voir_plus_developpe', {});
+  return { developpe: true };
+}
+
 async function texte(page) {
   return page.evaluate(() => (document.querySelector('main') || document.body).innerText || '');
 }
@@ -67,4 +103,4 @@ async function boutons(page) {
     .map((b) => (b.innerText || '').trim()).filter(Boolean));
 }
 
-module.exports = { ONGLETS_AUTORISES, masquerFenetreBibliotheque, cliquerOnglet, texte, cartesCampagnes, liensExternes, boutons };
+module.exports = { RE_VOIR_PLUS, developperBrief, ONGLETS_AUTORISES, masquerFenetreBibliotheque, cliquerOnglet, texte, cartesCampagnes, liensExternes, boutons };

@@ -9,8 +9,10 @@ const C = require('../commun');
 const S = require('../statuts');
 const An = require('../analyse');
 const D = require('../donnees');
-const { preparerDonnees, FAUSSE_SESSION } = require('./faux-site');
+const { preparerDonnees, FAUSSE_SESSION, nettoyer } = require('./faux-site');
 const Fi = require('../filtre');
+
+test.after(() => nettoyer());
 
 const REF = new Date('2026-12-20T12:00:00Z');
 
@@ -161,4 +163,76 @@ test('écritures : seul le POST du contrôle Cloudflare passe ; hors liste exact
   assert.deepEqual(Fi.cheminJournal(`${BASE}/cdn-cgi/challenge-platform/h/b/jsd/oneshot/JETON?x=1`),
     { hote: 'site-fictif.invalid', chemin: '/cdn-cgi/challenge-platform/…' });
   assert.deepEqual(Fi.cheminJournal(`${BASE}/clipper/campaigns?callbackUrl=secret`), { hote: 'site-fictif.invalid', chemin: '/clipper/campaigns' });
+});
+
+test('carte : date, pourcentage, budget restant sur une seule ligne ; libellés jamais pris pour un titre', () => {
+  const c = An.analyserCarte(['✨ NOUVEAU', 'Offre ouverte', '★ À LA UNE', 'ARTISTE FICTIF - SON TEST', 'BUDGET', '940 €',
+    '1,10 € / 1000 vues', 'Il reste 774,50 €', '18 % utilisé', 'Jusqu\'au 9 janv.', 'Voir l\'offre et participer'].join('\n'),
+  '/clipper/offres/fauxoffre00000001', REF);
+  assert.equal(c.titre, 'ARTISTE FICTIF - SON TEST'); assert.equal(c.statut_site, 'offre');
+  assert.equal(c.nouveau, true); assert.equal(c.a_la_une, true);
+  assert.equal(c.budget_total, 940); assert.equal(c.budget_restant, 774.5); assert.equal(c.pourcentage_utilise, 18);
+  assert.equal(c.date_fin, '2027-01-09'); assert.deepEqual(c.remuneration, { type: 'vues', montant: 1.1, pour_vues: 1000 });
+  assert.equal(c.incomplete, undefined);
+  // Ancien format sur deux lignes : toujours compris.
+  const d = An.analyserCarte('En cours\nARTISTE REJOINT - SON SUIVI\nBudget\n1 000 €\n23\n% utilisé\nJusqu\'au\n14 janv.\n2 vidéos\nGagné\n0,45 €',
+    '/clipper/campaigns/fauxrejointe00001', REF);
+  assert.equal(d.statut_site, 'en_cours'); assert.equal(d.pourcentage_utilise, 23); assert.equal(d.date_fin, '2027-01-14');
+  assert.equal(d.videos_soumises, 2); assert.equal(d.gains, 0.45); assert.equal(d.budget_restant, null, 'absent → null');
+});
+
+test('carte incomplète ou incorrecte : notée en erreur, les autres cartes sont quand même lues', () => {
+  const cartes = [
+    { texte: 'Offre ouverte\nBUDGET\n300 €', href: '/clipper/offres/fauxoffre00000003' },
+    { texte: '', href: '/clipper/campaigns/fauxterminee0001/earnings' },
+    { texte: 'Offre ouverte\nARTISTE FICTIF - SON TEST\nBUDGET\n940 €', href: '/clipper/offres/fauxoffre00000001' },
+    { texte: 'Terminée\nANCIEN FICTIF - FINI\nVoir mes gains', href: '/clipper/campaigns/fauxterminee0002/earnings' },
+  ];
+  const L = An.analyserListe(cartes, 'Mes campagnes\n2 nouvelles offres à découvrir', REF);
+  assert.equal(L.campagnes.length, 4);
+  assert.deepEqual(L.erreurs.map((e) => [e.id, e.statut_site]),
+    [['fauxoffre00000003', 'offre'], ['fauxterminee0001', 'terminee']]);
+  const inc = L.campagnes.find((c) => c.id === 'fauxterminee0001');
+  assert.equal(inc.titre, null); assert.equal(inc.incomplete, true); assert.equal(inc.budget_total, null);
+  assert.equal(L.terminees.length, 2); assert.equal(L.offres.length, 2); assert.deepEqual(L.avertissements, []);
+  assert.equal(L.campagnes.find((c) => c.id === 'fauxoffre00000001').titre, 'ARTISTE FICTIF - SON TEST');
+  // Fusion dans le fichier : aucune fiche créée pour une carte sans titre.
+  const f = D.vide.campagnes();
+  const b = D.fusionnerCampagnes(f, L.campagnes, 't');
+  assert.deepEqual(Object.keys(f.campagnes).sort(), ['fauxoffre00000001', 'fauxterminee0002']);
+  assert.deepEqual(b.ignorees.sort(), ['fauxoffre00000003', 'fauxterminee0001']);
+});
+
+test('fusion liste + détail : par identifiant seulement, champs de chaque côté, écarts signalés', () => {
+  const carte = { id: 'fauxoffre00000001', titre: 'ARTISTE FICTIF - SON TEST', statut_site: 'offre', budget_total: 940,
+    budget_restant: 774, pourcentage_utilise: 18, date_fin: '2027-01-09', remuneration: { type: 'vues', montant: 1.1, pour_vues: 1000 } };
+  const detail = { id: 'fauxoffre00000001', titre: 'ARTISTE FICTIF - SON TEST', statut_site: 'offre', budget_total: 950,
+    budget_restant: null, pourcentage_utilise: null, date_fin: '2027-01-09', remuneration: { type: 'vues', montant: 1.1, pour_vues: 1000 },
+    brief: 'Brief fictif', brief_complet: true, plateformes: ['TikTok'], ressources: [{ nom: 'X', url: 'https://exemple.invalid/x' }],
+    mise_en_ligne: 'Jusqu\'à la clôture', seuil_par_video: null, plafond_par_video: null };
+  const m = An.fusionnerListeDetail(carte, detail);
+  assert.equal(m.budget_restant, 774); assert.equal(m.pourcentage_utilise, 18); assert.equal(m.statut_site, 'offre');
+  assert.equal(m.brief, 'Brief fictif'); assert.deepEqual(m.plateformes, ['TikTok']); assert.equal(m.seuil_par_video, null);
+  assert.equal(m.budget_total, 950);
+  assert.deepEqual(m.ecarts, [{ champ: 'budget_total', liste: 940, detail: 950 }]);
+  assert.throws(() => An.fusionnerListeDetail(carte, { ...detail, id: 'fauxoffre00000002' }), /identifiants/);
+  assert.throws(() => An.fusionnerListeDetail({ ...carte, id: undefined }, detail), /identifiants/);
+});
+
+test('aucune vraie donnée de campagne dans les tests', () => {
+  const dossier = __dirname;
+  const fichiers = [...fs.readdirSync(dossier).filter((f) => f.endsWith('.js')).map((f) => path.join(dossier, f)),
+    ...fs.readdirSync(path.join(dossier, 'pages')).map((f) => path.join(dossier, 'pages', f))];
+  const tout = fichiers.map((f) => fs.readFileSync(f, 'utf8')).join('\n');
+  // Identifiants des tests : tous préfixés « faux » ou « inconnue » / « absente ».
+  for (const m of tout.matchAll(/\/clipper\/(?:offres|campaigns)\/([a-z0-9]{12,40})/gi)) {
+    assert.match(m[1], /^(faux|inconnue|absente)/, `identifiant non fictif : ${m[1]}`);
+  }
+  // Liens de ressources : seulement des domaines .invalid réservés aux exemples.
+  for (const m of tout.matchAll(/https?:\/\/([a-z0-9.-]+)/gi)) {
+    assert.ok(/\.invalid$|^localhost$|^127\.0\.0\.1$|^www\.tiktok\.com$|^static\.cloudflareinsights\.com$|^cloudflareinsights\.com$|^challenges\.cloudflare\.com$|^x$/.test(m[1]),
+      `domaine non fictif : ${m[1]}`);
+  }
+  const sansCeTest = fichiers.filter((f) => f !== __filename).map((f) => fs.readFileSync(f, 'utf8')).join('\n');
+  assert.ok(!/we\.tl|f\.io|drive\.google|@gmail|cm[a-z0-9]{20,}/i.test(sansCeTest), 'aucune vraie ressource ni identifiant réel');
 });

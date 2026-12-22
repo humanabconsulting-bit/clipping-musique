@@ -33,6 +33,7 @@ function demarrer({ session = true, liste = 'liste.html', offre = 'offre.html', 
     if (!connecte) { res.writeHead(307, { location: '/login?callbackUrl=x' }); return res.end(); }
     if (url.pathname === '/clipper/campaigns') return envoyer(liste);
     if (url.pathname === '/clipper/offres/fauxoffre00000001') return envoyer(offre);
+    if (url.pathname === '/clipper/offres/fauxoffre00000002') return envoyer('offre.html');
     if (url.pathname === '/clipper/campaigns/fauxrejointe00001') return envoyer(rejointe);
     res.writeHead(404, { 'content-type': 'text/html' });
     return res.end('<h1>404</h1>');
@@ -44,9 +45,21 @@ function demarrer({ session = true, liste = 'liste.html', offre = 'offre.html', 
   }));
 }
 
+// Dossiers temporaires créés par les tests : effacés par nettoyer() et, au plus tard, à la fin du processus.
+const PREFIXE_TEMP = path.join(os.tmpdir(), 'donnees-2424-');
+const crees = new Set();
+function nettoyer() {
+  for (const dir of crees) {
+    if (dir.startsWith(PREFIXE_TEMP) && dir.length > PREFIXE_TEMP.length) fs.rmSync(dir, { recursive: true, force: true });
+    crees.delete(dir);
+  }
+}
+process.on('exit', nettoyer);
+
 /** Dossier de données temporaire (copie vide du dépôt privé) + variables d'environnement de test. */
 function preparerDonnees({ auto = { actif: true, dry_run: true }, reglagesBruts } = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'donnees-2424-'));
+  const dir = fs.mkdtempSync(PREFIXE_TEMP);
+  crees.add(dir);
   fs.mkdirSync(path.join(dir, 'config'));
   fs.mkdirSync(path.join(dir, 'data'));
   const contenu = reglagesBruts !== undefined ? reglagesBruts : JSON.stringify(auto === null ? {} : { auto_2424: auto });
@@ -62,4 +75,5 @@ function environnement(dir, base, extra = {}) {
 
 const NAVIGATEUR_INTERDIT = { launch: async () => { throw new Error('NAVIGATEUR_LANCE_ALORS_QUE_INTERDIT'); } };
 
-module.exports = { FAUSSE_SESSION, demarrer, preparerDonnees, environnement, NAVIGATEUR_INTERDIT };
+module.exports = { FAUSSE_SESSION, PREFIXE_TEMP, demarrer, preparerDonnees, nettoyer, dossiersCrees: () => [...crees],
+  environnement, NAVIGATEUR_INTERDIT };

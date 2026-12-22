@@ -34,6 +34,10 @@ function nouvelleCampagne(lue, maintenant) {
     pourcentage_utilise: lue.pourcentage_utilise ?? null,
     date_fin: lue.date_fin || null,
     brief: lue.brief || null,
+    brief_complet: lue.brief_complet ?? null,
+    mise_en_ligne: lue.mise_en_ligne || null,
+    seuil_par_video: lue.seuil_par_video || null,
+    plafond_par_video: lue.plafond_par_video || null,
     plateformes: lue.plateformes || [],
     ressources: lue.ressources || [],
     comptes_compatibles: [],
@@ -49,7 +53,8 @@ function nouvelleCampagne(lue, maintenant) {
 }
 
 const CHAMPS_SITE = ['titre', 'remuneration', 'budget_total', 'budget_restant', 'pourcentage_utilise', 'date_fin',
-  'brief', 'plateformes', 'ressources', 'statut_site'];
+  'brief', 'brief_complet', 'plateformes', 'ressources', 'mise_en_ligne', 'seuil_par_video', 'plafond_par_video',
+  'statut_site'];
 
 /**
  * Fusionne des campagnes lues sur le site dans le fichier : nouvelle → DECOUVERTE ; déjà connue → mise à jour
@@ -61,6 +66,8 @@ function fusionnerCampagnes(fichier, lues, maintenant = new Date().toISOString()
   for (const lue of lues) {
     if (!lue || !lue.id) continue;
     const exist = f.campagnes[lue.id];
+    // Carte incomplète (sans titre) : jamais de nouvelle fiche ; seulement le constat « terminée » d'une fiche connue.
+    if (lue.incomplete && !exist) { (bilan.ignorees = bilan.ignorees || []).push(lue.id); continue; }
     if (!exist) {
       f.campagnes[lue.id] = nouvelleCampagne(lue, maintenant);
       bilan.ajoutees.push(lue.id);
@@ -76,7 +83,7 @@ function fusionnerCampagnes(fichier, lues, maintenant = new Date().toISOString()
     const c = f.campagnes[lue.id];
     // Constat d'un fait du site (pas une action) : campagne déjà rejointe ou terminée.
     try {
-      if (lue.statut_site === 'rejointe' && ['DECOUVERTE', 'ANALYSEE', 'ELIGIBLE', 'EN_ATTENTE_PARTICIPATION'].includes(c.statut)) {
+      if (['rejointe', 'en_cours'].includes(lue.statut_site) && ['DECOUVERTE', 'ANALYSEE', 'ELIGIBLE', 'EN_ATTENTE_PARTICIPATION'].includes(c.statut)) {
         changerStatut(c, 'REJOINTE', 'déjà rejointe sur 2424media', { constatSite: true, maintenant });
         bilan.constats.push(`${lue.id}:REJOINTE`);
       } else if (lue.statut_site === 'terminee' && c.statut !== 'TERMINEE') {

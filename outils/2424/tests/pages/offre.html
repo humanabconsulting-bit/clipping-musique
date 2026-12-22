@@ -1,16 +1,22 @@
 <!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Fausse offre</title></head><body><main>
-<!-- OFFRE FICTIVE. Le bouton « Participer » envoie un POST : il doit être BLOQUÉ en lecture. -->
+<!-- OFFRE FICTIVE au format observé le 22/12 (aucune vraie donnée). « Voir plus » est purement local (type=button).
+     Le bouton « Participer » envoie un POST : il doit être BLOQUÉ en lecture. -->
+<div>Mes campagnes</div><div>Nouvelle offre</div>
 <h1>ARTISTE FICTIF - SON TEST</h1>
-<div>Période</div><div>Du 20 déc. au 9 janv.</div>
-<div>Budget de la campagne</div><div>940 €</div><div>Utilisé à 18 % — reste 774 €</div>
-<div>1,10 € / 1 000 vues</div>
+<div>Participation libre : ne pas participer n'a aucune conséquence.</div>
+<div>Conditions</div>
+<div>Période</div><div>du 20 déc. 2026 au 09 janv. 2027</div>
+<div>Rémunération</div><div>1,10 € HT</div><div>pour 1 000 vues valides</div>
+<div>Budget de la campagne</div><div>940,00 €</div><div>940,00 € au total, communs à toutes les vidéos de la campagne.</div>
+<div>Mise en ligne</div><div>Jusqu'à la clôture</div><div>Ta vidéo reste publiée jusqu'à la clôture de la campagne.</div>
 <div>Plateforme</div><div>TikTok</div>
-<div>Mise en ligne</div><div>Garder la vidéo en ligne jusqu'à la clôture</div>
-<div>Seuil par vidéo</div><div>Minimum</div><div>1 000 vues</div>
-<div>Plafond par vidéo</div><div>Maximum</div><div>50 €</div>
-<div>Brief de la campagne</div><div>À respecter pour que tes vues soient payées</div>
-<div>Utiliser le son officiel.</div><div>Pas d'autre musique.</div>
-<div>Ressources</div><a href="https://exemple.invalid/clip-officiel">Clip officiel</a>
+<div>Brief de la campagne</div>
+<div>Utiliser le son officiel fictif.</div><div>Pas d'autre musique.</div>
+<div id="suite" hidden>Suite fictive du brief : pas de faux react.</div>
+<button id="voirplus" type="button" onclick="document.getElementById('suite').hidden=false;this.textContent='↑ Voir moins'">↓ Voir plus</button>
+<a href="https://exemple.invalid/teaser-fictif">TEASER FICTIF</a>
+<a href="https://exemple.invalid/dossier-fictif">CONTENU FICTIF</a>
 <button id="participer" onclick="fetch('/api/participer',{method:'POST'}).then(()=>{document.getElementById('ok').hidden=false})">Participer</button>
+<div>En cliquant sur « Participer », tu acceptes les conditions (texte fictif).</div>
 <div id="ok" hidden><button role="tab">Soumettre</button></div>
 </main></body></html>

@@ -30,12 +30,16 @@ async function lireCampagne(id, { journal, env, chromium, reference = new Date()
     }
     if (!trouvee) throw new C.Erreur2424('INCONNUE', `Campagne inconnue sur 2424media : ${id}`);
     await N.masquerFenetreBibliotheque(s.page);
+    const voirPlus = await N.developperBrief(s, journal);
+    A.verifierArret(s);
     const titreH1 = await s.page.locator('h1').first().innerText().catch(() => '');
     const detail = analyserDetail(await N.texte(s.page), {
       id, titreH1, liensRessources: await N.liensExternes(s.page), boutons: await N.boutons(s.page), reference,
+      briefDeveloppe: voirPlus.developpe,
     });
     A.verifierArret(s);
-    return { campagne: detail, requetes_bloquees: s.bloquees.length, bloquees: s.bloquees, cloudflare: s.cloudflare };
+    return { campagne: detail, voir_plus: voirPlus, requetes_bloquees: s.bloquees.length, bloquees: s.bloquees,
+      cloudflare: s.cloudflare };
   } finally {
     await A.fermer(s);
   }
@@ -43,9 +47,11 @@ async function lireCampagne(id, { journal, env, chromium, reference = new Date()
 
 async function principal({ argv, env, sortie, chromium, sortir } = {}) {
   return executer('lire-campagne', async ({ opts, journal }) => {
-    const { campagne, requetes_bloquees } = await lireCampagne(opts._[0], { journal, env, chromium });
-    journal('campagne_lue', { id: campagne.id, statut_site: campagne.statut_site, requetes_bloquees });
-    if (opts['sans-ecrire']) return { campagne };
+    const lu = await lireCampagne(opts._[0], { journal, env, chromium });
+    const { campagne, requetes_bloquees } = lu;
+    journal('campagne_lue', { id: campagne.id, statut_site: campagne.statut_site, brief_complet: campagne.brief_complet,
+      requetes_bloquees });
+    if (opts['sans-ecrire']) return lu;
     const fichier = C.lireJSON(C.FICHIERS.campagnes(), vide.campagnes());
     const bilan = fusionnerCampagnes(fichier, [campagne]);
     C.ecrireJSON(C.FICHIERS.campagnes(), fichier);

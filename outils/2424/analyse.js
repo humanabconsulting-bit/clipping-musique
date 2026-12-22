@@ -55,48 +55,103 @@ function remuneration(texte) {
   return null;
 }
 
-const LIBELLES_CARTE = new Set(['★ à la une', '✨ nouveau', 'offre ouverte', 'en cours', 'budget', "jusqu'au", 'jusqu’au',
-  '% utilisé', "voir l'offre et participer", 'voir l’offre et participer', 'voir mes gains', 'concours en cours', 'terminée']);
+// Libellés des cartes (format relevé le 22/12/2026) : jamais pris pour un titre.
+const LIBELLES_CARTE = [/^(✨\s*)?nouveau$/i, /^(★\s*)?à la une$/i, /^offre ouverte$/i, /^en cours$/i, /^termin[ée]e?s?$/i,
+  /^budget$/i, /^il reste\b/i, /utilis[ée]$/i, /^jusqu/i, /^voir\b/i, /^gagn[ée]/i, /^pay[ée]/i, /^\d+\s+vid[ée]os?$/i,
+  /^lot\b/i, /^concours\b/i, /€/, /^\d/];
 
-/** Une carte de la page « Mes campagnes » (texte de la carte + lien) → campagne résumée. */
+/** Statut d'une carte : d'après le lien puis les libellés. offre | en_cours | terminee | inconnu. */
+function statutCarte(ident, href, bas) {
+  if (ident.type_lien === 'offres') return 'offre';
+  if (/\/earnings(?:[/?#]|$)/i.test(href) || bas.some((l) => /^termin[ée]e?s?$/.test(l)) || bas.includes('voir mes gains')) {
+    return 'terminee';
+  }
+  if (bas.includes('en cours')) return 'en_cours';
+  return 'inconnu';
+}
+
+/**
+ * Une carte de la page « Mes campagnes » → campagne résumée. Les valeurs peuvent être sur une seule ligne
+ * (« 30 % utilisé », « Jusqu'au 9 janv. ») ou sur deux (« Budget » puis « 1 500 € »). Valeur absente → null.
+ * Carte sans titre (ex. campagne terminée repliée) → { incomplete: true, titre: null, motif } : on ne devine rien.
+ */
 function analyserCarte(texte, href, reference = new Date()) {
   const ident = idDepuisLien(href);
   if (!ident) throw new PageChangee('carte sans lien de campagne reconnaissable');
   const L = lignes(texte);
   const bas = L.map((l) => l.toLowerCase());
-  const titre = L.find((l, i) => /[A-Za-zÀ-ÿ]{2}/.test(l) && !LIBELLES_CARTE.has(bas[i]) && !/^(il reste|payé|gagné|lot)/i.test(l)
-    && !/€|^\d/.test(l) && l.length >= 3);
-  if (!titre) throw new PageChangee('titre de campagne introuvable sur une carte');
-  const apres = (libelle) => { const i = bas.indexOf(libelle); return i >= 0 ? L[i + 1] : undefined; };
-  const iPct = bas.indexOf('% utilisé');
-  let statut_site = ident.type_lien === 'offres' ? 'offre' : 'rejointe';
-  if (bas.includes('voir mes gains') || bas.includes('terminée')) statut_site = 'terminee';
-  const restant = String(texte).match(/Il reste\s+([\d\s\u202f\u00a0.,]+)\s*€/i);
-  return {
+  const tout = L.join('\n');
+  const titre = L.find((l) => /[A-Za-zÀ-ÿ]{2}/.test(l) && l.length >= 3 && !LIBELLES_CARTE.some((re) => re.test(l))) || null;
+  const iBudget = bas.findIndex((l) => /^budget\b/.test(l));
+  const budgetLigne = iBudget < 0 ? null : (/\d/.test(L[iBudget]) ? L[iBudget] : L[iBudget + 1]);
+  const restant = tout.match(/Il reste\s+([\d\s.,]+)\s*€/i);
+  const pct = tout.match(/(\d+(?:[.,]\d+)?)\s*%\s*\n?\s*utilis/i);
+  const iFin = bas.findIndex((l) => /^jusqu['’]au\b/.test(l));
+  const finLigne = iFin < 0 ? null : (L[iFin].replace(/^jusqu['’]au\s*/i, '') || L[iFin + 1] || '');
+  const iGagne = bas.findIndex((l) => /^gagn[ée]/.test(l));
+  const gagneLigne = iGagne < 0 ? null : (/\d/.test(L[iGagne]) ? L[iGagne] : L[iGagne + 1]);
+  const videos = tout.match(/^(\d+)\s+vid[ée]os?$/im);
+  const camp = {
     id: ident.id,
     titre,
-    statut_site,
-    budget_total: nombreFr(apres('budget')),
+    statut_site: statutCarte(ident, href, bas),
+    nouveau: bas.some((l) => /^(✨\s*)?nouveau$/.test(l)),
+    a_la_une: bas.some((l) => /^(★\s*)?à la une$/.test(l)),
+    budget_total: budgetLigne && /€/.test(budgetLigne) ? nombreFr(budgetLigne) : null,
     budget_restant: restant ? nombreFr(restant[1]) : null,
-    pourcentage_utilise: iPct > 0 ? nombreFr(L[iPct - 1]) : null,
-    remuneration: remuneration(texte),
-    date_fin: dateFr(apres("jusqu'au") || apres('jusqu’au'), reference),
+    pourcentage_utilise: pct ? nombreFr(pct[1]) : null,
+    remuneration: remuneration(tout),
+    date_fin: finLigne ? dateFr(finLigne, reference) : null,
+    videos_soumises: videos ? +videos[1] : null,
+    gains: gagneLigne && /€/.test(gagneLigne) ? nombreFr(gagneLigne) : null,
   };
+  if (!titre) return { ...camp, incomplete: true, motif: L.length ? 'titre introuvable sur la carte' : 'carte sans texte' };
+  return camp;
 }
 
-/** Page « Mes campagnes » déjà découpée en cartes [{texte, href}] → liste sans doublon. */
+/**
+ * Page « Mes campagnes » déjà découpée en cartes [{texte, href}] →
+ *   { campagnes, offres, en_cours, terminees, erreurs, annonces, avertissements }.
+ * Une carte incomplète ou illisible est notée dans `erreurs` et n'arrête PAS l'analyse des autres.
+ * Seule une page qui ne ressemble plus du tout à « Mes campagnes » lève PageChangee.
+ */
 function analyserListe(cartes, texteComplet, reference = new Date()) {
   if (!/Mes campagnes/i.test(texteComplet || '')) throw new PageChangee('titre « Mes campagnes » absent');
   const vues = new Map();
+  const erreurs = [];
   for (const c of cartes || []) {
-    if (!idDepuisLien(c.href)) continue;
-    const camp = analyserCarte(c.texte, c.href, reference);
-    if (!vues.has(camp.id)) vues.set(camp.id, camp);
+    const ident = idDepuisLien(c && c.href);
+    if (!ident) continue;
+    let camp;
+    try {
+      camp = analyserCarte(c.texte, c.href, reference);
+    } catch (e) {
+      erreurs.push({ id: ident.id, motif: e.message });
+      continue;
+    }
+    const deja = vues.get(camp.id);
+    // Même campagne vue deux fois (carte + lien « gains ») : on garde la carte complète, et le statut « terminée ».
+    if (!deja || (deja.incomplete && !camp.incomplete)) {
+      vues.set(camp.id, deja && deja.statut_site === 'terminee' ? { ...camp, statut_site: 'terminee' } : camp);
+    } else if (camp.statut_site === 'terminee') deja.statut_site = 'terminee';
   }
-  const annonce = String(texteComplet).match(/(\d+)\s+nouvelles?\s+offres?/i);
-  const offres = [...vues.values()].filter((c) => c.statut_site === 'offre').length;
-  if (annonce && +annonce[1] > 0 && offres === 0) throw new PageChangee(`${annonce[1]} offres annoncées mais aucune carte lue`);
-  return [...vues.values()];
+  for (const c of vues.values()) if (c.incomplete) erreurs.push({ id: c.id, statut_site: c.statut_site, motif: c.motif });
+  const toutes = [...vues.values()];
+  const annonceOffres = String(texteComplet).match(/(\d+)\s+nouvelles?\s+offres?/i);
+  const annonceEnCours = String(texteComplet).match(/(\d+)\s+campagnes?\s+en\s+cours/i);
+  const annonces = { offres: annonceOffres ? +annonceOffres[1] : null, en_cours: annonceEnCours ? +annonceEnCours[1] : null };
+  const offres = toutes.filter((c) => c.statut_site === 'offre');
+  const enCours = toutes.filter((c) => c.statut_site === 'en_cours');
+  const terminees = toutes.filter((c) => c.statut_site === 'terminee');
+  if (!toutes.length && (annonces.offres || annonces.en_cours)) throw new PageChangee('campagnes annoncées mais aucune carte lue');
+  const avertissements = [];
+  if (annonces.offres !== null && annonces.offres !== offres.length) {
+    avertissements.push(`${annonces.offres} offre(s) annoncée(s), ${offres.length} lue(s)`);
+  }
+  if (annonces.en_cours !== null && annonces.en_cours !== enCours.length) {
+    avertissements.push(`${annonces.en_cours} campagne(s) en cours annoncée(s), ${enCours.length} lue(s)`);
+  }
+  return { campagnes: toutes, offres, en_cours: enCours, terminees, erreurs, annonces, avertissements };
 }
 
 function valeurApres(L, libelle, sauter = 0) {
@@ -107,7 +162,7 @@ function valeurApres(L, libelle, sauter = 0) {
 function brief(L) {
   const i = L.findIndex((l) => /^brief de la campagne$/i.test(l));
   if (i < 0) return null;
-  const fin = /^(ressources|vidéos backstage|participer|↓ voir plus|voir plus|mis à jour|lien du clip|statistiques)/i;
+  const fin = /^(ressources|vidéos backstage|participer|[↓↑]?\s*voir (plus|moins)|mis à jour|lien du clip|statistiques)/i;
   const out = [];
   for (const l of L.slice(i + 1)) {
     if (fin.test(l)) break;
@@ -121,7 +176,8 @@ function brief(L) {
  * Page d'une campagne (offre pas encore rejointe OU campagne rejointe) → détail.
  * `titreH1` : titre de la page ; `liensRessources` : [{texte, href}] des ressources (clip, backstage…).
  */
-function analyserDetail(texte, { id, titreH1, liensRessources = [], boutons = [], reference = new Date() } = {}) {
+function analyserDetail(texte, { id, titreH1, liensRessources = [], boutons = [], briefDeveloppe = null,
+  reference = new Date() } = {}) {
   const L = lignes(texte);
   const titre = (titreH1 || '').trim();
   if (!titre) throw new PageChangee('titre de la campagne absent');
@@ -135,10 +191,14 @@ function analyserDetail(texte, { id, titreH1, liensRessources = [], boutons = []
   if (!rem && budget === null) throw new PageChangee('ni rémunération ni budget trouvés');
   const finPrevue = valeurApres(L, 'Fin de campagne prévue', 1);
   const rejointe = boutons.some((b) => /^soumettre$/i.test(b)) || L.some((l) => /^Mes vidéos$/i.test(l));
+  const resteVoirPlus = boutons.some((b) => /^[↓]?\s*voir plus$/i.test(b));
+  const leBrief = brief(L);
+  // Brief complet seulement si « Voir plus » a été développé localement, ou s'il n'y a pas de « Voir plus ».
+  const briefComplet = !leBrief ? null : (briefDeveloppe === true || (!resteVoirPlus && briefDeveloppe !== false));
   return {
     id,
     titre,
-    statut_site: rejointe ? 'rejointe' : (boutons.some((b) => /^participer$/i.test(b)) ? 'offre' : 'inconnu'),
+    statut_site: rejointe ? 'en_cours' : (boutons.some((b) => /^participer$/i.test(b)) ? 'offre' : 'inconnu'),
     remuneration: rem,
     budget_total: budget,
     budget_restant: reste ? nombreFr(reste[1]) : null,
@@ -148,7 +208,9 @@ function analyserDetail(texte, { id, titreH1, liensRessources = [], boutons = []
     mise_en_ligne: valeurApres(L, 'Mise en ligne') || null,
     seuil_par_video: valeurApres(L, 'Seuil par vidéo', 2) || null,
     plafond_par_video: valeurApres(L, 'Plafond par vidéo', 2) || null,
-    brief: brief(L),
+    brief: leBrief,
+    brief_complet: briefComplet,
+    avertissement_brief: briefComplet === false ? 'brief partiel : « Voir plus » non développé' : null,
     ressources: liensRessources.filter((r) => r && r.href && !/2424media\.com/.test(r.href))
       .map((r) => ({ nom: String(r.texte || '').trim() || 'ressource', url: r.href })),
   };
@@ -187,5 +249,33 @@ function analyserPublications(texte, liens = [], reference = new Date()) {
   return pubs;
 }
 
-module.exports = { lignes, nombreFr, dateFr, idDepuisLien, remuneration, analyserCarte, analyserListe, analyserDetail,
+const DE_LA_LISTE = ['budget_restant', 'pourcentage_utilise', 'statut_site', 'videos_soumises', 'gains', 'nouveau', 'a_la_une'];
+const DU_DETAIL = ['brief', 'brief_complet', 'avertissement_brief', 'plateformes', 'ressources', 'mise_en_ligne',
+  'seuil_par_video', 'plafond_par_video'];
+const COMMUNS = ['titre', 'remuneration', 'budget_total', 'date_fin'];
+
+/**
+ * Fusion d'une carte de la liste et du détail de la MÊME campagne (même identifiant, sinon refus).
+ * Liste : reste, % utilisé, statut… ; détail : brief, plateforme, ressources, règles, seuil / plafond.
+ * Champ présent des deux côtés : valeur du détail ; s'ils diffèrent, l'écart est noté (jamais caché).
+ */
+function fusionnerListeDetail(carte, detail) {
+  if (!carte || !detail || !carte.id || carte.id !== detail.id) {
+    throw new PageChangee('fusion refusée : identifiants absents ou différents');
+  }
+  const out = { id: carte.id };
+  const ecarts = [];
+  for (const k of DE_LA_LISTE) out[k] = carte[k] ?? (k === 'statut_site' ? detail[k] ?? null : null);
+  for (const k of DU_DETAIL) out[k] = detail[k] ?? (k === 'plateformes' || k === 'ressources' ? [] : null);
+  for (const k of COMMUNS) {
+    const l = carte[k] ?? null;
+    const d = detail[k] ?? null;
+    out[k] = d ?? l;
+    if (l !== null && d !== null && JSON.stringify(l) !== JSON.stringify(d)) ecarts.push({ champ: k, liste: l, detail: d });
+  }
+  out.ecarts = ecarts;
+  return out;
+}
+
+module.exports = { fusionnerListeDetail, statutCarte, lignes, nombreFr, dateFr, idDepuisLien, remuneration, analyserCarte, analyserListe, analyserDetail,
   analyserPublications };

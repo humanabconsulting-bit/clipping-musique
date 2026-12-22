@@ -1,0 +1,10 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Fausse offre — Voir plus avec requête</title></head><body><main>
+<!-- OFFRE FICTIVE : « Voir plus » va chercher la suite sur le serveur (requête) → comportement ambigu : brief partiel. -->
+<h1>ARTISTE FICTIF - SON TEST</h1>
+<div>Rémunération</div><div>1,10 € HT</div><div>pour 1 000 vues valides</div>
+<div>Budget de la campagne</div><div>940,00 €</div>
+<div>Plateforme</div><div>TikTok</div>
+<div>Brief de la campagne</div><div>Début fictif du brief.</div>
+<button type="button" onclick="fetch('/api/brief-suite').catch(()=>{}).finally(()=>{this.insertAdjacentHTML('beforebegin','<div>Suite chargée</div>')})">↓ Voir plus</button>
+<button>Participer</button>
+</main></body></html>

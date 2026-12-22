@@ -1,18 +1,32 @@
-<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Fausse page — Mes campagnes</title></head><body><main>
-<!-- PAGE FICTIVE pour les tests : aucune vraie donnée. Format supposé d'après le relevé du 20/12. -->
-<h1>Mes campagnes</h1><div>2 nouvelles offres</div>
-<section>
-  <div class="carte"><div>✨ NOUVEAU</div><div>Offre ouverte</div><h3>ARTISTE FICTIF - SON TEST</h3>
-    <div>1,10 € / 1 000 vues</div><div>Budget</div><div>940 €</div><div>Jusqu'au</div><div>9 janv.</div>
-    <div>18</div><div>% utilisé</div><div>Il reste 774 €</div>
-    <a href="/clipper/offres/fauxoffre00000001">Voir l'offre et participer</a></div>
-  <div class="carte"><div>Offre ouverte</div><h3>AUTRE FICTIF - PAYE PAR VIDEO</h3>
-    <div>1 € / vidéo dès 500 vues</div><div>Budget</div><div>225 €</div><div>Jusqu'au</div><div>15 janv.</div>
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Fausse page — Mes campagnes</title>
+<link rel="stylesheet" href="/_next/static/css/fictif.css"><script src="/_next/static/chunks/fictif.js"></script></head><body><main>
+<!-- PAGE FICTIVE pour les tests : AUCUNE vraie donnée (artistes, montants, identifiants, liens inventés).
+     Présentation copiée sur le format observé le 22/12 : libellés en majuscules, valeurs sur une seule ligne. -->
+<h1>Mes campagnes</h1><div>3 nouvelles offres à découvrir · 1 campagne en cours</div>
+<section><h2>Nouvelles offres</h2><div>3</div>
+  <p>Des campagnes ouvertes que tu n'as pas encore rejointes.</p>
+  <div class="carte"><div>Offre ouverte</div><div>★ À LA UNE</div><h3>ARTISTE FICTIF - SON TEST</h3>
+    <div>BUDGET</div><div>940 €</div><div>1,10 € / 1000 vues</div><div>Il reste 774 €</div><div>18 % utilisé</div>
+    <div>Jusqu'au 9 janv.</div><a href="/clipper/offres/fauxoffre00000001">Voir l'offre et participer</a></div>
+  <div class="carte"><div>✨ NOUVEAU</div><div>Offre ouverte</div><h3>AUTRE FICTIF - PAYE PAR VIDEO</h3>
+    <div>BUDGET</div><div>225 €</div><div>1,00 € / vidéo</div><div>Il reste 175 €</div><div>22 % utilisé</div>
+    <div>Payé à la vidéo : 1,00 € dès 500 vues</div><div>Jusqu'au 15 janv.</div>
     <a href="/clipper/offres/fauxoffre00000002">Voir l'offre et participer</a></div>
-  <div class="carte"><div>En cours</div><h3>ARTISTE REJOINT - SON SUIVI</h3>
-    <div>0,50 € / 1 000 vues</div><div>Budget</div><div>1 000 €</div><div>Jusqu'au</div><div>14 janv.</div>
-    <div>23</div><div>% utilisé</div><div>Il reste 766 €</div>
+  <!-- Carte INCORRECTE (pas de titre) : elle ne doit pas bloquer les autres. -->
+  <div class="carte"><div>Offre ouverte</div><div>BUDGET</div><div>300 €</div>
+    <a href="/clipper/offres/fauxoffre00000003">Voir l'offre et participer</a></div>
+</section>
+<section><h2>En cours</h2>
+  <div class="carte"><div>En cours</div><h3>ARTISTE REJOINT - SON SUIVI</h3><div>BUDGET</div><div>1 000 €</div>
+    <div>0,50 € / 1 000 vues</div><div>Il reste 766 €</div><div>23 % utilisé</div><div>2 vidéos</div>
+    <div>Jusqu'au 14 janv.</div><div>Gagné</div><div>0,45 €</div>
     <a href="/clipper/campaigns/fauxrejointe00001">Ouvrir</a></div>
-  <div class="carte"><div>Terminée</div><h3>ANCIEN FICTIF - FINI</h3>
-    <a href="/clipper/campaigns/fauxterminee0001">Voir mes gains</a><div>Voir mes gains</div></div>
-</section></main></body></html>
+</section>
+<section><h2>Terminées</h2><ul>
+  <li><a href="/clipper/campaigns/fauxterminee0001/earnings" aria-label="gains"></a></li>
+  <li><div>Terminée</div><h3>ANCIEN FICTIF - FINI</h3><a href="/clipper/campaigns/fauxterminee0002/earnings">Voir mes gains</a></li>
+</ul></section>
+</main>
+<nav><a href="/clipper/campaigns">Campagnes</a><a href="/clipper/payments">Paiements</a><a href="/clipper/documents">Documents</a>
+<a href="/clipper/accounts">Comptes</a><a href="/clipper/settings">Réglages</a></nav>
+</body></html>

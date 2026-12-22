@@ -18,6 +18,8 @@ const capter = (l) => sortie.push(l);
 const lancer = (mod, argv, extra = {}) => mod.principal({ argv, env: process.env, sortie: capter, sortir: false, ...extra });
 const lire = (dir, nom) => JSON.parse(fs.readFileSync(path.join(dir, 'data', nom), 'utf8'));
 
+test.after(() => F.nettoyer());
+
 async function avecSite(opts, fn) {
   const site = await F.demarrer(opts);
   try { return await fn(site); } finally { await site.arreter(); }
@@ -28,7 +30,10 @@ test('lecture des campagnes + campagne déjà enregistrée (pas de doublon)', as
     const dir = F.preparerDonnees(); F.environnement(dir, site.base);
     const r1 = await lancer(lireCampagnes, []);
     assert.ok(r1.ok, JSON.stringify(r1.erreur));
-    assert.equal(r1.resultat.campagnes.length, 4);
+    const R = r1.resultat;
+    assert.equal(R.campagnes.length, 6);
+    assert.deepEqual([R.offres.length, R.en_cours.length, R.terminees.length], [3, 1, 2]);
+    assert.deepEqual(R.erreurs.map((e) => e.id).sort(), ['fauxoffre00000003', 'fauxterminee0001']);
     const f = lire(dir, 'campagnes.json');
     const offre = f.campagnes.fauxoffre00000001;
     assert.equal(offre.titre, 'ARTISTE FICTIF - SON TEST');
@@ -37,7 +42,8 @@ test('lecture des campagnes + campagne déjà enregistrée (pas de doublon)', as
     assert.equal(offre.statut, 'DECOUVERTE');
     assert.equal(f.campagnes.fauxoffre00000002.remuneration.type, 'video');
     assert.equal(f.campagnes.fauxrejointe00001.statut, 'REJOINTE');     // constat, pas une action
-    assert.equal(f.campagnes.fauxterminee0001.statut, 'TERMINEE');
+    assert.equal(f.campagnes.fauxterminee0002.statut, 'TERMINEE');
+    assert.ok(!f.campagnes.fauxoffre00000003 && !f.campagnes.fauxterminee0001, 'carte incomplète : aucune fiche inventée');
     const r2 = await lancer(lireCampagnes, []);
     assert.equal(r2.resultat.bilan.ajoutees.length, 0);
     assert.equal(r2.resultat.bilan.mises_a_jour.length, 4);
@@ -52,10 +58,12 @@ test('lecture du détail d\'une campagne : le clic « Participer » serait BLOQU
     const r = await lancer(lireCampagne, ['fauxoffre00000001']);
     assert.ok(r.ok, JSON.stringify(r.erreur));
     const c = r.resultat.campagne;
-    assert.equal(c.statut_site, 'offre'); assert.match(c.date_fin, /^\d{4}-01-09$/);
-    assert.deepEqual(c.plateformes, ['TikTok']);
+    assert.equal(c.statut_site, 'offre'); assert.equal(c.date_fin, '2027-01-09');
+    assert.deepEqual(c.plateformes, ['TikTok']); assert.equal(c.mise_en_ligne, 'Jusqu\'à la clôture');
+    assert.deepEqual(c.remuneration, { type: 'vues', montant: 1.1, pour_vues: 1000 }); assert.equal(c.budget_total, 940);
     assert.match(c.brief, /son officiel/);
-    assert.deepEqual(c.ressources, [{ nom: 'Clip officiel', url: 'https://exemple.invalid/clip-officiel' }]);
+    assert.equal(c.seuil_par_video, null); assert.equal(c.plafond_par_video, null); // absents → null, rien d'inventé
+    assert.deepEqual(c.ressources.map((x) => x.nom), ['TEASER FICTIF', 'CONTENU FICTIF']);
     // Preuve du blocage : même un clic volontaire sur « Participer » dans un navigateur lecture seule n'envoie rien.
     const A = require('../authentification');
     const s = await A.ouvrir({ lectureSeule: true, chemins: ['/clipper/offres/fauxoffre00000001'] });
@@ -219,7 +227,37 @@ test('aucun secret dans la sortie console ni dans le journal enregistré', async
   });
 });
 
-// ------------------------------ Liste blanche réseau (22/12, après le premier test réel) ------------------------------
+// ------------------------------ Corrections après le premier test réel (22/12) ------------------------------
+
+test('« Voir plus » purement local : développé, aucune requête, aucun formulaire, brief complet', async () => {
+  await avecSite({}, async (site) => {
+    const dir = F.preparerDonnees(); F.environnement(dir, site.base);
+    const avant = site.requetes.length;
+    const r = await lancer(lireCampagne, ['fauxoffre00000001', '--sans-ecrire']);
+    assert.ok(r.ok, JSON.stringify(r.erreur));
+    assert.equal(r.resultat.voir_plus.developpe, true);
+    const c = r.resultat.campagne;
+    assert.match(c.brief, /Suite fictive du brief/); assert.equal(c.brief_complet, true); assert.equal(c.avertissement_brief, null);
+    assert.equal(site.ecritures().length, 0, 'aucune écriture');
+    const pages = site.requetes.slice(avant).map((q) => q.chemin);
+    assert.ok(!pages.some((p) => /\/api\/(participer|brief)/.test(p)), 'aucune requête due au clic');
+  });
+});
+
+test('« Voir plus » ambigu (requête) ou dans un formulaire → pas de clic utile, brief partiel + avertissement', async () => {
+  for (const [page, motif] of [['offre-voir-plus-requete.html', /requête/], ['offre-voir-plus-formulaire.html', /formulaire/]]) {
+    await avecSite({ offre: page }, async (site) => {
+      const dir = F.preparerDonnees(); F.environnement(dir, site.base);
+      const r = await lancer(lireCampagne, ['fauxoffre00000001', '--sans-ecrire']);
+      assert.ok(r.ok, JSON.stringify(r.erreur));
+      assert.equal(r.resultat.voir_plus.developpe, false, page); assert.match(r.resultat.voir_plus.motif, motif);
+      const c = r.resultat.campagne;
+      assert.equal(c.brief_complet, false); assert.match(c.avertissement_brief, /partiel/);
+      assert.equal(site.ecritures().length, 0, `${page} : aucun envoi de formulaire`);
+      assert.ok(!site.requetes.some((q) => q.chemin === '/api/brief-suite'), 'la requête de « Voir plus » a été bloquée');
+    });
+  }
+});
 
 test('préchargements et pages sensibles bloqués ; seul le POST Cloudflare passe ; scripts et styles chargés', async () => {
   await avecSite({ liste: 'liste-prechargements.html' }, async (site) => {
@@ -258,6 +296,23 @@ test('POST « Cloudflare » hors de la liste exacte → bloqué et lancement arr
   });
 });
 
+test('liste + détail d\'UNE offre dans le même navigateur, fusion par identifiant, aucune autre offre ouverte', async () => {
+  await avecSite({}, async (site) => {
+    const dir = F.preparerDonnees(); F.environnement(dir, site.base);
+    const r = await lancer(lireCampagnes, ['--detail', 'fauxoffre00000001', '--sans-ecrire']);
+    assert.ok(r.ok, JSON.stringify(r.erreur));
+    const d = r.resultat.detail;
+    assert.equal(d.id, 'fauxoffre00000001');
+    assert.equal(d.budget_restant, 774); assert.equal(d.pourcentage_utilise, 18); assert.equal(d.statut_site, 'offre'); // liste
+    assert.match(d.brief, /Suite fictive/); assert.deepEqual(d.plateformes, ['TikTok']);                       // détail
+    assert.equal(d.ressources.length, 2); assert.deepEqual(d.ecarts, []);
+    const pagesOffres = site.requetes.filter((q) => q.chemin.startsWith('/clipper/offres/')).map((q) => q.chemin);
+    assert.deepEqual([...new Set(pagesOffres)], ['/clipper/offres/fauxoffre00000001']);
+    const r2 = await lancer(lireCampagnes, ['--detail', 'absente00000000000', '--sans-ecrire']);
+    assert.equal(r2.erreur.code, 'INCONNUE');
+  });
+});
+
 test('page hors liste blanche demandée par le code → refus avant toute requête', async () => {
   await avecSite({}, async (site) => {
     const dir = F.preparerDonnees(); F.environnement(dir, site.base);
@@ -270,4 +325,12 @@ test('page hors liste blanche demandée par le code → refus avant toute requê
     } finally { await A.fermer(s); }
     assert.equal(site.requetes.length, 0);
   });
+});
+
+test('dossiers temporaires des tests effacés automatiquement', () => {
+  const d = F.preparerDonnees();
+  assert.ok(fs.existsSync(d) && d.startsWith(F.PREFIXE_TEMP));
+  F.nettoyer();
+  assert.ok(!fs.existsSync(d));
+  assert.equal(F.dossiersCrees().length, 0);
 });
