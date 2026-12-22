@@ -1,0 +1,21 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Fausse page — préchargements</title>
+<link rel="stylesheet" href="/_next/static/css/fictif.css"><script src="/_next/static/chunks/fictif.js"></script>
+<link rel="prefetch" href="/clipper/payments"></head><body><main>
+<!-- PAGE FICTIVE : imite les requêtes automatiques vues le 22/12 (préchargements Next.js, contrôle Cloudflare). -->
+<h1>Mes campagnes</h1><div>1 nouvelle offre à découvrir</div>
+<div class="carte"><div>Offre ouverte</div><h3>ARTISTE FICTIF - SON TEST</h3><div>BUDGET</div><div>940 €</div>
+  <div>1,10 € / 1 000 vues</div><div>Jusqu'au 9 janv.</div><a href="/clipper/offres/fauxoffre00000001">Voir l'offre et participer</a></div>
+</main>
+<script>
+  const prechargement = (p) => fetch(p + '?_rsc=fictif', { headers: { RSC: '1', 'Next-Router-Prefetch': '1' } }).catch(() => {});
+  ['/clipper/settings', '/clipper/payments', '/clipper/documents', '/clipper/accounts', '/clipper/parrainage',
+   '/clipper/offres/fauxoffre00000002', '/clipper/campaigns'].forEach(prechargement);
+  fetch('/clipper/documents').catch(() => {});        // lecture directe d'une page interdite
+  fetch('/api/auth/signout').catch(() => {});         // déconnexion
+  fetch('/cdn-cgi/challenge-platform/h/b/jsd/oneshot/fictif/0.1/abc', { method: 'POST', body: 'x' }).catch(() => {}); // seul POST permis
+  fetch('/api/autre', { method: 'POST', body: 'x' }).catch(() => {});
+  fetch('/api/x', { method: 'PUT' }).catch(() => {});
+  fetch('/api/x', { method: 'PATCH' }).catch(() => {});
+  fetch('/api/x', { method: 'DELETE' }).catch(() => {});
+</script>
+</body></html>

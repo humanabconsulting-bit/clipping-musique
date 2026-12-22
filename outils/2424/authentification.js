@@ -10,9 +10,9 @@
 'use strict';
 
 const { SessionExpiree, Erreur2424, base2424 } = require('./commun');
+const { decider, cheminJournal, cheminAutorise } = require('./filtre');
 
 const NOM_COOKIE = '__Secure-next-auth.session-token';
-const METHODES_LECTURE = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 function sourceSession(env = process.env) {
   if (env.SESSION_2424_RESEAU === '1') return { mode: 'reseau' };
@@ -35,33 +35,69 @@ function estPageConnexion(url) {
 }
 
 /**
- * Ouvre un navigateur. lectureSeule=true (par défaut) : toute requête qui pourrait MODIFIER quelque chose
- * (POST, PUT, PATCH, DELETE — c'est ce qu'envoient « Participer » et « Soumettre ») est bloquée et notée.
+ * Ouvre un navigateur dont CHAQUE requête passe par la liste blanche de filtre.js :
+ *  - lectureSeule=true (par défaut) : aucune écriture (POST/PUT/PATCH/DELETE) sauf le contrôle technique Cloudflare ;
+ *  - toujours : seules les pages autorisées + `chemins` (pages explicitement demandées) sont chargées ;
+ *    Paramètres, Paiements, Documents, Comptes, Parrainage, Déconnexion, autres campagnes et préchargements Next.js
+ *    sont bloqués. Un POST « Cloudflare » hors liste exacte → bloqué ET arrêt (s.arret, voir verifierArret).
+ * Journal : méthode, domaine, chemin, motif (et statut pour Cloudflare) — jamais d'en-tête, de cookie ni de contenu.
  */
-async function ouvrir({ lectureSeule = true, journal = () => {}, env = process.env, chromium } = {}) {
+async function ouvrir({ lectureSeule = true, chemins = [], journal = () => {}, env = process.env, chromium } = {}) {
   const src = sourceSession(env);
   if (src.mode === 'absente') throw new SessionExpiree();
   chromium = chromium || require('playwright').chromium;
   const base = base2424(env);
   const navigateur = await chromium.launch();
-  const contexte = await navigateur.newContext({ viewport: { width: 1280, height: 900 }, locale: 'fr-FR' });
+  const contexte = await navigateur.newContext({ viewport: { width: 1280, height: 900 }, locale: 'fr-FR',
+    serviceWorkers: 'block' }); // un service worker échapperait au filtre
   if (src.mode === 'variable') {
     await contexte.addCookies([{ name: NOM_COOKIE, value: src.valeur, domain: new URL(base).hostname, path: '/',
       secure: true, httpOnly: true, sameSite: 'Lax' }]); // « __Secure- » exige secure (localhost accepté pour les tests)
   }
-  const bloquees = [];
-  if (lectureSeule) {
-    await contexte.route('**/*', (route) => {
-      const req = route.request();
-      if (METHODES_LECTURE.has(req.method())) return route.continue();
-      const chemin = (() => { try { return new URL(req.url()).pathname; } catch (e) { return '?'; } })();
-      bloquees.push({ methode: req.method(), chemin });
-      journal('requete_bloquee_lecture_seule', { methode: req.method(), chemin });
-      return route.abort('blockedbyclient');
-    });
+  const s = { navigateur, contexte, base, lectureSeule, mode: src.mode, chemins: new Set(chemins),
+    bloquees: [], autorisees: 0, cloudflare: [], arret: null, ecritures_tentees: 0 };
+  const suivies = new WeakSet();
+  await contexte.route('**/*', (route) => {
+    const req = route.request();
+    const d = decider({ methode: req.method(), url: req.url(), type: req.resourceType(), entetes: req.headers() },
+      { base, chemins: s.chemins, lectureSeule });
+    const { hote, chemin } = cheminJournal(req.url());
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method()) && d.motif !== 'cloudflare_controle') s.ecritures_tentees++;
+    if (d.ok) {
+      s.autorisees++;
+      if (d.journaliser) suivies.add(req);
+      return route.continue();
+    }
+    s.bloquees.push({ methode: req.method(), hote, chemin, motif: d.motif });
+    journal('requete_bloquee', { methode: req.method(), hote, chemin, motif: d.motif });
+    if (d.arret && !s.arret) s.arret = { methode: req.method(), hote, chemin, motif: d.motif };
+    return route.abort('blockedbyclient');
+  });
+  const noter = (req, statut) => {
+    if (!suivies.has(req)) return;
+    suivies.delete(req);
+    const { hote, chemin } = cheminJournal(req.url());
+    const ligne = { methode: req.method(), hote, chemin, statut };
+    s.cloudflare.push(ligne);
+    journal('requete_ecriture_autorisee', ligne);
+  };
+  contexte.on('response', (rep) => noter(rep.request(), rep.status()));
+  contexte.on('requestfailed', (req) => noter(req, null));
+  s.page = await contexte.newPage();
+  return s;
+}
+
+/** Arrête le lancement si le filtre a vu une requête interdite qui exige l'arrêt (Cloudflare hors liste). */
+function verifierArret(s) {
+  if (s && s.arret) {
+    throw new Erreur2424('REQUETE_INTERDITE', `Requête ${s.arret.methode} vers ${s.arret.hote}${s.arret.chemin} hors de la `
+      + 'liste Cloudflare autorisée : bloquée, lancement arrêté (aucune donnée enregistrée).');
   }
-  const page = await contexte.newPage();
-  return { navigateur, contexte, page, base, bloquees, lectureSeule, mode: src.mode };
+}
+
+/** Ajoute une page explicitement demandée à la liste blanche (ex. « /clipper/offres/<id> »). */
+function autoriserChemin(s, chemin) {
+  s.chemins.add(chemin);
 }
 
 /** Vérifie UNE fois que la session est valide. Sinon : SessionExpiree (aucun nouvel essai). */
@@ -83,12 +119,17 @@ async function verifierSession(s) {
 async function allerA(s, chemin) {
   const url = chemin.startsWith('http') ? chemin : `${s.base}${chemin}`;
   if (new URL(url).origin !== new URL(s.base).origin) throw new Erreur2424('HORS_SITE', 'Adresse hors de 2424media refusée.');
+  const p = new URL(url).pathname;
+  if (!cheminAutorise(p, s.chemins)) {
+    throw new Erreur2424('HORS_LISTE', `Page non autorisée par la liste blanche : ${p}`);
+  }
   let rep;
   try {
     rep = await s.page.goto(url, { waitUntil: 'networkidle', timeout: 45000 });
   } catch (e) {
     throw new Erreur2424('RESEAU', `Page 2424media injoignable : ${new URL(url).pathname} (aucun nouvel essai).`);
   }
+  verifierArret(s);
   if (estPageConnexion(s.page.url())) throw new SessionExpiree();
   if (rep && rep.status() === 404) throw new Erreur2424('INCONNUE', `Page inconnue sur 2424media : ${new URL(url).pathname}`);
   if (rep && rep.status() >= 500) throw new Erreur2424('RESEAU', `2424media a répondu ${rep.status()} (aucun nouvel essai).`);
@@ -99,4 +140,5 @@ async function fermer(s) {
   if (s && s.navigateur) await s.navigateur.close().catch(() => {});
 }
 
-module.exports = { NOM_COOKIE, sourceSession, sessionValide, estPageConnexion, ouvrir, verifierSession, allerA, fermer };
+module.exports = { NOM_COOKIE, sourceSession, sessionValide, estPageConnexion, ouvrir, verifierSession, verifierArret,
+  autoriserChemin, allerA, fermer };

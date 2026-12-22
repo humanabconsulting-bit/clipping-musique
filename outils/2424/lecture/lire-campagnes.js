@@ -19,7 +19,8 @@ async function lireCampagnes({ journal, env, chromium, reference = new Date() })
     await N.masquerFenetreBibliotheque(s.page);
     const cartes = await N.cartesCampagnes(s.page);
     const liste = analyserListe(cartes, await N.texte(s.page), reference);
-    return { campagnes: liste, requetes_bloquees: s.bloquees.length };
+    A.verifierArret(s);
+    return { campagnes: liste, requetes_bloquees: s.bloquees.length, bloquees: s.bloquees, cloudflare: s.cloudflare };
   } finally {
     await A.fermer(s);
   }
@@ -27,9 +28,10 @@ async function lireCampagnes({ journal, env, chromium, reference = new Date() })
 
 async function principal({ argv, env, sortie, chromium, sortir } = {}) {
   return executer('lire-campagnes', async ({ opts, journal }) => {
-    const { campagnes, requetes_bloquees } = await lireCampagnes({ journal, env, chromium });
+    const lu = await lireCampagnes({ journal, env, chromium });
+    const { campagnes, requetes_bloquees } = lu;
     journal('campagnes_lues', { nombre: campagnes.length, requetes_bloquees });
-    if (opts['sans-ecrire']) return { campagnes };
+    if (opts['sans-ecrire']) return lu;
     const fichier = C.lireJSON(C.FICHIERS.campagnes(), vide.campagnes());
     const bilan = fusionnerCampagnes(fichier, campagnes);
     C.ecrireJSON(C.FICHIERS.campagnes(), fichier);

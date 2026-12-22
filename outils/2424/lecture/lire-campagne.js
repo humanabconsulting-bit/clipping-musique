@@ -14,7 +14,8 @@ const RE_ID = /^[a-z0-9]{12,40}$/i;
 
 async function lireCampagne(id, { journal, env, chromium, reference = new Date() }) {
   if (!RE_ID.test(String(id || ''))) throw new C.Erreur2424('INCONNUE', 'Identifiant de campagne invalide.');
-  const s = await A.ouvrir({ lectureSeule: true, journal, env, chromium });
+  const s = await A.ouvrir({ lectureSeule: true, journal, env, chromium,
+    chemins: [`/clipper/campaigns/${id}`, `/clipper/offres/${id}`] }); // seule cette campagne
   try {
     await A.verifierSession(s);
     // Campagne rejointe d'abord, sinon offre ouverte.
@@ -33,7 +34,8 @@ async function lireCampagne(id, { journal, env, chromium, reference = new Date()
     const detail = analyserDetail(await N.texte(s.page), {
       id, titreH1, liensRessources: await N.liensExternes(s.page), boutons: await N.boutons(s.page), reference,
     });
-    return { campagne: detail, requetes_bloquees: s.bloquees.length };
+    A.verifierArret(s);
+    return { campagne: detail, requetes_bloquees: s.bloquees.length, bloquees: s.bloquees, cloudflare: s.cloudflare };
   } finally {
     await A.fermer(s);
   }

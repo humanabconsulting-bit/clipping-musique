@@ -13,7 +13,7 @@ const { executer } = require('../lancer');
 
 async function lirePublications(id, { journal, env, chromium, reference = new Date() }) {
   if (!/^[a-z0-9]{12,40}$/i.test(String(id || ''))) throw new C.Erreur2424('INCONNUE', 'Identifiant de campagne invalide.');
-  const s = await A.ouvrir({ lectureSeule: true, journal, env, chromium });
+  const s = await A.ouvrir({ lectureSeule: true, journal, env, chromium, chemins: [`/clipper/campaigns/${id}/*`] });
   try {
     await A.verifierSession(s);
     await A.allerA(s, `/clipper/campaigns/${id}`);

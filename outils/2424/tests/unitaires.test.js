@@ -10,6 +10,7 @@ const S = require('../statuts');
 const An = require('../analyse');
 const D = require('../donnees');
 const { preparerDonnees, FAUSSE_SESSION } = require('./faux-site');
+const Fi = require('../filtre');
 
 const REF = new Date('2026-12-20T12:00:00Z');
 
@@ -92,7 +93,8 @@ test('secrets : la session, les cookies et les e-mails sont masqués dans le jou
 
 test('séparation : la lecture ne charge jamais les actions ni leurs boutons', () => {
   const dossier = path.join(__dirname, '..', 'lecture');
-  const communs = ['commun.js', 'authentification.js', 'navigation.js', 'analyse.js', 'donnees.js', 'statuts.js', 'lancer.js']
+  const communs = ['commun.js', 'authentification.js', 'navigation.js', 'analyse.js', 'donnees.js', 'statuts.js', 'lancer.js',
+    'filtre.js']
     .map((f) => path.join(__dirname, '..', f));
   for (const f of fs.readdirSync(dossier).map((x) => path.join(dossier, x)).concat(communs)) {
     const code = fs.readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
@@ -102,4 +104,61 @@ test('séparation : la lecture ne charge jamais les actions ni leurs boutons', (
   const { ONGLETS_AUTORISES } = require('../navigation');
   assert.deepEqual([...ONGLETS_AUTORISES], ['Aperçu', 'Soumettre', 'Mes vidéos', 'Mes gains']);
   assert.ok(Object.isFrozen(ONGLETS_AUTORISES));
+});
+
+// ------------------------------ Corrections après le premier test réel (22/12) ------------------------------
+const BASE = 'https://site-fictif.invalid';
+const dec = (methode, chemin, extra = {}, regle = {}) => Fi.decider({ methode, url: chemin.startsWith('http') ? chemin : BASE + chemin, ...extra },
+  { base: BASE, ...regle });
+
+test('liste blanche : pages autorisées, pages sensibles et préchargements bloqués', () => {
+  for (const p of ['/api/auth/session', '/clipper/campaigns', '/login']) assert.equal(dec('GET', p).ok, true, p);
+  for (const p of ['/clipper/settings', '/clipper/payments', '/clipper/documents', '/clipper/accounts', '/clipper/parrainage',
+    '/api/auth/signout', '/clipper/offres/fauxoffre00000002', '/clipper/campaigns/fauxrejointe00001', '/terms']) {
+    assert.deepEqual(dec('GET', p), { ok: false, motif: 'page_non_autorisee' }, p);
+  }
+  const offre = { chemins: new Set(['/clipper/offres/fauxoffre00000001']) };
+  assert.equal(dec('GET', '/clipper/offres/fauxoffre00000001', {}, offre).ok, true, 'offre explicitement demandée');
+  assert.equal(dec('GET', '/clipper/offres/fauxoffre00000002', {}, offre).ok, false, 'autre offre');
+  const pf = { entetes: { rsc: '1', 'next-router-prefetch': '1' } };
+  assert.equal(dec('GET', '/clipper/campaigns?_rsc=x', pf).motif, 'prechargement', 'préchargement même d\'une page permise');
+  assert.equal(dec('GET', '/clipper/settings?_rsc=x', pf).motif, 'prechargement');
+  assert.equal(dec('GET', '/clipper/payments', { entetes: { 'sec-purpose': 'prefetch' } }).motif, 'prechargement');
+  assert.equal(dec('GET', '/_next/data/abc/clipper/settings.json').motif, 'prechargement');
+  const onglets = { chemins: new Set(['/clipper/campaigns/fauxrejointe00001/*']) };
+  assert.equal(dec('GET', '/clipper/campaigns/fauxrejointe00001/videos', {}, onglets).ok, true, 'onglet de LA campagne');
+  assert.equal(dec('GET', '/clipper/campaigns/fauxrejointe00002', {}, onglets).ok, false);
+  assert.equal(dec('GET', '/clipper/campaigns/fauxrejointe00001x', {}, onglets).ok, false, 'préfixe strict');
+});
+
+test('liste blanche : ressources techniques permises, mesure d\'audience et autres domaines bloqués', () => {
+  for (const p of ['/_next/static/chunks/a.js', '/_next/static/css/b.css', '/_next/static/media/c.woff2', '/_next/image?url=x',
+    '/favicon.ico', '/cdn-cgi/challenge-platform/scripts/jsd/main.js']) assert.equal(dec('GET', p).ok, true, p);
+  assert.equal(dec('GET', '/clipper/settings.js').ok, false, 'pas de détour par une extension');
+  assert.equal(dec('GET', 'https://fonts.fictif.invalid/f.woff2', { type: 'font' }).ok, true);
+  assert.equal(dec('GET', 'https://cdn.fictif.invalid/s.css', { type: 'stylesheet' }).ok, true);
+  assert.equal(dec('GET', 'https://static.cloudflareinsights.com/beacon.min.js', { type: 'script' }).motif, 'mesure_audience');
+  assert.equal(dec('GET', 'https://autre.invalid/page', { type: 'document' }).motif, 'hors_site');
+  assert.equal(dec('GET', 'https://autre.invalid/api', { type: 'fetch' }).motif, 'hors_site');
+});
+
+test('écritures : seul le POST du contrôle Cloudflare passe ; hors liste exacte → arrêt ; PUT/PATCH/DELETE jamais', () => {
+  assert.deepEqual(dec('POST', '/cdn-cgi/challenge-platform/h/b/jsd/oneshot/x/0.1/y'),
+    { ok: true, motif: 'cloudflare_controle', journaliser: true });
+  for (const p of ['/cdn-cgi/rum', '/cdn-cgi/challenge-platformX', 'https://challenges.cloudflare.com/cdn-cgi/challenge-platform/x',
+    'https://autre.invalid/cdn-cgi/challenge-platform/x', 'https://cloudflareinsights.com/cdn-cgi/rum']) {
+    const d = dec('POST', p);
+    assert.equal(d.ok, false, p); assert.equal(d.arret, true, p);
+  }
+  for (const p of ['/api/participer', '/clipper/offres/x', '/api/auth/signout', '/api/auth/_log']) {
+    assert.deepEqual(dec('POST', p), { ok: false, motif: 'ecriture_bloquee' }, p);
+  }
+  for (const m of ['PUT', 'PATCH', 'DELETE']) {
+    assert.equal(dec(m, '/api/x').motif, 'methode_interdite');
+    assert.equal(dec(m, '/api/x', {}, { lectureSeule: false }).motif, 'methode_interdite', `${m} même en mode action`);
+  }
+  assert.equal(dec('POST', '/api/participer', {}, { lectureSeule: false }).ok, true, 'mode action (verrouillé ailleurs)');
+  assert.deepEqual(Fi.cheminJournal(`${BASE}/cdn-cgi/challenge-platform/h/b/jsd/oneshot/JETON?x=1`),
+    { hote: 'site-fictif.invalid', chemin: '/cdn-cgi/challenge-platform/…' });
+  assert.deepEqual(Fi.cheminJournal(`${BASE}/clipper/campaigns?callbackUrl=secret`), { hote: 'site-fictif.invalid', chemin: '/clipper/campaigns' });
 });

@@ -38,7 +38,7 @@ async function soumettre(id, lien, { opts, journal, simulation, env, chromium })
     journal('simulation_soumission', { campagne: id, lien, aurait_fait: 'onglet « Soumettre », coller le lien, « Soumettre la vidéo »' });
     return { simulation: true, campagne: id, lien };
   }
-  const s = await A.ouvrir({ lectureSeule: false, journal, env, chromium });
+  const s = await A.ouvrir({ lectureSeule: false, journal, env, chromium, chemins: [`/clipper/campaigns/${id}/*`] });
   try {
     await A.verifierSession(s);
     await A.allerA(s, `/clipper/campaigns/${id}`);

@@ -58,7 +58,7 @@ test('lecture du détail d\'une campagne : le clic « Participer » serait BLOQU
     assert.deepEqual(c.ressources, [{ nom: 'Clip officiel', url: 'https://exemple.invalid/clip-officiel' }]);
     // Preuve du blocage : même un clic volontaire sur « Participer » dans un navigateur lecture seule n'envoie rien.
     const A = require('../authentification');
-    const s = await A.ouvrir({ lectureSeule: true });
+    const s = await A.ouvrir({ lectureSeule: true, chemins: ['/clipper/offres/fauxoffre00000001'] });
     try {
       await A.allerA(s, '/clipper/offres/fauxoffre00000001');
       await s.page.locator('#participer').click();
@@ -216,5 +216,58 @@ test('aucun secret dans la sortie console ni dans le journal enregistré', async
     assert.ok(!tout.includes(F.FAUSSE_SESSION), 'valeur de session absente');
     assert.ok(!tout.includes('FAUSSE-SESSION-DE-TEST'));
     assert.ok(!/session-token=[^\[]/.test(tout));
+  });
+});
+
+// ------------------------------ Liste blanche réseau (22/12, après le premier test réel) ------------------------------
+
+test('préchargements et pages sensibles bloqués ; seul le POST Cloudflare passe ; scripts et styles chargés', async () => {
+  await avecSite({ liste: 'liste-prechargements.html' }, async (site) => {
+    const dir = F.preparerDonnees(); F.environnement(dir, site.base);
+    sortie.length = 0;
+    const r = await lancer(lireCampagnes, ['--sans-ecrire']);
+    assert.ok(r.ok, JSON.stringify(r.erreur));
+    const recues = site.requetes.map((q) => `${q.methode} ${q.chemin}`);
+    for (const interdit of ['/clipper/settings', '/clipper/payments', '/clipper/documents', '/clipper/accounts',
+      '/clipper/parrainage', '/clipper/offres/fauxoffre00000002', '/api/auth/signout', '/api/autre', '/api/x']) {
+      assert.ok(!site.requetes.some((q) => q.chemin === interdit), `${interdit} n'a pas atteint le site`);
+    }
+    assert.ok(recues.includes('GET /_next/static/css/fictif.css') && recues.includes('GET /_next/static/chunks/fictif.js'),
+      'scripts et styles indispensables chargés');
+    const ecr = site.ecritures().map((q) => `${q.methode} ${q.chemin}`);
+    assert.deepEqual(ecr, ['POST /cdn-cgi/challenge-platform/h/b/jsd/oneshot/fictif/0.1/abc'], 'seul le POST Cloudflare');
+    const motifs = new Set(r.resultat.bloquees.map((b) => b.motif));
+    for (const m of ['prechargement', 'page_non_autorisee', 'ecriture_bloquee', 'methode_interdite']) assert.ok(motifs.has(m), m);
+    assert.deepEqual(r.resultat.bloquees.filter((b) => b.methode !== 'GET').map((b) => b.methode).sort(),
+      ['DELETE', 'PATCH', 'POST', 'PUT']);
+    // Journal Cloudflare : méthode, domaine, chemin raccourci, statut — rien d'autre.
+    assert.deepEqual(r.resultat.cloudflare, [{ methode: 'POST', hote: new URL(site.base).host,
+      chemin: '/cdn-cgi/challenge-platform/…', statut: 200 }]);
+    assert.ok(!sortie.join('\n').includes('oneshot/fictif'), 'chemin Cloudflare complet jamais journalisé');
+  });
+});
+
+test('POST « Cloudflare » hors de la liste exacte → bloqué et lancement arrêté', async () => {
+  await avecSite({ liste: 'liste-cloudflare-hors-liste.html' }, async (site) => {
+    const dir = F.preparerDonnees(); F.environnement(dir, site.base);
+    const r = await lancer(lireCampagnes, []);
+    assert.equal(r.ok, false); assert.equal(r.erreur.code, 'REQUETE_INTERDITE');
+    assert.match(r.erreur.message, /cdn-cgi\/rum/);
+    assert.equal(site.ecritures().length, 0, 'le POST n\'a pas atteint le site');
+    assert.ok(!fs.existsSync(path.join(dir, 'data', 'campagnes.json')), 'rien enregistré');
+  });
+});
+
+test('page hors liste blanche demandée par le code → refus avant toute requête', async () => {
+  await avecSite({}, async (site) => {
+    const dir = F.preparerDonnees(); F.environnement(dir, site.base);
+    const A = require('../authentification');
+    const s = await A.ouvrir({ lectureSeule: true });
+    try {
+      for (const p of ['/clipper/settings', '/clipper/payments', '/clipper/offres/fauxoffre00000002']) {
+        await assert.rejects(A.allerA(s, p), (e) => e.code === 'HORS_LISTE');
+      }
+    } finally { await A.fermer(s); }
+    assert.equal(site.requetes.length, 0);
   });
 });

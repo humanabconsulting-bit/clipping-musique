@@ -21,6 +21,10 @@ function demarrer({ session = true, liste = 'liste.html', offre = 'offre.html', 
       res.end(fs.readFileSync(path.join(PAGES, fichier)));
     };
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(200); return res.end('{}'); }
+    if (url.pathname.startsWith('/_next/static/')) {
+      res.writeHead(200, { 'content-type': url.pathname.endsWith('.css') ? 'text/css' : 'text/javascript' });
+      return res.end(url.pathname.endsWith('.css') ? 'body{margin:0}' : '/* script fictif */');
+    }
     if (url.pathname === '/api/auth/session') {
       res.writeHead(200, { 'content-type': 'application/json' });
       return res.end(JSON.stringify(connecte ? { user: { name: 'Compte fictif' }, expires: '2099-01-01' } : {}));
