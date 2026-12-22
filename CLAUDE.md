@@ -116,6 +116,20 @@ API Pexels gratuite, plan gratuit Buffer, GitHub Actions gratuit.
 - Les décisions de la salle de projection n'arrivent dans le dépôt de données qu'à la synchro faite par Claude :
   synchroniser après chaque série de validations, sinon rien n'est planifié.
 
+## Campagnes 2424media (phase 1 sécurisée, 22/12) — voir `outils/2424/README.md`
+- Outils dans `outils/2424/` : `lecture/` (lecture seule, requêtes d'écriture bloquées) et `actions/` (participer,
+  soumettre) verrouillées. Données dans le dépôt PRIVÉ : `data/campagnes.json`, `publications_2424.json`,
+  `stats_2424.json`, `journal_2424.json` ; interrupteur `auto_2424` dans `config/reglages.json`.
+- **Tout est arrêté par défaut** (`auto_2424.actif: false`) et **en simulation** (`dry_run: true`). Réglage manquant ou
+  invalide = arrêté. Une action réelle exige `dry_run: false` ET `DRY_RUN=false` ET l'autorisation écrite ET `--confirmer`.
+- **Jamais sans l'accord du propriétaire** : rejoindre une campagne (= contrat), soumettre un lien, activer
+  l'automatisation, couper la simulation, créer un secret / une tâche planifiée / un workflow.
+- Session : uniquement par le secret réseau de l'environnement (`SESSION_2424_RESEAU=1`). Ne jamais lire, copier ni
+  réutiliser une session collée dans le chat ; ne jamais l'écrire dans un fichier, un commit ou un journal.
+  Session expirée → verrou : demander au propriétaire de la renouveler, puis relancer une fois avec `--session-renouvelee`.
+- Lecture : ne jamais cliquer « Non merci » / « Oui » sur la fenêtre « Bibliothèque de clips » (elle est cachée localement).
+- Tests (faux site local) : `node --test --test-concurrency=1 outils/2424/tests/*.test.js`.
+
 ## Dépôt de fichiers
 - Le propriétaire donne la matière par artiste (clips, vidéos) : lien WeTransfer / Drive dans le chat, ou fichiers.
 - Claude écrit le lien dans `a-deposer/<dossier>/lien.txt` du dépôt PRIVÉ (ou les fichiers dans ce dossier),

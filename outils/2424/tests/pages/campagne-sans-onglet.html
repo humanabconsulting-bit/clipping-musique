@@ -1,0 +1,20 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Fausse campagne rejointe</title>
+<style>#modale{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:10}</style></head><body><main>
+<!-- CAMPAGNE FICTIVE SANS onglet « Mes vidéos » avec la fenêtre « Bibliothèque de clips » qui couvre la page. -->
+<h1>ARTISTE REJOINT - SON SUIVI</h1>
+<nav><button role="tab" onclick="voir('apercu')">Aperçu</button><button role="tab" onclick="voir('soumettre')">Soumettre</button>
+<button role="tab" onclick="voir('gains')">Mes gains</button></nav>
+<section id="apercu"><div>Budget de la campagne</div><div>1 000 €</div><div>0,50 € / 1 000 vues</div></section>
+<section id="soumettre" hidden><input placeholder="https://www.tiktok.com/@compte/video/…">
+<button onclick="fetch('/api/soumettre',{method:'POST'})">Soumettre la vidéo</button></section>
+<section id="videos" hidden><div>2 vidéos soumises</div><table>
+<tr><td>Première vidéo fictive #test</td><td>7,6 k</td><td>412</td><td>9</td><td>14</td><td>0:31</td><td>Suivie</td><td>20 déc.</td><td><a href="https://www.tiktok.com/@compte.fictif/video/7000000000000000001">voir</a></td></tr>
+<tr><td>Deuxième vidéo fictive</td><td>248</td><td>12</td><td>0</td><td>1</td><td>0:28</td><td>Suivie</td><td>20 déc.</td><td><a href="https://www.tiktok.com/@compte.fictif/video/7000000000000000002">voir</a></td></tr>
+</table></section>
+<section id="gains" hidden><div>0,00 €</div></section>
+</main>
+<div id="modale" role="dialog"><h2>Bibliothèque de clips</h2><p>Accède à des clips prêts à poster.</p>
+<button onclick="fetch('/api/bibliotheque',{method:'POST',body:'non'})">Non merci</button>
+<button onclick="fetch('/api/bibliotheque',{method:'POST',body:'oui'})">Oui, je veux y accéder</button></div>
+<script>function voir(id){for(const s of document.querySelectorAll('main section'))s.hidden=s.id!==id}</script>
+</body></html>

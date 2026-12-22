@@ -1,0 +1,56 @@
+#!/usr/bin/env node
+// LECTURE SEULE — détail d'une campagne (tarif, budget, fin, brief, ressources) → data/campagnes.json.
+// Usage : node outils/2424/lecture/lire-campagne.js <identifiant> [--sans-ecrire]
+'use strict';
+
+const C = require('../commun');
+const A = require('../authentification');
+const N = require('../navigation');
+const { analyserDetail } = require('../analyse');
+const { fusionnerCampagnes, vide } = require('../donnees');
+const { executer } = require('../lancer');
+
+const RE_ID = /^[a-z0-9]{12,40}$/i;
+
+async function lireCampagne(id, { journal, env, chromium, reference = new Date() }) {
+  if (!RE_ID.test(String(id || ''))) throw new C.Erreur2424('INCONNUE', 'Identifiant de campagne invalide.');
+  const s = await A.ouvrir({ lectureSeule: true, journal, env, chromium });
+  try {
+    await A.verifierSession(s);
+    // Campagne rejointe d'abord, sinon offre ouverte.
+    let trouvee = false;
+    for (const chemin of [`/clipper/campaigns/${id}`, `/clipper/offres/${id}`]) {
+      try {
+        await A.allerA(s, chemin);
+        if (!/\/clipper\/campaigns\/?$/.test(new URL(s.page.url()).pathname)) { trouvee = true; break; }
+      } catch (e) {
+        if (!(e instanceof C.Erreur2424) || e.code !== 'INCONNUE') throw e;
+      }
+    }
+    if (!trouvee) throw new C.Erreur2424('INCONNUE', `Campagne inconnue sur 2424media : ${id}`);
+    await N.masquerFenetreBibliotheque(s.page);
+    const titreH1 = await s.page.locator('h1').first().innerText().catch(() => '');
+    const detail = analyserDetail(await N.texte(s.page), {
+      id, titreH1, liensRessources: await N.liensExternes(s.page), boutons: await N.boutons(s.page), reference,
+    });
+    return { campagne: detail, requetes_bloquees: s.bloquees.length };
+  } finally {
+    await A.fermer(s);
+  }
+}
+
+async function principal({ argv, env, sortie, chromium, sortir } = {}) {
+  return executer('lire-campagne', async ({ opts, journal }) => {
+    const { campagne, requetes_bloquees } = await lireCampagne(opts._[0], { journal, env, chromium });
+    journal('campagne_lue', { id: campagne.id, statut_site: campagne.statut_site, requetes_bloquees });
+    if (opts['sans-ecrire']) return { campagne };
+    const fichier = C.lireJSON(C.FICHIERS.campagnes(), vide.campagnes());
+    const bilan = fusionnerCampagnes(fichier, [campagne]);
+    C.ecrireJSON(C.FICHIERS.campagnes(), fichier);
+    journal('campagne_enregistree', bilan);
+    return { campagne, bilan };
+  }, { argv, env, sortie, sortir });
+}
+
+if (require.main === module) principal();
+module.exports = { lireCampagne, principal };

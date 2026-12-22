@@ -1,0 +1,16 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Fausse offre</title></head><body><main>
+<!-- OFFRE FICTIVE. Le bouton « Participer » envoie un POST : il doit être BLOQUÉ en lecture. -->
+<h1>ARTISTE FICTIF - SON TEST</h1>
+<div>Période</div><div>Du 20 déc. au 9 janv.</div>
+<div>Budget de la campagne</div><div>940 €</div><div>Utilisé à 18 % — reste 774 €</div>
+<div>1,10 € / 1 000 vues</div>
+<div>Plateforme</div><div>TikTok</div>
+<div>Mise en ligne</div><div>Garder la vidéo en ligne jusqu'à la clôture</div>
+<div>Seuil par vidéo</div><div>Minimum</div><div>1 000 vues</div>
+<div>Plafond par vidéo</div><div>Maximum</div><div>50 €</div>
+<div>Brief de la campagne</div><div>À respecter pour que tes vues soient payées</div>
+<div>Utiliser le son officiel.</div><div>Pas d'autre musique.</div>
+<div>Ressources</div><a href="https://exemple.invalid/clip-officiel">Clip officiel</a>
+<button id="participer" onclick="fetch('/api/participer',{method:'POST'}).then(()=>{document.getElementById('ok').hidden=false})">Participer</button>
+<div id="ok" hidden><button role="tab">Soumettre</button></div>
+</main></body></html>

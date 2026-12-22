@@ -1,0 +1,220 @@
+// Tests avec un vrai navigateur sur un FAUX 2424media local (127.0.0.1). Aucune connexion à Internet.
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const F = require('./faux-site');
+const C = require('../commun');
+const lireCampagnes = require('../lecture/lire-campagnes');
+const lireCampagne = require('../lecture/lire-campagne');
+const lirePublications = require('../lecture/lire-publications');
+const participer = require('../actions/participer');
+const soumettre = require('../actions/soumettre-video');
+
+const sortie = [];
+const capter = (l) => sortie.push(l);
+const lancer = (mod, argv, extra = {}) => mod.principal({ argv, env: process.env, sortie: capter, sortir: false, ...extra });
+const lire = (dir, nom) => JSON.parse(fs.readFileSync(path.join(dir, 'data', nom), 'utf8'));
+
+async function avecSite(opts, fn) {
+  const site = await F.demarrer(opts);
+  try { return await fn(site); } finally { await site.arreter(); }
+}
+
+test('lecture des campagnes + campagne déjà enregistrée (pas de doublon)', async () => {
+  await avecSite({}, async (site) => {
+    const dir = F.preparerDonnees(); F.environnement(dir, site.base);
+    const r1 = await lancer(lireCampagnes, []);
+    assert.ok(r1.ok, JSON.stringify(r1.erreur));
+    assert.equal(r1.resultat.campagnes.length, 4);
+    const f = lire(dir, 'campagnes.json');
+    const offre = f.campagnes.fauxoffre00000001;
+    assert.equal(offre.titre, 'ARTISTE FICTIF - SON TEST');
+    assert.equal(offre.budget_total, 940); assert.equal(offre.budget_restant, 774); assert.equal(offre.pourcentage_utilise, 18);
+    assert.deepEqual(offre.remuneration, { type: 'vues', montant: 1.1, pour_vues: 1000 });
+    assert.equal(offre.statut, 'DECOUVERTE');
+    assert.equal(f.campagnes.fauxoffre00000002.remuneration.type, 'video');
+    assert.equal(f.campagnes.fauxrejointe00001.statut, 'REJOINTE');     // constat, pas une action
+    assert.equal(f.campagnes.fauxterminee0001.statut, 'TERMINEE');
+    const r2 = await lancer(lireCampagnes, []);
+    assert.equal(r2.resultat.bilan.ajoutees.length, 0);
+    assert.equal(r2.resultat.bilan.mises_a_jour.length, 4);
+    assert.equal(Object.keys(lire(dir, 'campagnes.json').campagnes).length, 4);
+    assert.equal(site.ecritures().length, 0, 'aucune écriture envoyée');
+  });
+});
+
+test('lecture du détail d\'une campagne : le clic « Participer » serait BLOQUÉ en lecture seule', async () => {
+  await avecSite({}, async (site) => {
+    const dir = F.preparerDonnees(); F.environnement(dir, site.base);
+    const r = await lancer(lireCampagne, ['fauxoffre00000001']);
+    assert.ok(r.ok, JSON.stringify(r.erreur));
+    const c = r.resultat.campagne;
+    assert.equal(c.statut_site, 'offre'); assert.match(c.date_fin, /^\d{4}-01-09$/);
+    assert.deepEqual(c.plateformes, ['TikTok']);
+    assert.match(c.brief, /son officiel/);
+    assert.deepEqual(c.ressources, [{ nom: 'Clip officiel', url: 'https://exemple.invalid/clip-officiel' }]);
+    // Preuve du blocage : même un clic volontaire sur « Participer » dans un navigateur lecture seule n'envoie rien.
+    const A = require('../authentification');
+    const s = await A.ouvrir({ lectureSeule: true });
+    try {
+      await A.allerA(s, '/clipper/offres/fauxoffre00000001');
+      await s.page.locator('#participer').click();
+      await s.page.waitForTimeout(500);
+      assert.equal(s.bloquees.length, 1);
+      assert.equal(s.bloquees[0].methode, 'POST');
+    } finally { await A.fermer(s); }
+    assert.equal(site.ecritures().length, 0, 'le faux site n\'a reçu aucun POST');
+  });
+});
+
+test('campagne inconnue → erreur claire, rien d\'enregistré', async () => {
+  await avecSite({}, async (site) => {
+    const dir = F.preparerDonnees(); F.environnement(dir, site.base);
+    const r = await lancer(lireCampagne, ['inconnue0000000000']);
+    assert.equal(r.ok, false); assert.equal(r.erreur.code, 'INCONNUE');
+    assert.ok(!fs.existsSync(path.join(dir, 'data', 'campagnes.json')));
+    const r2 = await lancer(lireCampagne, ['../../etc']);
+    assert.equal(r2.erreur.code, 'INCONNUE');
+  });
+});
+
+test('mes vidéos : lecture malgré la fenêtre « Bibliothèque de clips », sans y répondre', async () => {
+  await avecSite({}, async (site) => {
+    const dir = F.preparerDonnees(); F.environnement(dir, site.base);
+    const r = await lancer(lirePublications, ['fauxrejointe00001']);
+    assert.ok(r.ok, JSON.stringify(r.erreur));
+    const p = r.resultat.publications;
+    assert.equal(p.length, 2);
+    assert.equal(p[0].vues, 7600); assert.equal(p[0].likes, 412); assert.equal(p[0].statut_site, 'Suivie');
+    assert.equal(p[0].lien, 'https://www.tiktok.com/@compte.fictif/video/7000000000000000001');
+    assert.equal(Object.keys(lire(dir, 'publications_2424.json').publications).length, 2);
+    assert.equal(lire(dir, 'stats_2424.json').releves.length, 2);
+    assert.equal(site.ecritures().length, 0, '« Non merci » jamais envoyé');
+  });
+});
+
+test('session expirée → message clair, verrou posé, AUCUN nouvel essai', async () => {
+  await avecSite({ session: false }, async (site) => {
+    const dir = F.preparerDonnees(); F.environnement(dir, site.base);
+    const r = await lancer(lireCampagnes, []);
+    assert.equal(r.erreur.code, 'SESSION_EXPIREE');
+    assert.match(r.erreur.message, /reconnecte-toi/);
+    const avant = site.requetes.length;
+    const r2 = await lancer(lireCampagnes, []);
+    assert.equal(r2.erreur.code, 'ARRET');
+    assert.match(r2.erreur.message, /session-renouvelee/);
+    assert.equal(site.requetes.length, avant, 'le 2e lancement n\'a même pas contacté le site');
+  });
+  const dir = F.preparerDonnees(); F.environnement(dir, 'http://127.0.0.1:9', { SESSION_2424: '' });
+  const r3 = await lancer(lireCampagnes, [], { chromium: F.NAVIGATEUR_INTERDIT });
+  assert.equal(r3.erreur.code, 'SESSION_EXPIREE', 'aucune session fournie → arrêt sans navigateur');
+});
+
+test('structure de page changée → erreur PAGE_CHANGEE, rien d\'inventé', async () => {
+  await avecSite({ liste: 'liste-changee.html' }, async (site) => {
+    const dir = F.preparerDonnees(); F.environnement(dir, site.base);
+    const r = await lancer(lireCampagnes, []);
+    assert.equal(r.erreur.code, 'PAGE_CHANGEE');
+    assert.ok(!fs.existsSync(path.join(dir, 'data', 'campagnes.json')));
+  });
+});
+
+test('bouton / onglet manquant → erreur PAGE_CHANGEE (lecture et action réelle locale)', async () => {
+  await avecSite({ rejointe: 'campagne-sans-onglet.html', offre: 'offre-sans-bouton.html' }, async (site) => {
+    const dir = F.preparerDonnees({ auto: { actif: true, dry_run: false } });
+    F.environnement(dir, site.base, { DRY_RUN: 'false' });
+    const r = await lancer(lirePublications, ['fauxrejointe00001']);
+    assert.equal(r.erreur.code, 'PAGE_CHANGEE'); assert.match(r.erreur.message, /Mes vidéos/);
+    C.ecrireJSON(path.join(dir, 'data', 'campagnes.json'), { version: 1, campagnes: { fauxoffre00000001: {
+      id: 'fauxoffre00000001', statut: 'EN_ATTENTE_PARTICIPATION', autorisation_participation: { par: 'proprietaire', le: '2026-12-22' } } } });
+    const p = await lancer(participer, ['fauxoffre00000001', '--confirmer', 'fauxoffre00000001']);
+    assert.equal(p.erreur.code, 'PAGE_CHANGEE'); assert.match(p.erreur.message, /Participer/);
+    assert.equal(site.ecritures().length, 0);
+  });
+});
+
+function campagnesAutorisees(dir) {
+  C.ecrireJSON(path.join(dir, 'data', 'campagnes.json'), { version: 1, campagnes: {
+    fauxoffre00000001: { id: 'fauxoffre00000001', statut: 'EN_ATTENTE_PARTICIPATION', autorisation_participation: { par: 'proprietaire', le: '2026-12-22' } },
+    fauxrejointe00001: { id: 'fauxrejointe00001', statut: 'REJOINTE', autorisation_soumission: { par: 'proprietaire', le: '2026-12-22' } },
+  } });
+}
+const LIEN = 'https://www.tiktok.com/@compte.fictif/video/7000000000000000009';
+
+test('DRY_RUN empêche la participation (même tout autorisé) : aucun navigateur, aucune requête', async () => {
+  await avecSite({}, async (site) => {
+    for (const [auto, extra, nom] of [
+      [{ actif: true, dry_run: true }, {}, 'défaut'],
+      [{ actif: true, dry_run: true }, { DRY_RUN: 'false' }, 'variable false mais réglage true'],
+      [{ actif: true, dry_run: false }, {}, 'réglage false mais variable absente'],
+    ]) {
+      const dir = F.preparerDonnees({ auto }); F.environnement(dir, site.base, extra); campagnesAutorisees(dir);
+      sortie.length = 0;
+      const r = await lancer(participer, ['fauxoffre00000001', '--confirmer', 'fauxoffre00000001'], { chromium: F.NAVIGATEUR_INTERDIT });
+      assert.ok(r.ok, `${nom} : ${JSON.stringify(r.erreur)}`);
+      assert.equal(r.resultat.simulation, true, nom);
+      assert.ok(sortie.some((l) => l.includes('simulation_participation')), nom);
+      assert.equal(lire(dir, 'campagnes.json').campagnes.fauxoffre00000001.statut, 'EN_ATTENTE_PARTICIPATION');
+    }
+    assert.equal(site.requetes.length, 0, 'le faux site n\'a reçu AUCUNE requête');
+  });
+});
+
+test('participation refusée sans autorisation ou sans confirmation exacte', async () => {
+  const dir = F.preparerDonnees({ auto: { actif: true, dry_run: false } });
+  F.environnement(dir, 'http://127.0.0.1:9', { DRY_RUN: 'false' });
+  campagnesAutorisees(dir);
+  const sansConf = await lancer(participer, ['fauxoffre00000001'], { chromium: F.NAVIGATEUR_INTERDIT });
+  assert.equal(sansConf.erreur.code, 'ACTION_BLOQUEE');
+  const f = lire(dir, 'campagnes.json'); delete f.campagnes.fauxoffre00000001.autorisation_participation;
+  C.ecrireJSON(path.join(dir, 'data', 'campagnes.json'), f);
+  const sansAuto = await lancer(participer, ['fauxoffre00000001', '--confirmer', 'fauxoffre00000001'], { chromium: F.NAVIGATEUR_INTERDIT });
+  assert.equal(sansAuto.erreur.code, 'ACTION_BLOQUEE');
+  const inconnue = await lancer(participer, ['inconnue0000000000', '--confirmer', 'inconnue0000000000'], { chromium: F.NAVIGATEUR_INTERDIT });
+  assert.equal(inconnue.erreur.code, 'ACTION_BLOQUEE');
+});
+
+test('DRY_RUN empêche la soumission ; refus si lien invalide, déjà soumis ou non confirmé', async () => {
+  await avecSite({}, async (site) => {
+    const dir = F.preparerDonnees(); F.environnement(dir, site.base); campagnesAutorisees(dir);
+    sortie.length = 0;
+    const r = await lancer(soumettre, ['fauxrejointe00001', LIEN, '--confirmer', LIEN], { chromium: F.NAVIGATEUR_INTERDIT });
+    assert.ok(r.ok, JSON.stringify(r.erreur)); assert.equal(r.resultat.simulation, true);
+    assert.ok(sortie.some((l) => l.includes('simulation_soumission')));
+    assert.ok(!fs.existsSync(path.join(dir, 'data', 'publications_2424.json')));
+    const mauvais = await lancer(soumettre, ['fauxrejointe00001', 'https://exemple.invalid/x', '--confirmer', 'https://exemple.invalid/x'],
+      { chromium: F.NAVIGATEUR_INTERDIT });
+    assert.equal(mauvais.erreur.code, 'ACTION_BLOQUEE');
+    C.ecrireJSON(path.join(dir, 'data', 'publications_2424.json'), { version: 1, publications: { [LIEN]: { lien: LIEN } } });
+    const deja = await lancer(soumettre, ['fauxrejointe00001', LIEN, '--confirmer', LIEN], { chromium: F.NAVIGATEUR_INTERDIT });
+    assert.match(deja.erreur.message, /déjà soumise/);
+    assert.equal(site.requetes.length, 0);
+  });
+});
+
+test('interrupteur actif:false → rien ne démarre (lecture comme action)', async () => {
+  const dir = F.preparerDonnees({ auto: { actif: false, dry_run: true } });
+  F.environnement(dir, 'http://127.0.0.1:9');
+  for (const [mod, argv] of [[lireCampagnes, []], [participer, ['fauxoffre00000001', '--confirmer', 'fauxoffre00000001']]]) {
+    const r = await lancer(mod, argv, { chromium: F.NAVIGATEUR_INTERDIT });
+    assert.equal(r.erreur.code, 'ARRET');
+  }
+});
+
+test('aucun secret dans la sortie console ni dans le journal enregistré', async () => {
+  await avecSite({}, async (site) => {
+    const dir = F.preparerDonnees(); F.environnement(dir, site.base);
+    sortie.length = 0;
+    await lancer(lireCampagnes, []);
+    await lancer(lirePublications, ['fauxrejointe00001']);
+    const tout = sortie.join('\n') + fs.readFileSync(path.join(dir, 'data', 'journal_2424.json'), 'utf8')
+      + fs.readdirSync(path.join(dir, 'data')).map((f) => fs.readFileSync(path.join(dir, 'data', f), 'utf8')).join('');
+    assert.ok(sortie.length > 3);
+    assert.ok(!tout.includes(F.FAUSSE_SESSION), 'valeur de session absente');
+    assert.ok(!tout.includes('FAUSSE-SESSION-DE-TEST'));
+    assert.ok(!/session-token=[^\[]/.test(tout));
+  });
+});
