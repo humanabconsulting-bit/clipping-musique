@@ -88,7 +88,15 @@ async function cartesCampagnes(page) {
     return liens.filter((a) => RE.test(a.getAttribute('href') || '')).map((a) => {
       let el = a;
       for (let i = 0; i < 10 && el.parentElement && ids(el.parentElement).size <= 1; i++) el = el.parentElement;
-      return { texte: el.innerText || '', href: a.getAttribute('href') };
+      // Texte affiché ; sinon (carte repliée ou masquée) le texte présent dans la page, puis les libellés
+      // d'accessibilité du lien. Jamais rien d'inventé : chaîne vide si la page ne contient aucun texte.
+      const visible = (el.innerText || '').trim();
+      const brut = (el.textContent || '').replace(/[ \t]+/g, ' ').trim();
+      const libelles = [a.getAttribute('aria-label'), a.getAttribute('title'),
+        ...[...el.querySelectorAll('img[alt]')].map((i) => i.getAttribute('alt'))].filter(Boolean).join('\n');
+      const html = (n) => [...n.childNodes].map((c) => (c.nodeType === 3 ? c.textContent
+        : (c.nodeType === 1 && !['SCRIPT', 'STYLE'].includes(c.tagName) ? `${html(c)}\n` : ''))).join('');
+      return { texte: visible || (brut ? html(el) : '') || libelles, href: a.getAttribute('href') };
     });
   });
 }

@@ -181,6 +181,15 @@ test('carte : date, pourcentage, budget restant sur une seule ligne ; libellés 
   assert.equal(d.videos_soumises, 2); assert.equal(d.gains, 0.45); assert.equal(d.budget_restant, null, 'absent → null');
 });
 
+test('badges (« 🔥 PRESQUE ÉPUISÉ », ✨, ★…) jamais pris pour un titre', () => {
+  for (const badge of ['🔥 PRESQUE ÉPUISÉ', 'PRESQUE ÉPUISÉ', '⚡ DERNIERS JOURS', '★ À LA UNE', '✨ NOUVEAU']) {
+    const c = An.analyserCarte(`En cours\n${badge}\nARTISTE FICTIF - SON\nBUDGET\n1 000 €`, '/clipper/campaigns/fauxrejointe00001', REF);
+    assert.equal(c.titre, 'ARTISTE FICTIF - SON', badge);
+  }
+  const seul = An.analyserCarte('En cours\n🔥 PRESQUE ÉPUISÉ\nBUDGET\n1 000 €', '/clipper/campaigns/fauxrejointe00001', REF);
+  assert.equal(seul.titre, null); assert.equal(seul.incomplete, true, 'badge seul → carte incomplète, pas de faux titre');
+});
+
 test('carte incomplète ou incorrecte : notée en erreur, les autres cartes sont quand même lues', () => {
   const cartes = [
     { texte: 'Offre ouverte\nBUDGET\n300 €', href: '/clipper/offres/fauxoffre00000003' },

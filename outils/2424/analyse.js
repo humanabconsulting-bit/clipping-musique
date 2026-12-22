@@ -58,7 +58,11 @@ function remuneration(texte) {
 // Libellés des cartes (format relevé le 22/12/2026) : jamais pris pour un titre.
 const LIBELLES_CARTE = [/^(✨\s*)?nouveau$/i, /^(★\s*)?à la une$/i, /^offre ouverte$/i, /^en cours$/i, /^termin[ée]e?s?$/i,
   /^budget$/i, /^il reste\b/i, /utilis[ée]$/i, /^jusqu/i, /^voir\b/i, /^gagn[ée]/i, /^pay[ée]/i, /^\d+\s+vid[ée]os?$/i,
-  /^lot\b/i, /^concours\b/i, /€/, /^\d/];
+  /^lot\b/i, /^concours\b/i, /€/, /^\d/,
+  // Badges (22/12 : « 🔥 PRESQUE ÉPUISÉ ») : toute ligne qui commence par un emoji ou un symbole décoratif.
+  /^[\p{Extended_Pictographic}★☆✦✧•·]/u, /^presque [ée]puis[ée]e?$/i, /^[ée]puis[ée]e?$/i,
+  // Libellés génériques de liens (« gains », « ouvrir »…) : jamais un titre.
+  /^(mes |voir )?(gains?|d[ée]tails?|ouvrir|statistiques|campagne)$/i];
 
 /** Statut d'une carte : d'après le lien puis les libellés. offre | en_cours | terminee | inconnu. */
 function statutCarte(ident, href, bas) {

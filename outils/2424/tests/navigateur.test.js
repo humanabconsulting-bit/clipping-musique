@@ -31,8 +31,8 @@ test('lecture des campagnes + campagne déjà enregistrée (pas de doublon)', as
     const r1 = await lancer(lireCampagnes, []);
     assert.ok(r1.ok, JSON.stringify(r1.erreur));
     const R = r1.resultat;
-    assert.equal(R.campagnes.length, 6);
-    assert.deepEqual([R.offres.length, R.en_cours.length, R.terminees.length], [3, 1, 2]);
+    assert.equal(R.campagnes.length, 8);
+    assert.deepEqual([R.offres.length, R.en_cours.length, R.terminees.length], [3, 1, 4]);
     assert.deepEqual(R.erreurs.map((e) => e.id).sort(), ['fauxoffre00000003', 'fauxterminee0001']);
     const f = lire(dir, 'campagnes.json');
     const offre = f.campagnes.fauxoffre00000001;
@@ -43,11 +43,15 @@ test('lecture des campagnes + campagne déjà enregistrée (pas de doublon)', as
     assert.equal(f.campagnes.fauxoffre00000002.remuneration.type, 'video');
     assert.equal(f.campagnes.fauxrejointe00001.statut, 'REJOINTE');     // constat, pas une action
     assert.equal(f.campagnes.fauxterminee0002.statut, 'TERMINEE');
+    assert.equal(f.campagnes.fauxrejointe00001.titre, 'ARTISTE REJOINT - SON SUIVI', 'badge « 🔥 PRESQUE ÉPUISÉ » ignoré');
+    assert.equal(f.campagnes.fauxterminee0003.titre, 'ANCIEN FICTIF TROIS - FINI', 'carte repliée : texte de la page');
+    assert.equal(f.campagnes.fauxterminee0004.titre, 'ANCIEN FICTIF QUATRE - FINI', 'libellé d\'accessibilité du lien');
+    assert.equal(f.campagnes.fauxterminee0003.statut, 'TERMINEE');
     assert.ok(!f.campagnes.fauxoffre00000003 && !f.campagnes.fauxterminee0001, 'carte incomplète : aucune fiche inventée');
     const r2 = await lancer(lireCampagnes, []);
     assert.equal(r2.resultat.bilan.ajoutees.length, 0);
-    assert.equal(r2.resultat.bilan.mises_a_jour.length, 4);
-    assert.equal(Object.keys(lire(dir, 'campagnes.json').campagnes).length, 4);
+    assert.equal(r2.resultat.bilan.mises_a_jour.length, 6);
+    assert.equal(Object.keys(lire(dir, 'campagnes.json').campagnes).length, 6);
     assert.equal(site.ecritures().length, 0, 'aucune écriture envoyée');
   });
 });
