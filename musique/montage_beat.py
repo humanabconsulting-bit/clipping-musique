@@ -61,8 +61,7 @@ def rendre_segment(source: Path, depart: float, nb_images: int, sortie: Path, zo
         fill += (f",zoompan=z='{z}':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={largeur}x{hauteur}:fps={IPS}")
     # -stream_loop : si le plan est trop court, il reboucle au lieu de figer
     executer(["ffmpeg", "-y", "-loglevel", "error", "-stream_loop", "-1", "-ss", f"{depart:.3f}", "-i", str(source),
-              "-vf", fill, "-frames:v", str(nb_images), "-an", "-c:v", "libx264", "-preset", "veryfast",
-              "-crf", "18", "-pix_fmt", "yuv420p", str(sortie)])
+              "-vf", fill, "-frames:v", str(nb_images), "-an", *montage.OPTIONS_INTERMEDIAIRES, str(sortie)])
     return sortie
 
 
@@ -113,7 +112,7 @@ def images_sur_le_beat(choix: list[dict], chemins: list[Path], segs: list[tuple[
         f.append(f"[{prec}][s{n}]xfade=transition=fade:duration={t / IPS:.4f}:offset={cumul / IPS:.4f}[{sortie}]")
         prec = sortie
     executer(["ffmpeg", "-y", "-loglevel", "error", *entrees, "-filter_complex", ";".join(f), "-map", f"[{prec}]",
-              "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", str(images)])
+              *montage.OPTIONS_INTERMEDIAIRES, str(images)])
     return images
 
 

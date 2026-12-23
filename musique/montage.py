@@ -111,6 +111,17 @@ def options_encodage(duree: float) -> list[str]:
             "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-movflags", "+faststart"]
 
 
+# Fichiers INTERMÉDIAIRES (plans, assemblage) : encodés SANS PERTE (23/12) pour qu'il n'y ait qu'un seul encodage
+# avec perte, la version maître finale. Plus gros sur le disque (temporaires), mais aucune dégradation cumulée.
+OPTIONS_INTERMEDIAIRES = ["-c:v", "libx264", "-preset", "ultrafast", "-qp", "0", "-pix_fmt", "yuv420p"]
+
+# Texte rendu en super-résolution (23/12) : l'image est doublée sans perte (chaque pixel recopié en 2×2), le texte
+# est dessiné en 2160×3840, puis l'image revient en 1080×1920 par moyenne de chaque carré 2×2. Le fond redevient
+# exactement l'original ; seuls les bords des lettres sont plus fins (anticrénelage ×4). 1 = ancien rendu direct.
+# Réglage `texte_superechantillonnage` (1 ou 2) dans config/reglages.json.
+TEXTE_FACTEUR = 2
+
+
 def chemin_ass(ass: Path) -> str:
     return str(ass).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
 
@@ -126,7 +137,12 @@ def sous_titres(ass: Path, etalonnage: str = "") -> str:
         avant = "eq=brightness=-0.05:contrast=1.08:saturation=0.85,vignette=PI/4.5,"
     elif etalonnage == "clair":  # vidéo déjà sombre (soirée, studio) : on éclaircit un peu, sans vignette
         avant = "eq=brightness=0.06:contrast=1.06:gamma=1.25:saturation=0.95,"
-    return f"{avant}subtitles='{chemin_ass(ass)}':fontsdir='{chemin_ass(POLICES)}'"
+    texte = f"subtitles='{chemin_ass(ass)}':fontsdir='{chemin_ass(POLICES)}'"
+    if TEXTE_FACTEUR <= 1:
+        return f"{avant}{texte}"
+    k = int(TEXTE_FACTEUR)
+    return (f"{avant}scale=iw*{k}:ih*{k}:flags=neighbor,{texte},"
+            f"scale=iw/{k}:ih/{k}:flags=area,setsar=1")
 
 
 # ---------------------------------------------------------------- transcription (faster-whisper)
