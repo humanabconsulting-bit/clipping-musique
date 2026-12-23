@@ -21,9 +21,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from musique import acquisition, medias, partages  # noqa: E402
 
 
+DIAG: dict = {}
+
+
 def telecharger(lien: str, dossier: Path) -> list[Path]:
+    DIAG.clear()
     try:
-        return partages.telecharger_page(lien, dossier)
+        return partages.telecharger_page(lien, dossier, diagnostic=DIAG)
     except partages.PartageRefuse as e:
         raise RuntimeError(f"{e.statut} : {e}") from None
 
@@ -42,6 +46,7 @@ def main() -> int:
     bilan = {}
     for i, (c, r) in enumerate(essais, 1):
         hote = urlparse(r["url"]).netloc
+        DIAG.clear()
         res = acquisition.acquerir(r["url"], artiste=(c.get("artiste_ou_streamer") or "inconnu").lower().split()[0],
                                    type_media="autre", campagne=c["id"], origine=hote, reg=reg, telecharger=telecharger)
         for x in res:
@@ -50,6 +55,8 @@ def main() -> int:
             if not x.get("fiche"):   # jamais de lien ni d'adresse dans le journal public
                 detail = re.sub(r"https?://\S+", "<lien>", detail.replace(r["url"], "<lien>"))
             print(f"ressource {i} · {hote} · {statut} · {detail}")
+            if DIAG:   # uniquement nos propres mots-clés et des nombres, jamais le texte de la page
+                print(f"   diagnostic : {json.dumps(DIAG, ensure_ascii=False)}")
             bilan[statut] = bilan.get(statut, 0) + 1
     print("BILAN :", json.dumps(bilan, ensure_ascii=False))
     return 0
