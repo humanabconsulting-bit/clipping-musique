@@ -139,17 +139,19 @@ def etape_recherche(params: dict) -> None:
             log(f"Transcription rapide impossible ({e}) : choix sur l'audio seul", "alerte")
     ecrire(TRAVAIL / "mots_morceau.json", mots)
 
-    # 4. Choix des passages
+    # 4. Choix des passages — ORDRE DE PRIORITÉ (23/12) : imposé > campagne > TikTok > meilleur détecté > refrain
     dmin, dmax = duree_bornes(params.get("duree"), cfg)
-    d0, d1 = passages.lire_temps(params.get("debut")), passages.lire_temps(params.get("fin"))
-    if d0 is not None and d1 is not None and d1 > d0:
-        choisis = [passages.passage_force(d0, d1, analyse)]
-        log(f"Passage imposé : {mmss(choisis[0]['debut'])} → {mmss(choisis[0]['fin'])} (recalé sur la mesure)")
-    else:
+    choisis = _passage_prioritaire(params, fiche, analyse, audio, dmin, dmax, log)
+    if not choisis:
         deja = [(c["debut"], c["fin"]) for c in lire(CLIPS, [])
                 if c.get("artiste") == fiche["cle"] and c.get("titre_son") == params.get("titre") and params.get("titre")]
         choisis = passages.choisir(analyse, mots, int(params.get("nb") or cfg.get("nb_clips", 4)), dmin, dmax,
                                    deja=deja)
+        if choisis and choisis[0].get("source_passage") == "refrain_secours":
+            log("Aucun passage fort (drop, montée, énergie, punchlines) : choix sur le refrain, en dernier recours", "alerte")
+        if choisis and choisis[0].get("doute"):
+            props = ", ".join(f"{mmss(x['debut'])}→{mmss(x['fin'])} ({x['type']})" for x in choisis[0]["alternatives"])
+            log(f"⚠ Passage incertain : à valider. Autres propositions : {props}", "alerte")
     if not choisis:
         log(f"Aucun passage de {dmin:.0f}–{dmax:.0f} s trouvé (morceau trop court ?)", "erreur")
         etat["erreurs"] += 1
@@ -165,6 +167,8 @@ def etape_recherche(params: dict) -> None:
             "mode": mode, "source": params.get("source") or ("demo" if params.get("demo") else source.name),
             "source_fichier": str(source), "debut": p["debut"], "fin": p["fin"],
             "duree": round(p["fin"] - p["debut"], 2), "score": p["score"], "type": p["type"],
+            "source_passage": p.get("source_passage", "auto"), "passage_doute": bool(p.get("doute")),
+            "passages_alternatifs": p.get("alternatives", []),
             "details": p["details"], "texte": params.get("texte", "tout"),
             "texte_perso": params.get("texte_perso", ""), "visuels": params.get("visuels"),
             "paroles_fichier": params.get("paroles", ""), "clip": params.get("clip", ""), "tags": params.get("tags", ""),
@@ -178,6 +182,58 @@ def etape_recherche(params: dict) -> None:
             f"voix {d.get('voix', '-')}, drop {d.get('drop', '-')})")
     etat["progression"] = {"fait": 0, "total": len(etat["candidats"])}
     sauver_etat(etat)
+
+
+def fiche_son(fiche: dict, titre: str) -> dict:
+    """Réglages d'un son dans la fiche de l'artiste (config/reglages.json, clé `sons`, par titre) :
+    {"passage_impose": "1:12-1:40" (campagne), "passage_tiktok": "0:45-1:05", "reference_tiktok": "fichier.mp4"}."""
+    for t, v in (fiche.get("sons") or {}).items():
+        if variantes._norm(t) == variantes._norm(titre) and variantes._norm(titre):
+            return v or {}
+    return {}
+
+
+def _plage(texte: str) -> tuple[float | None, float | None]:
+    a, _, b = (texte or "").partition("-")
+    return passages.lire_temps(a.strip() or None), passages.lire_temps(b.strip() or None)
+
+
+def _passage_prioritaire(params: dict, fiche: dict, analyse: dict, audio: Path, dmin: float, dmax: float,
+                         log) -> list[dict]:
+    """Priorités 1 et 2 : passage imposé (ou de la campagne), puis passage qui marche déjà sur TikTok.
+    Liste vide → choix automatique (priorités 3 à 5, passages.choisir)."""
+    son = fiche_son(fiche, params.get("titre", ""))
+    d0, d1 = passages.lire_temps(params.get("debut")), passages.lire_temps(params.get("fin"))
+    origine = "impose"
+    if d0 is None or d1 is None or d1 <= d0:
+        (d0, d1), origine = _plage(son.get("passage_impose", "")), "campagne"
+    if d0 is not None and d1 is not None and d1 > d0:
+        p = passages.passage_force(d0, d1, analyse)
+        p["source_passage"] = origine
+        log(f"Passage {'imposé' if origine == 'impose' else 'de la campagne'} : {mmss(p['debut'])} → "
+            f"{mmss(p['fin'])} (recalé sur la mesure)")
+        return [p]
+    d0, d1 = _plage(son.get("passage_tiktok", ""))
+    if d0 is not None and d1 is not None and d1 > d0:
+        p = passages.passage_force(d0, d1, analyse)
+        p.update(type="tiktok", source_passage="tiktok")
+        log(f"Passage qui marche sur TikTok (noté dans la fiche) : {mmss(p['debut'])} → {mmss(p['fin'])}")
+        return [p]
+    ref = params.get("reference") or son.get("reference_tiktok") or ""
+    if ref:
+        try:
+            trouve = passages.trouver_reference(audio, entrees.recuperer(ref))
+        except Exception as e:
+            trouve = None
+            log(f"Référence TikTok « {ref} » illisible ({e}) : choix automatique", "alerte")
+        if trouve:
+            p = passages.passage_reference(trouve, analyse, dmin, dmax)
+            log(f"Passage TikTok retrouvé dans le morceau : {mmss(p['debut'])} → {mmss(p['fin'])} "
+                f"(similarité {trouve['similarite']}, netteté {trouve['ecart']})")
+            return [p]
+        log(f"Référence TikTok « {ref} » non retrouvée dans le morceau avec assez de certitude : choix automatique",
+            "alerte")
+    return []
 
 
 # ---------------------------------------------------------------- étape 2 : montage
@@ -454,7 +510,7 @@ def etape_montage() -> None:
         try:
             log(f"[{i + 1}/{len(etat['candidats'])}] {c['artiste_nom']} — {mmss(c['debut'])} → {mmss(c['fin'])}")
             fini = monter_un(c, params, cfg, etat, log)
-            pb = controles.son_et_duree(fini, min(dmin, c["duree"]) if c.get("type") == "impose" else dmin)
+            pb = controles.son_et_duree(fini, min(dmin, c["duree"]) if c.get("type") in ("impose", "tiktok") else dmin)
             if pb:
                 raise RuntimeError("contrôle échoué : " + " ; ".join(pb))
             c["silence_max"] = round(montage.plus_long_silence(fini), 1)
@@ -553,6 +609,8 @@ def main() -> int:
     p.add_argument("--paroles", default="", help="fichier .txt ou .lrc (Release « entrees »)")
     p.add_argument("--debut", default="", help="forcer un passage, ex. 1:12")
     p.add_argument("--fin", default="", help="forcer un passage, ex. 1:40")
+    p.add_argument("--reference", default="", help="son TikTok / vidéo populaire (Release « entrees ») : le passage "
+                   "entendu est retrouvé dans le morceau (priorité 2)")
     p.add_argument("--visuels", default="", choices=["", "banque", "artiste", "generale", "reacts", "tout", "clip_artiste", "pexels"])
     p.add_argument("--clip", default="", help="clip du même artiste pour --visuels clip_artiste")
     p.add_argument("--part-extraits", dest="part_extraits", default="", help="mode base : part d'extraits (0.3 = 30 %%)")

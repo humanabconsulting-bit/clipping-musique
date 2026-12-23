@@ -19,6 +19,9 @@ ACCROCHES = {
                   "Écoute bien les paroles de {a}"],
     "couplet": ["Ce passage de {a}…", "Ce couplet de « {s} »", "{a} sur « {s} »", "Écoute bien ce passage"],
     "impose": ["Ce passage de {a}…", "« {s} » — {a}", "Le meilleur moment de « {s} » ?"],
+    "montee": ["Attends la montée…", "Ça monte sur « {s} » 🔥", "Le moment où {a} accélère"],
+    "energie": ["Monte le son 🔥", "Ce passage de {a} 🔥", "L'énergie de « {s} »"],
+    "tiktok": ["Le passage de « {s} » que tout le monde écoute", "« {s} » — {a} 🔥", "Tu l'as déjà entendu celui-là"],
 }
 
 
