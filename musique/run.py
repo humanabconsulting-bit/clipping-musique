@@ -31,7 +31,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import (analyse_audio, cadrage, controles, entrees, legende, montage, montage_beat, paroles, passages, react,
-               texte, visuels)
+               texte, variantes, visuels)
 from .commun import (CLIPS, DATA, EN_DIRECT, ETAT, PASSAGES, PREFIXE_CODE, SORTIE, TRAVAIL, Journal, artiste,
                      ecrire, lire, maintenant, reglages, sur_github)
 
@@ -213,7 +213,7 @@ def _visuels_pour(c: dict, params: dict, cfg: dict, fiche: dict, log) -> list[di
 
 
 def _choix_base(c: dict, source: Path, segs: list, params: dict, cfg: dict, fiche: dict, qmin: int, log,
-                mots: list | None = None) -> list[dict]:
+                mots: list | None = None, faits: list | None = None) -> list[dict]:
     """Mode `base` : la vidéo fournie est la BASE (son et images synchronisés), avec de petits extraits
     (vidéos de l'artiste / lifestyle) glissés sur certaines mesures. Réglage `part_extraits` (0,3 = 30 %)."""
     from . import banque as bq
@@ -222,9 +222,17 @@ def _choix_base(c: dict, source: Path, segs: list, params: dict, cfg: dict, fich
     if min(info["largeur"], info["hauteur"]) < qmin:
         log(f"   ⚠ la vidéo de base est en {info['largeur']}×{info['hauteur']} (sous {qmin}p) : rendu moins net", "alerte")
     part = float(params.get("part_extraits") or cfg.get("part_extraits", 0.3))
-    # extraits : jamais le 1er plan (on accroche avec la base), surtout sur les mesures les plus énergiques
+    # extraits : pas sur le 1er plan (on accroche avec la base), surtout sur les mesures les plus énergiques…
     n_ext = int(round(len(segs) * part))
     candidats = sorted(range(1, len(segs)), key=lambda k: -segs[k][2])
+    # … SAUF si l'ouverture de la base a déjà servi pour ce son (règle 10 : jamais la même 1re image) :
+    # la vidéo commence alors par un extrait
+    deja = variantes.ouvertures(variantes.meme_son(faits if faits is not None else lire(CLIPS, []), c["artiste"],
+                                                   c.get("titre_son", ""), c["code"]))
+    ouvre_extrait = source.name in deja
+    if ouvre_extrait:
+        candidats, n_ext = [0] + candidats, n_ext + 1
+        log("   ouverture de la base déjà utilisée pour ce son : la vidéo commence par un extrait")
     inserts, pris = [], set()
     for k in candidats:
         if len(inserts) >= n_ext:
@@ -240,9 +248,11 @@ def _choix_base(c: dict, source: Path, segs: list, params: dict, cfg: dict, fich
                                   cfg, fiche, log)
             plans = [p for p in plans if p["nom"] != source.name]
             plans = visuels.filtrer_qualite(plans, qmin, log)
+            inserts.sort(key=lambda k: k != 0)  # l'ouverture éventuelle en premier (règle de la miniature)
             for k, x in zip(inserts, visuels.choisir_plans(plans, [segs[k] for k in inserts], c["id"],
                                                                        mots, cfg.get("themes_paroles"),
-                                                                       _plans_recents())):
+                                                                       _plans_recents(),
+                                                                       deja if 0 in inserts else None)):
                 choix_ext[k] = x
         except visuels.VisuelsRefuses as e:
             log(f"   pas d'extraits ajoutés ({e}) : la vidéo de base seule", "alerte")
@@ -381,12 +391,15 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
         qmin = params.get("qualite_min")
         qmin = int(qmin if qmin not in (None, "") else cfg.get("qualite_min_px", 720))
         if c["mode"] == "base":
-            choix = _choix_base(c, source, segs, params, cfg, fiche, qmin, log, mots)
+            choix = _choix_base(c, source, segs, params, cfg, fiche, qmin, log, mots,
+                                lire(CLIPS, []) + etat.get("prets", []))
         else:
             plans = _visuels_pour(c, params, cfg, fiche, log)
             plans = visuels.filtrer_qualite(plans, qmin, log)
+            deja = variantes.ouvertures(variantes.meme_son(lire(CLIPS, []) + etat.get("prets", []), c["artiste"],
+                                                           c.get("titre_son", ""), c["code"]))
             choix = visuels.choisir_plans(plans, segs, c["id"], mots, cfg.get("themes_paroles"),
-                                           _plans_recents())
+                                           _plans_recents(), deja)
         chemins = [visuels.chemin_plan(x["plan"]) for x in choix]
         c["visuels_source"] = choix[0]["origine"] if choix else ""
         c["plans"] = [{"nom": x["nom"], "depart": x["depart"], "duree": x["duree"], "origine": x["origine"]}
@@ -450,6 +463,8 @@ def etape_montage() -> None:
             c["legende"] = legende.legende(c, fiche, cfg)
             c.update(fichier=fini.name, chemin=str(fini), duree=round(montage.duree_video(fini), 1),
                      taille_mo=round(fini.stat().st_size / 1e6, 2), format="1080x1920")
+            # vidéos vraiment différentes (étape 2, 23/12) : empreinte + comparaison avec le même son
+            c.update(variantes.controler(fini, c["duree"], c, lire(CLIPS, []) + etat["prets"], log))
             etat["prets"].append(c)
             log(f"   ✔ prêt : {fini.name} ({c['taille_mo']} Mo) — légende : {c['legende']}")
         except Exception as e:

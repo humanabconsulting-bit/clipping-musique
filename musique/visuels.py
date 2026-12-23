@@ -190,8 +190,11 @@ FAVORIS: list = []  # mis à jour par run.py depuis `lifestyle_favoris`
 
 def choisir_plans(plans: list[dict], coupes: list[tuple[float, float, float]], graine: str,
                   paroles: list[dict] | None = None, themes: dict | None = None,
-                  recents: dict | None = None) -> list[dict]:
+                  recents: dict | None = None, ouvertures_interdites: dict | None = None) -> list[dict]:
     """Associe un plan à chaque segment (debut, fin, energie du segment).
+    - ouvertures_interdites (23/12, règle 10) : vidéos sources déjà utilisées en OUVERTURE pour ce son → jamais
+      au 1er segment (la 1re image sert de miniature) ;
+    - jamais deux fois le même moment d'une même vidéo source dans une vidéo (fenêtres qui ne se chevauchent pas) ;
 
     - énergie forte → plans qui bougent ; énergie faible → plans calmes ;
     - couleurs : on garde l'ambiance du premier plan choisi (couleur dominante / luminosité proches) ;
@@ -203,13 +206,19 @@ def choisir_plans(plans: list[dict], coupes: list[tuple[float, float, float]], g
         raise VisuelsRefuses("aucun plan disponible")
     rng = random.Random(graine)
     sources = {p.get("origine") for p in plans}
-    choix, utilises, ref = [], {}, None
+    from . import variantes
+    choix, utilises, ref, fenetres = [], {}, None, {}
+    interdites = ouvertures_interdites or {}
     for (a, b, energie) in coupes:
         d = b - a
         voulus = tags_des_paroles(paroles, a, b, themes) if paroles else set()
         possibles = [p for p in plans if p["duree"] >= d + 0.2] or plans
         def note(p):
             s = 1 - abs(p.get("mouvement", 0.5) - energie)
+            if not choix and p["nom"] in interdites:
+                s -= 50  # déjà utilisée en ouverture pour ce son : jamais la même miniature
+            if p["nom"] in fenetres and variantes.depart_libre(p["duree"], d, fenetres[p["nom"]], 0) is None:
+                s -= 20  # plus aucun moment inutilisé dans cette vidéo source
             if ref is not None:
                 s += 0.6 * bq.proximite_couleurs(ref, p)
             # DIVERSITÉ (demande du 09/12) : une vidéo différente à chaque extrait tant qu'il en reste,
@@ -234,6 +243,9 @@ def choisir_plans(plans: list[dict], coupes: list[tuple[float, float, float]], g
         marge = max(p["duree"] - d, 0)
         # moments différents du même plan : on avance dans la vidéo à chaque réutilisation
         depart = (marge * ((n * 0.37 + rng.random() * 0.2) % 1.0)) if marge > 0 else 0.0
+        libre = variantes.depart_libre(p["duree"], d, fenetres.get(p["nom"], []), depart)
+        depart = libre if libre is not None else depart
+        fenetres.setdefault(p["nom"], []).append((depart, depart + d))
         utilises[p["nom"]] = n + 1
         choix.append({"nom": p["nom"], "plan": p, "depart": round(depart, 2), "duree": round(d, 3),
                       "origine": p["origine"]})
