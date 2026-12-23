@@ -59,6 +59,7 @@ def punch(mots: list[dict], a: float, b: float) -> tuple[float, list[str]]:
     return min(0.2, 0.05 * len(trouves)), trouves
 
 
+BONUS_LONGUEUR = 0.12  # jusqu'à +0,12 pour un passage à la durée maximale
 SEUIL_FORT = 0.5      # « force » minimale d'un passage pour ne pas retomber sur le refrain
 ECART_DOUTE = 0.05    # deux passages à moins de 5 % de score l'un de l'autre → doute, à valider
 
@@ -123,7 +124,10 @@ def choisir(analyse: dict, mots: list[dict], nombre: int, duree_min: float, dure
                 bonus_c = 0.25 * max([c.get("value", 0) for c in courbe
                                       if c["start_time"] < b and c["end_time"] > a] or [0])
             mon = montee(analyse, a, b)
-            milieu = 0.03 * abs(d - (duree_min + duree_max) / 2) / max(duree_max, 1)  # léger goût pour le milieu
+            # 23/12 (demande du propriétaire) : le score est une MOYENNE, qui avantageait les passages courts (on
+            # garde juste le pic). On ne pénalise plus la longueur : léger bonus pour les passages longs, pour aller
+            # jusqu'au bout de la section forte au lieu de couper tôt.
+            milieu = -BONUS_LONGUEUR * (d - duree_min) / max(duree_max - duree_min, 1)
             score = 0.30 * ene + 0.30 * drp + 0.20 * mon + 0.20 * voix + bonus_p + 0.10 * rep + bonus_c - milieu
             score_refrain = 0.40 * rep + 0.30 * ene + 0.20 * voix + 0.25 * drp + bonus_p + bonus_c - milieu
             candidats.append({

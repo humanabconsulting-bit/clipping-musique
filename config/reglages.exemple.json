@@ -16,8 +16,8 @@
     }
   ],
   "nb_clips": 4,
-  "duree_min_secondes": 15,
-  "duree_max_secondes": 30,
+  "duree_min_secondes": 30,
+  "duree_max_secondes": 45,
   "modele_whisper": "small",
   "modele_whisper_paroles": "large-v3-turbo",
   "transcrire_morceau": true,

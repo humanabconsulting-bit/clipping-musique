@@ -26,8 +26,8 @@ on:
         description: "Nombre de clips"
         default: "4"
       duree:
-        description: "Durée (s), ex. 15-30"
-        default: "15-30"
+        description: "Durée (s), ex. 30-45"
+        default: "30-45"
       texte:
         description: "Texte sur la vidéo"
         type: choice

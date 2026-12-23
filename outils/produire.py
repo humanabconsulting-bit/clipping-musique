@@ -130,7 +130,7 @@ if __name__ == "__main__":
     m.add_argument("--titre", default="")
     m.add_argument("--passage", default="", help="ex. 0:28-1:10")
     m.add_argument("--visuels", default="artiste")
-    m.add_argument("--duree", default="15-45")
+    m.add_argument("--duree", default="30-45")
     m.add_argument("--nb", type=int, default=1)
     m.add_argument("--options", default="")
     re_ = s.add_parser("reprendre", help="finir après un montage déjà terminé")
