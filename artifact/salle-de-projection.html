@@ -269,6 +269,8 @@ td.num { font-family: var(--f-chiffre); font-variant-numeric: tabular-nums; }
       el("span", { class: "tag neon", text: ({ base: "Base + extraits", son: "Son + vidéos", lifestyle: "Lifestyle", react: "React", clip: "Clip", video: "Vidéo" })[c.mode] || c.mode }),
       el("span", { class: "tag mono", text: `${mmss(c.debut)} → ${mmss(c.fin)} · ${Math.round(c.duree)} s` }),
       c.paroles_source ? el("span", { class: "tag", text: ({ paroles_en_ligne: "Paroles vérifiées en ligne", fichier_paroles: "Paroles fournies", "whisper+voix_separee": "Paroles reconnues", whisper: "Paroles reconnues" })[c.paroles_source] || c.paroles_source }) : null,
+      c.paroles_a_verifier ? el("span", { class: "tag alerte", title: (c.paroles_douteux || []).map(x => x[1] + (x[3] ? "" : " (caché)")).join(", "), text: "Paroles à vérifier" + (c.paroles_confiance != null ? " (" + c.paroles_confiance + " %)" : "") }) : null,
+      c.passage_doute ? el("span", { class: "tag alerte", title: (c.passages_alternatifs || []).map(x => x.debut + "–" + x.fin + " s (" + x.type + ")").join(", "), text: "Passage à valider" }) : null,
       f.accord ? null : el("span", { class: "tag alerte", text: "Pas d'accord : non publiable" })
     );
     const paroles = c.paroles ? el("details", { class: "paroles" }, el("summary", { text: "Paroles affichées" }), el("p", { text: c.paroles })) : null;

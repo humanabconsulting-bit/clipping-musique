@@ -393,9 +393,17 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
                     w["debut"] = max(0.0, w["debut"] + decal)
                     w["fin"] = max(w["debut"] + 0.05, w["fin"] + decal)
                 log(f"   paroles décalées de {decal:+.2f} s")
+        # ÉTAPE 4 (23/12) : confiance mot par mot ; seuls les mots sûrs sont écrits, jamais de mot inventé
+        if not any("confiance" in w for w in mots):
+            mots = paroles.filtrer_confiance(mots, origine, cfg, log)
+        bil = paroles.bilan(mots)
+        mots = paroles.affiches(mots)
         c.update(paroles_source=origine, langue=langue, paroles=" ".join(w["mot"] for w in mots),
-                 paroles_mots=[[round(w["debut"], 2), w["mot"]] for w in mots])  # mot par mot (pour vérifier)
-        log(f"   paroles : {len(mots)} mot(s) ({origine}{', ' + langue if langue else ''})")
+                 paroles_mots=[[round(w["debut"], 2), w["mot"]] for w in mots],  # mot par mot (pour vérifier)
+                 paroles_confiance=bil["score"], paroles_niveaux=bil["niveaux"],
+                 paroles_douteux=bil["mots_douteux"], paroles_a_verifier=bil["a_verifier"])
+        log(f"   paroles : {len(mots)} mot(s) ({origine}{', ' + langue if langue else ''}), confiance {bil['score']} %"
+            + (" — à vérifier dans la salle" if bil["a_verifier"] else ""))
     # en mise en page react, le haut est le visage du streamer : pas d'accroche sauf si demandée exprès
     style = (cfg.get("styles_paroles") or {}).get(c["mode"], "neon" if c["mode"] in ("lifestyle", "base") else "karaoke")
     # react (visage du streamer en haut) et style néon (comme l'exemple) : pas d'accroche sauf demandée exprès

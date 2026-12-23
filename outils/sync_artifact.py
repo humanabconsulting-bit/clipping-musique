@@ -30,7 +30,8 @@ DONNEES = Path(os.environ.get("DONNEES", RACINE.parent / "clipping-musique-donne
 DEPOT = "humanabconsulting-bit/clipping-musique-donnees"
 CHAMPS_CLIP = ("code", "artiste", "artiste_nom", "titre_son", "mode", "debut", "fin", "duree", "score", "type",
                "legende", "paroles", "paroles_source", "langue", "style_paroles", "traite_le", "fichier",
-               "sources_visuels", "nudite", "nudite_doute")
+               "sources_visuels", "nudite", "nudite_doute", "paroles_confiance", "paroles_a_verifier",
+               "paroles_douteux", "source_passage", "passage_doute", "passages_alternatifs")
 
 
 def lire(p, d):

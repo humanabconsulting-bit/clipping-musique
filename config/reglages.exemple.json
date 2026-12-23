@@ -79,7 +79,8 @@
   "faisceau_whisper": 5,
   "paroles_en_ligne": true,
   "masquer_mots_douteux": true,
-  "seuil_mots_douteux": 0.3,
+  "seuils_confiance": {"elevee": 0.70, "moyenne": 0.40, "faible": 0.15},
+  "paroles_afficher_moyennes": true,
   "vocabulaire": [
     "wesh",
     "frérot",

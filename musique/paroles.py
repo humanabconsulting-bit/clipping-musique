@@ -89,7 +89,7 @@ def aligner(lignes: list[dict], reconnus: list[dict], duree: float, decalage: fl
     for bloc in sm.get_matching_blocks():
         for k in range(bloc.size):
             f, w = fournis[bloc.a + k], reconnus[bloc.b + k]
-            f["debut"], f["fin"] = w["debut"], w["fin"]
+            f["debut"], f["fin"], f["entendu"] = w["debut"], w["fin"], True
     # 1) mots non reconnus ENTRE deux mots reconnus : répartis entre leurs voisins
     connus = [i for i, f in enumerate(fournis) if "debut" in f]
     for i, f in enumerate(fournis):
@@ -112,7 +112,8 @@ def aligner(lignes: list[dict], reconnus: list[dict], duree: float, decalage: fl
             f["fin"] = f["debut"] + pas * 0.9
     if not any("debut" in f for f in fournis):
         return []
-    sortie = [{"debut": round(f["debut"], 2), "fin": round(f["fin"], 2), "mot": f["mot"], "phrase": f["phrase"]}
+    sortie = [{"debut": round(f["debut"], 2), "fin": round(f["fin"], 2), "mot": f["mot"], "phrase": f["phrase"],
+               "entendu": bool(f.get("entendu"))}
               for f in fournis if "debut" in f and -0.2 <= f["debut"] < duree - 0.2]
     sortie.sort(key=lambda x: x["debut"])
     return sortie
@@ -187,7 +188,7 @@ def corriger(mots: list[dict], corrections: dict) -> list[dict]:
                 t0, t1 = mots[i]["debut"], mots[j - 1]["fin"]
                 pas = (t1 - t0) / len(nouveaux)
                 remplace = [{"debut": round(t0 + k * pas, 3), "fin": round(t0 + (k + 1) * pas, 3), "mot": m, "proba": 1.0,
-                             "phrase": mots[i].get("phrase", False) if k == 0 else False} for k, m in enumerate(nouveaux)]
+                             "corrige": True, "phrase": mots[i].get("phrase", False) if k == 0 else False} for k, m in enumerate(nouveaux)]
                 mots[i:j] = remplace
                 i += len(remplace)
             else:
@@ -224,7 +225,8 @@ def paroles_passage(audio_passage: Path, dossier: Path, cfg: dict, fichier_parol
             if alignes and accord >= 0.35:
                 log(f"   mode rapide (sans séparer la voix) : {int(accord * 100)} % des mots entendus correspondent")
                 corrections = {**cfg.get("corrections", {}), **fiche.get("corrections", {})}
-                return corriger(alignes, corrections), langue_det, "paroles_en_ligne_rapide"
+                return filtrer_confiance(corriger(alignes, corrections), "paroles_en_ligne_rapide", cfg, log), \
+                    langue_det, "paroles_en_ligne_rapide"
             log(f"   mode rapide : seulement {int(accord * 100)} % → méthode complète (voix séparée)", "alerte")
     if cfg.get("separer_voix", True):
         voix = separer_voix(audio_passage, dossier / "demucs")
@@ -257,7 +259,7 @@ def paroles_passage(audio_passage: Path, dossier: Path, cfg: dict, fichier_parol
         accord = taux_accord(alignes, mots) if alignes else 0.0
         if alignes and (nom_source == "fichier_paroles" or accord >= 0.35):
             log(f"   double vérification : {int(accord * 100)} % des mots entendus correspondent aux paroles")
-            return corriger(alignes, corrections), langue_det, nom_source
+            return filtrer_confiance(corriger(alignes, corrections), nom_source, cfg, log), langue_det, nom_source
         log(f"   paroles {nom_source} écartées : elles ne correspondent pas à ce qui est chanté "
             f"({int(accord * 100)} % seulement)", "alerte")
     # 3) reconnaissance automatique : on cache les mots trop incertains plutôt que d'afficher une faute
@@ -265,13 +267,78 @@ def paroles_passage(audio_passage: Path, dossier: Path, cfg: dict, fichier_parol
     # dont un mot est caché n'est plus reconnue) ; un mot corrigé est sûr
     avant = " ".join(w["mot"] for w in mots)
     mots = corriger(mots, corrections)
-    seuil = float(cfg.get("seuil_mots_douteux", 0.3))
-    douteux = [w for w in mots if w.get("proba", 1) < seuil]
-    if douteux and cfg.get("masquer_mots_douteux", True):
-        log(f"   {len(douteux)} mot(s) trop incertain(s) caché(s) : " + ", ".join(w["mot"] for w in douteux[:8]))
-        mots = [w for w in mots if w.get("proba", 1) >= seuil]
-        # 2e passage : une phrase à corriger peut contenir un mot douteux (maintenant caché) qui la cachait
-        mots = corriger(mots, corrections)
+    mots = filtrer_confiance(mots, origine, cfg, log)
+    # 2e passage : une phrase à corriger peut contenir un mot douteux (maintenant caché) qui la cachait
+    mots = corriger([w for w in mots if w.get("affiche", True)], corrections) + \
+        [w for w in mots if not w.get("affiche", True)]
+    mots = [dict(w, confiance="elevee", affiche=True) if w.get("corrige") else w for w in mots]
+    mots.sort(key=lambda w: w["debut"])
     if " ".join(w["mot"] for w in mots) != avant:
         log("   corrections du propriétaire appliquées aux paroles")
     return mots, langue_det, origine
+
+
+# ---------------------------------------------------------------- confiance des paroles (étape 4, 23/12)
+NIVEAUX = ("elevee", "moyenne", "faible", "incomprehensible")
+SOURCES_SURES = ("fichier_paroles", "fichier_mot_a_mot", "demo")   # texte donné ou validé par le propriétaire
+
+
+def niveau(w: dict, origine: str, cfg: dict) -> str:
+    """Confiance d'un mot : « elevee », « moyenne », « faible » ou « incomprehensible ».
+    - texte fourni / mot corrigé par le propriétaire → élevée ;
+    - paroles trouvées en ligne : mot ENTENDU (retrouvé dans l'audio) → élevée ; mot placé entre ses voisins
+      (texte réel, mais pas entendu clairement) → moyenne ;
+    - reconnaissance automatique : selon la probabilité donnée par Whisper (seuils réglables)."""
+    if w.get("corrige") or origine in SOURCES_SURES:
+        return "elevee"
+    if origine.startswith("paroles_en_ligne"):
+        return "elevee" if w.get("entendu", True) else "moyenne"
+    if not any(ch.isalnum() for ch in w.get("mot", "")):
+        return "incomprehensible"
+    s = cfg.get("seuils_confiance") or {}
+    p = float(w.get("proba", 1.0))
+    if p >= float(s.get("elevee", 0.70)):
+        return "elevee"
+    if p >= float(s.get("moyenne", 0.40)):
+        return "moyenne"
+    if p >= float(s.get("faible", 0.15)):
+        return "faible"
+    return "incomprehensible"
+
+
+def filtrer_confiance(mots: list[dict], origine: str, cfg: dict, log=print) -> list[dict]:
+    """Note chaque mot (`confiance`) et décide s'il est affiché (`affiche`).
+    JAMAIS de mot inventé : un mot faible ou incompréhensible n'est jamais affiché comme une vraie parole ; il reste
+    dans la liste seulement comme PROPOSITION à valider (non affichée) dans la salle de projection.
+    Mots moyens : affichés si `paroles_afficher_moyennes` (vrai par défaut), sinon cachés aussi."""
+    if not cfg.get("masquer_mots_douteux", True):
+        return [dict(w, confiance=niveau(w, origine, cfg), affiche=True) for w in mots]
+    moyens = bool(cfg.get("paroles_afficher_moyennes", True))
+    sortie = []
+    for w in mots:
+        n = niveau(w, origine, cfg)
+        sortie.append(dict(w, confiance=n, affiche=n == "elevee" or (n == "moyenne" and moyens)))
+    caches = [w for w in sortie if not w["affiche"]]
+    if caches:
+        log(f"   {len(caches)} mot(s) incertain(s) caché(s), gardés comme propositions à valider : "
+            + ", ".join(w["mot"] for w in caches[:8]))
+    return sortie
+
+
+def affiches(mots: list[dict]) -> list[dict]:
+    """Seulement les mots à écrire sur la vidéo."""
+    return [w for w in mots if w.get("affiche", True)]
+
+
+def bilan(mots: list[dict]) -> dict:
+    """Résumé pour la salle : nombre de mots par niveau, score (0–100) et mots à vérifier.
+    `a_verifier` : vrai si un mot est caché, ou si plus de 15 % des mots affichés sont seulement « moyens »."""
+    nb = {n: sum(1 for w in mots if w.get("confiance", "elevee") == n) for n in NIVEAUX}
+    total = max(len(mots), 1)
+    score = round(100 * (nb["elevee"] + 0.5 * nb["moyenne"]) / total)
+    montres = affiches(mots)
+    part_moy = sum(1 for w in montres if w.get("confiance") == "moyenne") / max(len(montres), 1)
+    douteux = [[round(w["debut"], 2), w["mot"], w.get("confiance", "?"), bool(w.get("affiche", True))]
+               for w in mots if w.get("confiance") in ("moyenne", "faible", "incomprehensible")]
+    return {"niveaux": nb, "score": score, "mots_douteux": douteux[:60],
+            "a_verifier": bool(any(not w.get("affiche", True) for w in mots) or part_moy > 0.15)}
