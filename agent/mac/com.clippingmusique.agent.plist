@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Démarrage automatique de l'agent à l'ouverture de la session macOS. Installé par activer.sh (jamais
+     automatiquement). DOSSIER est remplacé par ~/ClippingMusique au moment de l'installation. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.clippingmusique.agent</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>DOSSIER/venv/bin/python</string>
+    <string>-m</string>
+    <string>agent</string>
+    <string>demarrer</string>
+  </array>
+  <key>WorkingDirectory</key><string>DOSSIER/clipping-musique</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>DOSSIER/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    <key>AGENT_DOSSIER</key><string>DOSSIER</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ThrottleInterval</key><integer>60</integer>
+  <key>ProcessType</key><string>Background</string>
+  <key>LowPriorityIO</key><true/>
+  <key>StandardOutPath</key><string>DOSSIER/agent.log</string>
+  <key>StandardErrorPath</key><string>DOSSIER/agent.log</string>
+</dict>
+</plist>
