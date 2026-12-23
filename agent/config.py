@@ -1,5 +1,5 @@
 """Réglages de l'agent : ~/ClippingMusique/agent.json (sur le Mac, jamais dans le dépôt). Aucun secret ici :
-GitHub passe par la connexion `gh` déjà faite sur le Mac (trousseau macOS)."""
+GitHub passe par la connexion `gh` déjà faite sur le Mac (trousseau macOS) ; git n'est pas nécessaire."""
 from __future__ import annotations
 
 import json
@@ -20,7 +20,9 @@ DEFAUT = {
     # (sinon les deux écriraient le registre en même temps).
     "recuperer_ressources": False,
     "max_par_synchro": 5,
-    "port_interface": 8765,
+    "port_interface": 8766,            # 8765 est déjà pris sur le Mac par un autre outil du propriétaire
+    "github_code": "humanabconsulting-bit/clipping-musique",
+    "github_donnees": "humanabconsulting-bit/clipping-musique-donnees",
 }
 
 

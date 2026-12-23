@@ -41,6 +41,7 @@ class Agent(unittest.TestCase):
             return f"release:{tag}/{artiste}_{f.name}"
         ctx.ranger = ranger
         ctx.sauver_donnees = lambda m: self.journal.append(("sauver", m))
+        ctx.mettre_a_jour = lambda d, depot: False      # jamais de vraie synchro pendant les tests
         ctx.lancer_indexation = lambda b: self.journal.append(("indexer", b)) or f"indexation {b}"
         ctx.lancer_montage = lambda p: self.journal.append(("monter", p["source"])) or {"codes": ["M9999"]}
         self.ctx = ctx
@@ -136,6 +137,91 @@ class Agent(unittest.TestCase):
         finally:
             srv.shutdown()
             srv.server_close()
+
+
+class FauxGitHub:
+    """Imite les 3 appels gh de l'agent : dernier commit, archive du dépôt, envoi d'un fichier (avec sha)."""
+
+    def __init__(self, fichiers: dict):
+        self.fichiers, self.version, self.envois = dict(fichiers), 1, []
+
+    def gh(self, *args, entree=None):
+        import base64
+        import subprocess as sp
+        if args[:2] == ("api", "-X"):
+            chemin = args[3].split("/contents/")[1]
+            corps = json.loads(entree)
+            if corps["sha"] != taches.blob_sha(self.fichiers[chemin]):
+                raise sp.CalledProcessError(1, "gh", stderr="HTTP 409: sha does not match")
+            self.fichiers[chemin] = base64.b64decode(corps["content"])
+            self.version += 1
+            self.envois.append(chemin)
+            return taches.blob_sha(self.fichiers[chemin]) + "\n"
+        return f"v{self.version}\n"                               # commits/main --jq .sha
+
+    def gh_octets(self, *args):
+        import io
+        import tarfile as tf
+        tampon = io.BytesIO()
+        with tf.open(fileobj=tampon, mode="w:gz") as t:
+            for chemin, contenu in self.fichiers.items():
+                info = tf.TarInfo(f"depot-v{self.version}/{chemin}")
+                info.size = len(contenu)
+                t.addfile(info, io.BytesIO(contenu))
+        return tampon.getvalue()
+
+
+class SynchroSansGit(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.cfg = {"mode": "reel", "depot_code": str(self.d / "code"), "depot_donnees": str(self.d / "donnees"),
+                    "dossier_import": str(self.d / "a-importer"), "intervalle_synchro_min": 30,
+                    "github_code": "x/code", "github_donnees": "x/donnees"}
+        self.base = agent_base.Base(self.d / "agent.db")
+        self.ctx = taches.Contexte(self.cfg, self.base)
+        self.gh = FauxGitHub({"data/medias.json": b'{"medias": {}}', "data/acquisitions.json": b"{}",
+                              "data/campagnes.json": b'{"campagnes": {}}'})
+        self.ctx.gh, self.ctx.gh_octets = self.gh.gh, self.gh.gh_octets
+
+    def tearDown(self):
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def test_maj_envoi_et_conflit(self):
+        donnees = self.d / "donnees"
+        self.assertTrue(self.ctx.mettre_a_jour(donnees, "x/donnees"))
+        self.assertFalse(self.ctx.mettre_a_jour(donnees, "x/donnees"), "rien de neuf : pas de téléchargement")
+        self.ctx.sauver_donnees("rien")
+        self.assertEqual(self.gh.envois, [], "rien de changé ici : rien envoyé")
+        (donnees / "data/medias.json").write_text('{"medias": {"MD1": {}}}')
+        self.ctx.sauver_donnees("import")
+        self.assertEqual(self.gh.envois, ["data/medias.json"])
+        self.assertIn(b"MD1", self.gh.fichiers["data/medias.json"])
+        # le cloud change le fichier, puis l'agent aussi : GitHub refuse, rien n'est écrasé
+        self.gh.fichiers["data/medias.json"] = b'{"medias": {"MD1": {}, "CLOUD": {}}}'
+        self.gh.version += 1
+        (donnees / "data/medias.json").write_text('{"medias": {"MD1": {}, "MAC": {}}}')
+        with self.assertRaises(RuntimeError) as e:
+            self.ctx.sauver_donnees("import 2")
+        self.assertIn("conflit", str(e.exception))
+        self.assertIn(b"CLOUD", self.gh.fichiers["data/medias.json"])
+        # la synchro garde la version locale non envoyée (pas perdue)
+        self.assertTrue(self.ctx.mettre_a_jour(donnees, "x/donnees"))
+        self.assertIn("MAC", (donnees / "data/medias.json").read_text())
+
+    def test_copie_ancienne_jamais_envoyee(self):
+        donnees = self.d / "donnees"
+        (donnees / "data").mkdir(parents=True)
+        (donnees / "data/medias.json").write_text('{"medias": {"ANCIEN": {}}}')
+        self.ctx.sauver_donnees("x")              # aucune version de référence : rien n'est envoyé
+        self.assertEqual(self.gh.envois, [])
+        self.ctx.mettre_a_jour(donnees, "x/donnees")
+        self.assertNotIn("ANCIEN", (donnees / "data/medias.json").read_text(), "remplacée par celle de GitHub")
+
+    def test_copie_git_jamais_remplacee(self):
+        (self.d / "code" / ".git").mkdir(parents=True)
+        with self.assertRaises(RuntimeError):
+            self.ctx.mettre_a_jour(self.d / "code", "x/code")
+        self.assertTrue((self.d / "code" / ".git").exists())
 
 
 if __name__ == "__main__":

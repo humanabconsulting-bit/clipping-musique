@@ -1,4 +1,4 @@
-"""Interface locale de l'agent : http://127.0.0.1:8765 (sur le Mac seulement, jamais ouverte au réseau).
+"""Interface locale de l'agent : http://127.0.0.1:8766 (sur le Mac seulement, jamais ouverte au réseau).
 État, tâches en cours / en attente, erreurs, fichiers récupérés, historique, boutons Pause / Reprise / Relancer."""
 from __future__ import annotations
 
@@ -104,4 +104,4 @@ def serveur(base: Base, cfg: dict) -> ThreadingHTTPServer:
             self.send_header("Location", "/")
             self.end_headers()
 
-    return ThreadingHTTPServer(("127.0.0.1", cfg.get("port_interface", 8765)), Gestion)
+    return ThreadingHTTPServer(("127.0.0.1", cfg.get("port_interface", 8766)), Gestion)

@@ -1,5 +1,5 @@
 """Agent local Mac — commandes :
-  python -m agent demarrer         boucle en arrière-plan (LaunchAgent) + interface http://127.0.0.1:8765
+  python -m agent demarrer         boucle en arrière-plan (LaunchAgent) + interface http://127.0.0.1:8766
   python -m agent une-fois         synchronise puis traite toute la file une fois (essais)
   python -m agent etat             résumé de la file
   python -m agent pause | reprise

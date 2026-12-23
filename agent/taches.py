@@ -7,6 +7,7 @@ prochaine synchro faite par Claude — l'agent n'a pas accès aux outils de la s
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -14,11 +15,15 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
 from .base import Base
 
+# fichiers du registre que l'agent peut écrire dans le dépôt de données (rien d'autre)
+FICHIERS_DONNEES = ("data/medias.json", "data/acquisitions.json")
 EXT = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".wav", ".flac", ".mp3", ".m4a", ".aac", ".aiff", ".aif"}
 
 
@@ -38,16 +43,76 @@ class Contexte:
             sys.path.insert(0, str(self.code))
         self.ranger = None
         self.lancer_indexation = self._indexer_cloud
+        self.cfg.setdefault("github_code", "humanabconsulting-bit/clipping-musique")
+        self.cfg.setdefault("github_donnees", "humanabconsulting-bit/clipping-musique-donnees")
         self.lancer_montage = self._monter
         self.sauver_donnees = self._sauver_donnees
 
-    # --- vraies actions --------------------------------------------------------------------------------
-    def gh(self, *args: str) -> str:
-        return subprocess.run(["gh", *args], capture_output=True, text=True, check=True, timeout=600).stdout
+    # --- vraies actions (sans git : tout passe par gh, déjà connecté sur le Mac) ----------------------
+    def gh(self, *args: str, entree: str | None = None) -> str:
+        return subprocess.run(["gh", *args], capture_output=True, text=True, check=True, timeout=600,
+                              input=entree).stdout
 
-    def git(self, depot: Path, *args: str) -> str:
-        return subprocess.run(["git", "-C", str(depot), *args], capture_output=True, text=True, check=True,
-                              timeout=300).stdout
+    def gh_octets(self, *args: str) -> bytes:
+        return subprocess.run(["gh", *args], capture_output=True, check=True, timeout=900).stdout
+
+    def mettre_a_jour(self, dossier: Path, depot: str) -> bool:
+        """Remplace le dossier par la dernière version du dépôt (archive GitHub). Les fichiers du registre
+        modifiés ici et pas encore envoyés sont gardés. Retourne False si rien n'a changé.
+        Refuse un dossier qui contient .git (copie de développeur : on ne l'écrase jamais)."""
+        if (dossier / ".git").exists():
+            raise RuntimeError(f"{dossier.name} est une copie git : mise à jour automatique refusée")
+        sha = self.gh("api", f"repos/{depot}/commits/main", "--jq", ".sha").strip()
+        if sha and sha == self.base.lire_etat(f"version:{depot}") and dossier.exists():
+            return False
+        garder = {f: (dossier / f).read_bytes() for f in FICHIERS_DONNEES if self.a_envoyer(dossier, f)}
+        archive = self.gh_octets("api", f"repos/{depot}/tarball/{sha or 'main'}")
+        dossier.parent.mkdir(parents=True, exist_ok=True)
+        tmp = Path(tempfile.mkdtemp(dir=dossier.parent, prefix=".maj-"))
+        try:
+            arc = tmp / "a.tgz"
+            arc.write_bytes(archive)
+            with tarfile.open(arc) as t:
+                t.extractall(tmp / "x", filter="data")
+            neuf = next((tmp / "x").iterdir())
+            for f in FICHIERS_DONNEES:                          # version de référence (ce qui est sur GitHub)
+                if (neuf / f).exists():
+                    self.base.ecrire_etat(f"blob:{depot}:{f}", blob_sha((neuf / f).read_bytes()))
+            for f, contenu in garder.items():
+                (neuf / f).write_bytes(contenu)
+            if dossier.exists():
+                dossier.rename(tmp / "ancien")
+            neuf.rename(dossier)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        self.base.ecrire_etat(f"version:{depot}", sha)
+        return True
+
+    def a_envoyer(self, dossier: Path, f: str) -> bool:
+        """Vrai si le fichier a été changé ici depuis la dernière version reçue de GitHub (sans version de
+        référence connue : jamais envoyé, pour ne pas écraser le cloud avec une copie ancienne)."""
+        p = dossier / f
+        ref = self.base.lire_etat(f"blob:{self.cfg.get('github_donnees', '')}:{f}")
+        return bool(ref) and p.exists() and dossier == self.donnees and blob_sha(p.read_bytes()) != ref
+
+    def _sauver_donnees(self, message: str) -> None:
+        """Envoie le registre par l'API GitHub, avec la version de référence : si le cloud l'a changé
+        entre-temps, GitHub refuse (rien n'est écrasé) et la tâche est réessayée après la synchro."""
+        depot = self.cfg["github_donnees"]
+        for f in FICHIERS_DONNEES:
+            if not self.a_envoyer(self.donnees, f):
+                continue
+            contenu = (self.donnees / f).read_bytes()
+            corps = {"message": f"Agent Mac : {message}", "content": base64.b64encode(contenu).decode(),
+                     "sha": self.base.lire_etat(f"blob:{depot}:{f}"), "branch": "main"}
+            try:
+                r = self.gh("api", "-X", "PUT", f"repos/{depot}/contents/{f}", "--input", "-",
+                            "--jq", ".content.sha", entree=json.dumps(corps))
+            except subprocess.CalledProcessError as e:
+                if re.search(r"\b(409|422)\b|does not match", (e.stderr or "") + (e.stdout or "")):
+                    raise RuntimeError(f"conflit avec le cloud sur {f} : gardé ici, réessai après la synchro")
+                raise RuntimeError(f"envoi de {f} raté : réessai plus tard")
+            self.base.ecrire_etat(f"blob:{depot}:{f}", r.strip())
 
     def ranger_release(self, fichier: Path, release: str, artiste: str) -> str:
         from musique import ressources
@@ -71,18 +136,10 @@ class Contexte:
         codes = sorted(set(re.findall(r"\bM\d{4}\b", r.stdout)))
         return {"codes": codes, "resume": r.stdout.strip().splitlines()[-8:]}
 
-    def _sauver_donnees(self, message: str) -> None:
-        d = self.donnees
-        self.git(d, "add", "data/medias.json", "data/acquisitions.json")
-        if subprocess.run(["git", "-C", str(d), "diff", "--cached", "--quiet"]).returncode == 0:
-            return
-        self.git(d, "commit", "-q", "-m", f"Agent Mac : {message}")
-        try:
-            self.git(d, "pull", "-q", "--rebase")
-        except subprocess.CalledProcessError:
-            subprocess.run(["git", "-C", str(d), "rebase", "--abort"], capture_output=True)
-            raise RuntimeError("conflit avec le cloud sur le registre : réessai plus tard")
-        self.git(d, "push", "-q")
+
+def blob_sha(contenu: bytes) -> str:
+    """Empreinte d'un fichier telle que GitHub la calcule (sha d'un « blob » git)."""
+    return hashlib.sha1(b"blob %d\0" % len(contenu) + contenu).hexdigest()
 
 
 def empreinte_fichier(f: Path) -> str:
@@ -99,11 +156,12 @@ def synchroniser(ctx: Contexte, p: dict) -> dict:
     campagnes (si confié au Mac). Une tâche déjà connue n'est jamais recréée (clé unique)."""
     res = {"import": 0, "ressources": 0}
     if ctx.reel:
-        for d in (ctx.code, ctx.donnees):
+        for d, depot in ((ctx.code, ctx.cfg["github_code"]), (ctx.donnees, ctx.cfg["github_donnees"])):
             try:
-                ctx.git(d, "pull", "-q", "--rebase")
-            except subprocess.CalledProcessError as e:
-                ctx.base.noter(f"synchro : {d.name} non mis à jour ({e.returncode})", "alerte")
+                if ctx.mettre_a_jour(d, depot):
+                    res[d.name] = "mis à jour"
+            except (subprocess.CalledProcessError, OSError, tarfile.TarError, RuntimeError) as e:
+                ctx.base.noter(f"synchro : {d.name} non mis à jour ({str(e)[:120] or type(e).__name__})", "alerte")
     # dossier d'import : <dossier_import>/<artiste>/<fichier>
     if ctx.import_.exists():
         for f in sorted(ctx.import_.glob("*/*")):
