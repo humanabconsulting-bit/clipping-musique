@@ -6,7 +6,7 @@
 const C = require('../commun');
 const A = require('../authentification');
 const N = require('../navigation');
-const { analyserDetail } = require('../analyse');
+const { analyserDetail, corrigerDateFin } = require('../analyse');
 const { fusionnerCampagnes, vide } = require('../donnees');
 const { executer } = require('../lancer');
 
@@ -37,8 +37,9 @@ async function lireCampagne(id, { journal, env, chromium, reference = new Date()
       id, titreH1, liensRessources: await N.liensExternes(s.page), boutons: await N.boutons(s.page), reference,
       briefDeveloppe: voirPlus.developpe,
     });
+    const campagne = corrigerDateFin(detail, reference);
     A.verifierArret(s);
-    return { campagne: detail, voir_plus: voirPlus, requetes_bloquees: s.bloquees.length, bloquees: s.bloquees,
+    return { campagne, voir_plus: voirPlus, requetes_bloquees: s.bloquees.length, bloquees: s.bloquees,
       cloudflare: s.cloudflare };
   } finally {
     await A.fermer(s);

@@ -6,7 +6,10 @@
 const { PageChangee } = require('./commun');
 
 const MOIS = { janv: 1, jan: 1, 'févr': 2, fevr: 2, 'fév': 2, mars: 3, avr: 4, mai: 5, juin: 6, juil: 7, 'août': 8,
-  aout: 8, sept: 9, oct: 10, nov: 11, 'déc': 12, dec: 12 };
+  aout: 8, sept: 9, oct: 10, nov: 11, 'déc': 12, dec: 12,
+  // noms complets (« jusqu'au 9 janvier ») — 23/12
+  janvier: 1, 'février': 2, fevrier: 2, avril: 4, juillet: 7, septembre: 9, octobre: 10, novembre: 11,
+  'décembre': 12, decembre: 12 };
 
 const RE_ID = /\/clipper\/(offres|campaigns)\/([a-z0-9]{12,40})(?:[/?#]|$)/i;
 
@@ -253,6 +256,27 @@ function analyserPublications(texte, liens = [], reference = new Date()) {
   return pubs;
 }
 
+/**
+ * Date de fin incohérente (23/12) : une campagne encore OUVERTE (offre ou en cours) ne peut pas être finie
+ * depuis des semaines. Si sa date est passée (ex. « 9 janv. 2026 » lu le 22/12/2026, faute de frappe ou année
+ * mal déduite), on prend la même date l'année suivante, sans dépasser 13 mois. La valeur lue est gardée
+ * (`date_fin_lue`) et la correction est signalée (`date_fin_corrigee`), jamais cachée.
+ */
+function corrigerDateFin(c, reference = new Date()) {
+  if (!c || !c.date_fin || !['offre', 'en_cours'].includes(c.statut_site)) return c;
+  const [a, m, j] = c.date_fin.split('-').map(Number);
+  const jour = Date.UTC(reference.getUTCFullYear(), reference.getUTCMonth(), reference.getUTCDate());
+  if (Date.UTC(a, m - 1, j) >= jour - 864e5) return c;
+  for (let plus = 1; plus <= 2; plus++) {
+    const t = Date.UTC(a + plus, m - 1, j);
+    if (t >= jour - 864e5 && t <= jour + 400 * 864e5) {
+      return { ...c, date_fin_lue: c.date_fin, date_fin: `${a + plus}-${String(m).padStart(2, '0')}-${String(j).padStart(2, '0')}`,
+        date_fin_corrigee: 'campagne encore ouverte avec une date passée : année suivante retenue' };
+    }
+  }
+  return { ...c, date_fin_corrigee: 'date passée pour une campagne encore ouverte : à vérifier' };
+}
+
 const DE_LA_LISTE = ['budget_restant', 'pourcentage_utilise', 'statut_site', 'videos_soumises', 'gains', 'nouveau', 'a_la_une'];
 const DU_DETAIL = ['brief', 'brief_complet', 'avertissement_brief', 'plateformes', 'ressources', 'mise_en_ligne',
   'seuil_par_video', 'plafond_par_video'];
@@ -263,7 +287,7 @@ const COMMUNS = ['titre', 'remuneration', 'budget_total', 'date_fin'];
  * Liste : reste, % utilisé, statut… ; détail : brief, plateforme, ressources, règles, seuil / plafond.
  * Champ présent des deux côtés : valeur du détail ; s'ils diffèrent, l'écart est noté (jamais caché).
  */
-function fusionnerListeDetail(carte, detail) {
+function fusionnerListeDetail(carte, detail, reference = new Date()) {
   if (!carte || !detail || !carte.id || carte.id !== detail.id) {
     throw new PageChangee('fusion refusée : identifiants absents ou différents');
   }
@@ -278,8 +302,8 @@ function fusionnerListeDetail(carte, detail) {
     if (l !== null && d !== null && JSON.stringify(l) !== JSON.stringify(d)) ecarts.push({ champ: k, liste: l, detail: d });
   }
   out.ecarts = ecarts;
-  return out;
+  return corrigerDateFin(out, reference);
 }
 
-module.exports = { fusionnerListeDetail, statutCarte, lignes, nombreFr, dateFr, idDepuisLien, remuneration, analyserCarte, analyserListe, analyserDetail,
+module.exports = { fusionnerListeDetail, corrigerDateFin, statutCarte, lignes, nombreFr, dateFr, idDepuisLien, remuneration, analyserCarte, analyserListe, analyserDetail,
   analyserPublications };

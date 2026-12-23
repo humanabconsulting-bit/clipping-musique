@@ -39,7 +39,7 @@ async function lireCampagnes({ journal, env, chromium, detail = null, reference 
       const det = analyserDetail(await N.texte(s.page), { id: detail, titreH1, reference,
         liensRessources: await N.liensExternes(s.page), boutons: await N.boutons(s.page), briefDeveloppe: voirPlus.developpe });
       A.verifierArret(s);
-      res.detail = fusionnerListeDetail(carte, det);
+      res.detail = fusionnerListeDetail(carte, det, reference);
       res.voir_plus = voirPlus;
     }
     res.requetes_bloquees = s.bloquees.length;

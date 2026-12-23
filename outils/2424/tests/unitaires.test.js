@@ -58,6 +58,15 @@ test('analyse : nombres, dates et rémunérations en français', () => {
   assert.equal(An.nombreFr('7,6 k'), 7600);
   assert.equal(An.dateFr('9 janv.', REF), '2027-01-09');
   assert.equal(An.dateFr('20 déc.', REF), '2026-12-20');
+  // 23/12 : changements d'année et dates ambiguës (référence 23/12/2026)
+  const R = new Date(Date.UTC(2026, 11, 23));
+  assert.equal(An.dateFr('9 janvier', R), '2027-01-09', '« jusqu\'au 9 janvier » = l\'année suivante');
+  assert.equal(An.dateFr('1 janv.', R), '2027-01-01');
+  assert.equal(An.dateFr('31 déc.', R), '2026-12-31', 'fin d\'année : même année');
+  assert.equal(An.dateFr('23 déc.', R), '2026-12-23', 'aujourd\'hui');
+  assert.equal(An.dateFr('10 déc.', R), '2026-12-10', 'campagne finie il y a moins d\'un mois : pas d\'année suivante');
+  assert.equal(An.dateFr('9 janv. 2027', R), '2027-01-09', 'année écrite : gardée');
+  assert.equal(An.dateFr('29 févr.', new Date(Date.UTC(2027, 11, 1))) !== null, true);
   assert.deepEqual(An.remuneration('0,50 € / 1 000 vues'), { type: 'vues', montant: 0.5, pour_vues: 1000 });
   assert.deepEqual(An.remuneration('1 € / vidéo dès 500 vues'), { type: 'video', montant: 1, seuil_vues: 500 });
 });
@@ -244,4 +253,24 @@ test('aucune vraie donnée de campagne dans les tests', () => {
   }
   const sansCeTest = fichiers.filter((f) => f !== __filename).map((f) => fs.readFileSync(f, 'utf8')).join('\n');
   assert.ok(!/we\.tl|f\.io|drive\.google|@gmail|cm[a-z0-9]{20,}/i.test(sansCeTest), 'aucune vraie ressource ni identifiant réel');
+});
+
+
+test('date de fin passée sur une campagne ouverte → année suivante, valeur lue gardée (cas Dakeez)', () => {
+  const R = new Date(Date.UTC(2026, 11, 23));
+  const c = An.corrigerDateFin({ id: 'fauxoffre00000009', statut_site: 'offre', date_fin: '2026-01-09' }, R);
+  assert.equal(c.date_fin, '2027-01-09');
+  assert.equal(c.date_fin_lue, '2026-01-09');
+  assert.match(c.date_fin_corrigee, /année suivante/);
+  const enCours = An.corrigerDateFin({ statut_site: 'en_cours', date_fin: '2025-12-30' }, R);
+  assert.equal(enCours.date_fin, '2026-12-30', 'hier + 1 an = dans le passé : on monte jusqu\'à une date valable');
+  assert.equal(An.corrigerDateFin({ statut_site: 'en_cours', date_fin: '2026-12-22' }, R).date_fin, '2026-12-22',
+    'hier : tolérance d\'un jour, pas de correction');
+  const finie = { statut_site: 'terminee', date_fin: '2026-01-09' };
+  assert.deepEqual(An.corrigerDateFin(finie, R), finie, 'campagne terminée : jamais touchée');
+  const ok = { statut_site: 'offre', date_fin: '2027-01-13' };
+  assert.deepEqual(An.corrigerDateFin(ok, R), ok);
+  assert.deepEqual(An.corrigerDateFin({ statut_site: 'offre', date_fin: null }, R), { statut_site: 'offre', date_fin: null });
+  const tresVieille = An.corrigerDateFin({ statut_site: 'offre', date_fin: '2023-05-01' }, R);
+  assert.equal(tresVieille.date_fin, '2023-05-01'); assert.match(tresVieille.date_fin_corrigee, /à vérifier/);
 });

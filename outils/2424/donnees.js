@@ -33,6 +33,8 @@ function nouvelleCampagne(lue, maintenant) {
     budget_restant: lue.budget_restant ?? null,
     pourcentage_utilise: lue.pourcentage_utilise ?? null,
     date_fin: lue.date_fin || null,
+    date_fin_lue: lue.date_fin_lue || null,
+    date_fin_corrigee: lue.date_fin_corrigee || null,
     brief: lue.brief || null,
     brief_complet: lue.brief_complet ?? null,
     mise_en_ligne: lue.mise_en_ligne || null,
@@ -53,6 +55,7 @@ function nouvelleCampagne(lue, maintenant) {
 }
 
 const CHAMPS_SITE = ['titre', 'remuneration', 'budget_total', 'budget_restant', 'pourcentage_utilise', 'date_fin',
+  'date_fin_lue', 'date_fin_corrigee',
   'brief', 'brief_complet', 'plateformes', 'ressources', 'mise_en_ligne', 'seuil_par_video', 'plafond_par_video',
   'statut_site'];
 
