@@ -141,12 +141,26 @@ def etape_recherche(params: dict) -> None:
 
     # 4. Choix des passages — ORDRE DE PRIORITÉ (23/12) : imposé > campagne > TikTok > meilleur détecté > refrain
     dmin, dmax = duree_bornes(params.get("duree"), cfg)
+    court = info["duree"] < dmin + 1
+    if court:
+        # source plus courte que la durée demandée (ex. TikTok de 16 s fourni par une campagne) : on s'adapte
+        # au lieu d'échouer — toute la source, moins 1 s de marge, jamais sous 8 s
+        dmax = round(info["duree"] - 0.5, 1)
+        dmin = round(max(8.0, min(dmin, dmax - 4)), 1)
+        etat["params"]["duree"] = params["duree"] = f"{dmin:g}-{dmax:g}"
+        log(f"Source courte ({info['duree']:.0f} s) : durée adaptée à {dmin:g}–{dmax:g} s")
     choisis = _passage_prioritaire(params, fiche, analyse, audio, dmin, dmax, log)
     if not choisis:
         deja = [(c["debut"], c["fin"]) for c in lire(CLIPS, [])
                 if c.get("artiste") == fiche["cle"] and c.get("titre_son") == params.get("titre") and params.get("titre")]
         choisis = passages.choisir(analyse, mots, int(params.get("nb") or cfg.get("nb_clips", 4)), dmin, dmax,
                                    deja=deja)
+        if not choisis and court and deja:
+            # source courte (un seul passage possible) déjà montée : nouvelle variante sur le même passage,
+            # avec d'autres images (1re image et ressemblance contrôlées au montage)
+            choisis = passages.choisir(analyse, mots, 1, dmin, dmax, deja=[])
+            if choisis:
+                log("Source courte déjà montée : même passage, montage différent (autres extraits, autre 1re image)")
         if choisis and choisis[0].get("source_passage") == "refrain_secours":
             log("Aucun passage fort (drop, montée, énergie, punchlines) : choix sur le refrain, en dernier recours", "alerte")
         if choisis and choisis[0].get("doute"):

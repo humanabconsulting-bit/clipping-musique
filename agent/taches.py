@@ -207,9 +207,14 @@ def besoins_locaux(ctx: Contexte, dossiers=None) -> list[dict]:
     artistes = {a["cle"]: a for a in cfg.get("artistes", []) if a.get("accord") is True}
     assets = agence.releases_assets()
     sons = [n for t in ("sons", "entrees") for n in assets.get(t, [])]
+    crit = agence.regl(cfg)["criteres"]
+    maintenant = datetime.now(timezone.utc)
     out, vus = [], set()
     for c in camp.values():
         if c.get("statut") in ("TERMINEE", "IGNOREE") or (c.get("date_fin") or "9")[:10] < date.today().isoformat():
+            continue
+        # seulement les campagnes rejointes ou qui remplissent TOUS les critères (budget ≥ 100 €, accord…)
+        if agence.evaluer(c, crit, artistes, maintenant)["decision"] not in ("PRODUIRE", "PARTICIPER"):
             continue
         a = agence.trouver_artiste(c, artistes)
         if not a or strategie.type_campagne(c)["type"] in ("interview", "promo", "streamer"):
