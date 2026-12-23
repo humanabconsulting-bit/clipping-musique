@@ -1,4 +1,5 @@
 """Moteur de récupération : connecteurs indépendants, ordre, versions suspectes (sans réseau, noms fictifs)."""
+import unittest
 from pathlib import Path
 
 from musique import recuperation as r
@@ -71,3 +72,29 @@ def test_extrait_jamais_complet():
     assert r.extrait({"duree": 45}, None)
     assert r.extrait({"duree": 150}, 200)
     assert not r.extrait({"duree": 198}, 200)
+
+
+class Deezer(unittest.TestCase):
+    """Identité par l'API publique de Deezer (faux serveur) + pistes autorisées quand rien n'est trouvé."""
+
+    def test_identite_et_solutions(self):
+        from musique import recuperation as r
+
+        class Rep:
+            def __init__(self, d): self.d, self.status_code = d, 200
+            def json(self): return self.d
+
+        class Http:
+            def get(self, url, params=None, timeout=None):
+                if "search" in url:
+                    return Rep({"data": [{"id": 7, "title": "Colombe", "artist": {"name": "ArtisteA"}},
+                                         {"id": 8, "title": "Colombe (Remix)", "artist": {"name": "Autre"}}]})
+                return Rep({"duration": 166, "isrc": "FRXX00000001", "release_date": "2026-12-17", "link": "x",
+                            "contributors": [{"name": "ArtisteA"}, {"name": "InviteB"}]})
+        i = r.identite_deezer("ArtisteA ft InviteB", "Colombe", Http())
+        self.assertTrue(i["sorti"])
+        self.assertEqual((i["duree_s"], i["isrc"], i["invites"]), (166.0, "FRXX00000001", ["InviteB"]))
+        sol = r.solutions(i, campagne_rejointe=False)
+        self.assertIn("rejoindre la campagne", sol[0])
+        self.assertTrue(any("PAYANT" in x for x in sol))
+        self.assertFalse(any("ssstik" in x.lower() or "loader" in x.lower() for x in sol))

@@ -526,13 +526,15 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
                 nom = artistes.get(ev["artiste"], {}).get("nom", ev["artiste"])
                 r = recuperation.rechercher(nom, titre_morceau(campagnes[cid]), ev["artiste"],
                                             liens=liens_campagne(campagnes[cid]), assets=assets,
-                                            dossiers=dossiers, ident=ident or (lambda a, t: {}))
+                                            dossiers=dossiers, ident=ident or (lambda a, t: {}),
+                                            campagne_rejointe=ev.get("decision") == "PRODUIRE")
                 m = strategie.matiere(ev["artiste"], titre_morceau(campagnes[cid]), [], banque or {}, lambda *x: "")
                 vids = len(assets.get(f"banque-{ev['artiste']}", [])) + sum(
                     1 for n in assets.get("entrees", []) if n.lower().startswith(ev["artiste"] + "_")
                     and Path(n).suffix.lower() in {".mp4", ".mov", ".m4v", ".webm"})
                 images = f"images prêtes ({vids} vidéo(s) de l'artiste, {m['images_lifestyle']} lifestyle) : seul le SON manque"
                 ev["recuperation"] = {"statut": r["statut"], "source": r.get("source"), "journal": r["journal"],
+                                      "identite": r.get("identite"), "solutions": r.get("solutions", []),
                                       "blocage": (r.get("blocage") + " " + images) if r.get("blocage") else None}
             except Exception as e:  # noqa: BLE001 — la recherche d'une campagne ne bloque jamais les autres
                 ev["recuperation"] = {"statut": "ERREUR", "blocage": type(e).__name__}
@@ -631,6 +633,8 @@ def resume(res: dict, campagnes: dict) -> str:
             lignes.append(f"  Récupération {campagnes[c].get('titre', c)[:28]} : {r['statut']}"
                           + (f" ({src.get('methode')} {src.get('release', '')})" if src else "")
                           + (f" — {r['blocage']}" if r.get("blocage") else ""))
+            for x in r.get("solutions") or []:
+                lignes.append(f"    → {x}")
     if res["approuvees"]:
         lignes.append("Approuvées sans opposition : " + ", ".join(res["approuvees"]))
     if res["comptes"]:

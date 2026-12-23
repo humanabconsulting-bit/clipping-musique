@@ -231,7 +231,62 @@ def depuis_mac(dossiers, cle: str, artiste: str, titre: str, sonde=sonder, profo
     return sorted(out, key=lambda x: (bool(x["alertes"]), -x["score"], -(x["info"].get("taille") or 0)))
 
 
+def identite_deezer(artiste: str, titre: str, http=None) -> dict:
+    """API publique de Deezer (gratuite, sans clé) : le morceau est-il SORTI ? durée, ISRC, date, invités.
+    Métadonnées seulement : l'extrait de 30 s de Deezer n'est jamais utilisé dans un montage. Ne lève jamais."""
+    try:
+        import requests
+        http = http or requests
+        principal = norm(re.split(r" (?:ft|feat|featuring|x) | & ", norm(artiste))[0])
+        bons = []
+        # 1) artiste + titre ; 2) recherche libre ; 3) titre seul (« Lecrime » chez nous = « Le Crime » chez Deezer : comparé sans espaces)
+        for q in (f'artist:"{principal}" track:"{sans_invites(titre)}"', f"{sans_invites(titre)} {principal}",
+                  sans_invites(titre)):
+            r = http.get("https://api.deezer.com/search", params={"q": q}, timeout=20)
+            if r.status_code != 200:
+                return {"trouve": False, "raison": f"Deezer HTTP {r.status_code}"}
+            bons = [t for t in r.json().get("data", [])
+                    if norm(sans_invites(t.get("title", ""))).replace(" ", "") == norm(sans_invites(titre)).replace(" ", "")
+                    and norm(t.get("artist", {}).get("name", "")).replace(" ", "") == principal.replace(" ", "")]
+            if bons:
+                break
+        if not bons:
+            return {"trouve": False, "raison": "morceau absent de Deezer (pas encore sorti ?)"}
+        t = http.get(f"https://api.deezer.com/track/{bons[0]['id']}", timeout=20).json()
+        return {"trouve": True, "sorti": True, "source": "deezer", "duree_s": float(t.get("duration") or 0) or None,
+                "isrc": t.get("isrc"), "date_sortie": t.get("release_date"), "lien": t.get("link"),
+                "invites": [c.get("name") for c in t.get("contributors", [])][1:]}
+    except Exception as e:  # noqa: BLE001
+        return {"trouve": False, "raison": type(e).__name__}
+
+
 def identite(artiste: str, titre: str, http=None) -> dict:
+    """MusicBrainz, puis Deezer si MusicBrainz échoue (souvent en panne ou en retard sur les sorties)."""
+    mb = identite_musicbrainz(artiste, titre, http)
+    if mb.get("trouve"):
+        return mb
+    dz = identite_deezer(artiste, titre, http)
+    return dz if dz.get("trouve") else {"trouve": False, "raison": f"{mb.get('raison')} ; {dz.get('raison')}"}
+
+
+def solutions(idt: dict, campagne_rejointe: bool | None) -> list[str]:
+    """Pistes AUTORISÉES restantes quand aucun fichier n'a été trouvé, de la plus simple à la plus coûteuse."""
+    out = []
+    if campagne_rejointe is False:
+        out.append("rejoindre la campagne : 2424 donne souvent le son officiel dans les ressources (accord requis)")
+    if idt.get("sorti"):
+        out.append(f"morceau sorti le {idt.get('date_sortie', '?')} ({idt.get('duree_s') or '?'} s, ISRC "
+                   f"{idt.get('isrc') or '?'}) : le demander au label ou à l'artiste (accord déjà donné)")
+        out.append("l'acheter en téléchargement (~1,29 €, iTunes / Qobuz / Amazon) : PAYANT, accord du propriétaire requis")
+        out.append("vidéo TikTok OFFICIELLE de l'artiste : bouton « Enregistrer » de l'appli TikTok s'il est permis, "
+                   "puis déposer le fichier dans a-importer/<artiste>")
+    else:
+        out.append("pas encore trouvé en streaming : attendre la sortie ou une ressource de la campagne")
+    out.append("dépôt direct du fichier dans ~/ClippingMusique/a-importer/<artiste> (repris tout seul par l'agent)")
+    return out
+
+
+def identite_musicbrainz(artiste: str, titre: str, http=None) -> dict:
     """MusicBrainz : durée officielle et ISRC (gratuit, sans clé). Ne lève jamais."""
     try:
         import requests
@@ -255,7 +310,8 @@ def identite(artiste: str, titre: str, http=None) -> dict:
 
 # ------------------------------------------------------------------------------------------ moteur
 def rechercher(artiste: str, titre: str, cle: str, *, liens: list[str] = (), assets: dict | None = None,
-               dossiers=None, chercher_public=None, ident=None, sonde=sonder) -> dict:
+               dossiers=None, chercher_public=None, ident=None, sonde=sonder,
+               campagne_rejointe: bool | None = None) -> dict:
     """Essaie toutes les méthodes dans l'ordre et rend le meilleur candidat + le journal de chaque méthode."""
     journal, candidats = [], []
 
@@ -293,7 +349,8 @@ def rechercher(artiste: str, titre: str, cle: str, *, liens: list[str] = (), ass
         res.update(statut="BLOQUE", blocage=(
             f"Aucun fichier exploitable pour « {titre} » ({artiste}) : il faut le son ou le clip officiel "
             "(artiste, label, ou dépôt dans « a-importer »)."
-            + (f" Version suspecte écartée : {', '.join(candidats[0]['alertes'])}." if candidats else "")))
+            + (f" Version suspecte écartée : {', '.join(candidats[0]['alertes'])}." if candidats else "")),
+            solutions=solutions(res["identite"], campagne_rejointe))
     return res
 
 
@@ -312,8 +369,12 @@ def main(argv=None) -> int:
         i = c.get("info", {})
         print("  ", c["methode"], c.get("nature", ""), f"{i.get('largeur')}x{i.get('hauteur')}" if i else "",
               f"{round(i.get('duree', 0))} s" if i else "", ", ".join(c.get("alertes", [])))
+    if res["identite"].get("trouve"):
+        print("IDENTITÉ :", {k: v for k, v in res["identite"].items() if k != "trouve"})
     if res["statut"] == "BLOQUE":
         print("BLOCAGE :", res["blocage"])
+        for x in res["solutions"]:
+            print("  →", x)
     return 0 if res["statut"] == "TROUVE" else 2
 
 
