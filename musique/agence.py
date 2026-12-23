@@ -43,6 +43,7 @@ DEFAUT = {
     "campagnes_en_pause": [],          # identifiants de campagnes en pause
     "comptes_en_pause": [],            # noms de comptes TikTok en pause
     "participation_auto": False,       # rejoindre seul les campagnes qui remplissent TOUS les critères
+    "participation_max_par_jour": 2,   # nouvelles campagnes rejointes seules, au plus, par jour
     "production_auto": False,          # lancer seul les montages de la file
     "validation_par_exception": {"actif": False, "delai_opposition_heures": 2},
     "variantes_initiales": 4,          # 3 à 4 au départ (3 si peu de matière ou petit budget)
@@ -506,9 +507,16 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
             res[cle].append(cid)
     # participation automatique (autorisation prédéfinie du propriétaire = la règle, notée dans la fiche)
     if actif and vrai(a["participation_auto"]) and not vrai(a["pause"]):
-        for cid in res["participer"]:
+        jour = maintenant_utc.date().isoformat()
+        deja = sum(1 for c in campagnes.values() if (c.get("autorisation_participation") or {}).get("mode")
+                   == "autorisation_predefinie" and str(c["autorisation_participation"].get("le", ""))[:10] == jour)
+        for cid in sorted(res["participer"], key=lambda k: -(evals[k].get("priorite") or 0)):
             c = campagnes[cid]
+            if deja >= int(a.get("participation_max_par_jour", 2)):
+                evals[cid].setdefault("motifs", []).append("limite de participations du jour atteinte : demain")
+                continue
             if c.get("statut") in ("DECOUVERTE", "ANALYSEE", "ELIGIBLE") and cid not in a["campagnes_en_pause"]:
+                deja += 1
                 c["autorisation_participation"] = {"par": "proprietaire", "le": maintenant_utc.isoformat(timespec="seconds"),
                                                    "mode": "autorisation_predefinie", "motifs": evals[cid]["motifs"]}
                 c.setdefault("historique", []).append({"de": c["statut"], "vers": "EN_ATTENTE_PARTICIPATION",

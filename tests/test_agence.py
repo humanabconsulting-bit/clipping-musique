@@ -206,6 +206,15 @@ class Cycle(unittest.TestCase):
         agence.cycle(cfg(actif=True), camps, [], {}, {}, [], MAINTENANT, ecrire=True)
         self.assertEqual(camps["n"]["statut"], "DECOUVERTE")
 
+    def test_participation_auto_limite_par_jour(self):
+        camps = {k: campagne(f"ARTISTEA - TITRE{k}", "ArtisteA", budget_restant=200 + i * 100)
+                 for i, k in enumerate("abc")}
+        agence.cycle(cfg(actif=True, participation_auto=True, participation_max_par_jour=2), camps, [], {}, {}, [],
+                     MAINTENANT, ecrire=True)
+        statuts = {k: c["statut"] for k, c in camps.items()}
+        self.assertEqual(sorted(statuts.values()).count("EN_ATTENTE_PARTICIPATION"), 2)
+        self.assertEqual(statuts["a"], "DECOUVERTE", "la moins prioritaire attend le lendemain")
+
     def test_campagne_illisible_ne_bloque_pas(self):
         camps = {"casse": {"titre": None, "remuneration": "n'importe quoi", "date_fin": 12},
                  "ok": campagne("ARTISTEA - MINUIT", "ArtisteA", statut="REJOINTE")}
