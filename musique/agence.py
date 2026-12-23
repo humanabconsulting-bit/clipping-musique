@@ -35,7 +35,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import controles, sources
+from . import controles, recuperation, sources, strategie
 
 DEFAUT = {
     "actif": False,                    # le chef d'agence écrit ses décisions
@@ -290,7 +290,7 @@ def etat_clip(c: dict, decisions: dict) -> str:
 
 
 def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en_cours: dict, a: dict,
-            sons: list[str]) -> list[dict]:
+            sons: list[str], banque: dict | None = None, stats_titres: dict | None = None) -> list[dict]:
     """Montages à lancer, par ordre de priorité. Une campagne sans son disponible est signalée et les autres
     continuent. `en_cours` : montages lancés et pas encore arrivés (clé = campagne)."""
     jobs = []
@@ -299,7 +299,33 @@ def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en
             continue
         c = campagnes[cid]
         cle, titre = ev["artiste"], titre_morceau(c)
+        typ = strategie.type_campagne(c)
+        ev["type"] = typ["type"]
+        if typ["type"] in ("album", "ep", "mixtape") and cid not in en_cours:
+            # projet complet : plusieurs morceaux, volume adapté au budget / aux jours / aux performances
+            faits = {}
+            for x in clips:
+                if x.get("artiste") == cle:
+                    k = strategie.norm(re.split(r"[(\[]| feat| ft", x.get("titre_son") or "", flags=re.I)[0])
+                    faits[k] = faits.get(k, 0) + 1
+            pl = strategie.plan(c, cle, sons, banque or {}, faits, date.today(), trouver_son,
+                                stats=(stats_titres or {}).get(cle))
+            ev["morceaux"] = [m["titre"] for m in pl["morceaux"]]
+            for m in pl["a_faire"]:
+                if not m["matiere"]["pret"]:
+                    ev.setdefault("motifs", []).append(f"« {m['titre']} » : {' et '.join(m['matiere']['manque'])} manquant(s)")
+                    continue
+                d = len(clips_campagne(clips, cle, m["titre"]))
+                jobs.append({"campagne": cid, "artiste": cle, "titre": m["titre"], "source": m["matiere"]["son"],
+                             "nb": m["nb"], "contraintes": ev.get("contraintes", []), "deja": d,
+                             "options": options_variantes(d, ev.get("contraintes", []))})
+            continue
         source = trouver_son(sons, cle, titre)
+        if not source and typ["type"] in ("interview", "promo", "streamer"):
+            # la matière est la VIDÉO elle-même (émission, interview, live) : pas de morceau à chercher
+            ev.setdefault("motifs", []).append("vidéo de l'émission / de l'artiste absente de nos banques")
+            ev["bloque"] = "vidéo manquante (brief à lire)" if not c.get("brief") else "vidéo manquante"
+            continue
         if not source:
             ev.setdefault("motifs", []).append("son du morceau introuvable dans « sons » : récupération en attente")
             ev["bloque"] = "son manquant"
@@ -457,7 +483,7 @@ def approuver_par_exception(clips: list[dict], decisions: dict, cfg: dict, maint
 # ------------------------------------------------------------------------------------------ passage complet
 def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: dict, sons: list[str],
           maintenant_utc: datetime, *, ecrire: bool = False, lancer_montage=None, stats=None, reg=None,
-          chercher=None) -> dict:
+          chercher=None, assets=None, banque=None, dossiers=None, ident=None, stats_titres=None) -> dict:
     """Un passage. Avec ecrire=False : calcule seulement (simulation). Retourne un résumé ; met à jour `etat`,
     `campagnes` (participations autorisées) et `decisions` seulement si ecrire=True et l'agence est active."""
     a = regl(cfg)
@@ -492,9 +518,24 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
     # production
     en_cours = {k: v for k, v in (etat.get("en_cours") or {}).items()
                 if maintenant_utc - datetime.fromisoformat(v["lance_le"]) < timedelta(hours=3)}
-    jobs = besoins(evals, campagnes, clips, decisions, en_cours, a, sons)
+    jobs = besoins(evals, campagnes, clips, decisions, en_cours, a, sons, banque, stats_titres)
     res["montages"] = jobs
-    for cid, ev in evals.items():          # campagne en attente de matière : d'où viendra-t-elle ? (rien téléchargé ici)
+    for cid, ev in evals.items():          # son manquant : le moteur de récupération cherche partout (rien téléchargé ici)
+        if ev.get("bloque") == "son manquant" and assets is not None:
+            try:
+                nom = artistes.get(ev["artiste"], {}).get("nom", ev["artiste"])
+                r = recuperation.rechercher(nom, titre_morceau(campagnes[cid]), ev["artiste"],
+                                            liens=liens_campagne(campagnes[cid]), assets=assets,
+                                            dossiers=dossiers, ident=ident or (lambda a, t: {}))
+                m = strategie.matiere(ev["artiste"], titre_morceau(campagnes[cid]), [], banque or {}, lambda *x: "")
+                vids = len(assets.get(f"banque-{ev['artiste']}", [])) + sum(
+                    1 for n in assets.get("entrees", []) if n.lower().startswith(ev["artiste"] + "_")
+                    and Path(n).suffix.lower() in {".mp4", ".mov", ".m4v", ".webm"})
+                images = f"images prêtes ({vids} vidéo(s) de l'artiste, {m['images_lifestyle']} lifestyle) : seul le SON manque"
+                ev["recuperation"] = {"statut": r["statut"], "source": r.get("source"), "journal": r["journal"],
+                                      "blocage": (r.get("blocage") + " " + images) if r.get("blocage") else None}
+            except Exception as e:  # noqa: BLE001 — la recherche d'une campagne ne bloque jamais les autres
+                ev["recuperation"] = {"statut": "ERREUR", "blocage": type(e).__name__}
         if ev.get("bloque") == "son manquant" and chercher is not None:   # recherche seulement si on la donne
             try:
                 ev["source_plan"] = sources.plan(reg or {"medias": {}}, artistes[ev["artiste"]]["nom"],
@@ -545,6 +586,19 @@ def lancer_montage_cloud(job: dict) -> None:
                    env=os.environ | ({"GH_TOKEN": os.environ["GH_TOKEN_ACTIONS"]} if os.environ.get("GH_TOKEN_ACTIONS") else {}))
 
 
+def releases_assets() -> dict[str, list[str]]:
+    """{release: [noms]} de toutes les Releases privées (lecture seule, une requête par release)."""
+    r = subprocess.run(["gh", "api", "repos/humanabconsulting-bit/clipping-musique-donnees/releases", "--paginate",
+                        "--jq", ".[] | [.tag_name, ([.assets[].name] | join(\"\\t\"))] | join(\"\\n\")"],
+                       capture_output=True, text=True, timeout=120)
+    res = {}
+    if r.returncode == 0:
+        lignes = r.stdout.split("\n")
+        for i in range(0, len(lignes) - 1, 2):
+            res[lignes[i]] = [n for n in lignes[i + 1].split("\t") if n]
+    return res
+
+
 def sons_disponibles() -> list[str]:
     """Noms des fichiers audio / vidéo des Releases « sons » puis « entrees » (lecture seule)."""
     noms = []
@@ -567,6 +621,16 @@ def resume(res: dict, campagnes: dict) -> str:
     bloquees = [f"{campagnes[c].get('titre', c)[:28]} ({e['bloque']})" for c, e in res["evaluations"].items() if e.get("bloque")]
     if bloquees:
         lignes.append("En attente de matière : " + ", ".join(bloquees))
+    for c, e in res["evaluations"].items():
+        if e.get("type") and e.get("decision") == "PRODUIRE":
+            lignes.append(f"  {campagnes[c].get('titre', c)[:28]} : type {e['type']}"
+                          + (f", morceaux {', '.join(e['morceaux'][:6])}" if e.get("morceaux") else ""))
+        r = e.get("recuperation")
+        if r:
+            src = r.get("source") or {}
+            lignes.append(f"  Récupération {campagnes[c].get('titre', c)[:28]} : {r['statut']}"
+                          + (f" ({src.get('methode')} {src.get('release', '')})" if src else "")
+                          + (f" — {r['blocage']}" if r.get("blocage") else ""))
     if res["approuvees"]:
         lignes.append("Approuvées sans opposition : " + ", ".join(res["approuvees"]))
     if res["comptes"]:
@@ -597,14 +661,24 @@ def main(argv=None) -> int:
         print(f"{n} vidéo(s) notée(s) comme notifiées")
         return 0
     reg = lire(DATA / "medias.json", {"medias": {}})
-    res = cycle(cfg, camp_fichier["campagnes"], clips, decisions, etat, sons_disponibles(), now, ecrire=a.ecrire,
-                lancer_montage=lancer_montage_cloud, reg=reg, chercher=sources.chercher)
+    assets = releases_assets()
+    sons = [n for t in ("sons", "entrees") for n in assets.get(t, [])
+            if Path(n).suffix.lower() in {".mp3", ".wav", ".m4a", ".flac", ".aac", ".mp4", ".mov", ".m4v", ".webm"}] \
+        if assets else sons_disponibles()
+    res = cycle(cfg, camp_fichier["campagnes"], clips, decisions, etat, sons, now, ecrire=a.ecrire,
+                lancer_montage=lancer_montage_cloud, reg=reg, chercher=sources.chercher, assets=assets,
+                banque=lire(DATA / "banque.json", {}), ident=recuperation.identite)
     print(("ÉCRITURE" if a.ecrire and vrai(regl(cfg)["actif"]) else "SIMULATION (rien écrit, rien lancé)"))
     if a.discret:
         print({k: len(v) for k, v in res.items() if isinstance(v, (list, dict)) and k != "evaluations"})
     else:
         print(resume(res, camp_fichier["campagnes"]))
     if a.ecrire and vrai(regl(cfg)["actif"]):
+        try:                                   # catalogue par artiste à jour (rapide, sans téléchargement)
+            from . import catalogue
+            catalogue.main(["construire"])
+        except Exception as e:  # noqa: BLE001
+            print("catalogue non reconstruit :", type(e).__name__)
         ecrire(fc, camp_fichier)
         ecrire(DECISIONS, decisions)
         ecrire(DATA / "agence.json", etat)
