@@ -200,6 +200,8 @@ def indexer(banque: str | None = None, dossier: Path | None = None) -> dict:
             try:
                 chemin = f or chemin_local(b, nom)
                 fiche.update(analyser(chemin))
+                from . import semantique  # étape 5 : ce que MONTRE la vidéo (rien si OpenCLIP absent)
+                fiche.update(semantique.analyser(chemin))
             except Exception as e:
                 print(f"✘ {nom} : analyse impossible ({e})")
                 continue
@@ -210,6 +212,7 @@ def indexer(banque: str | None = None, dossier: Path | None = None) -> dict:
             deja[nom] = fiche
             print(f"✔ {nom} : {fiche['duree']} s, {fiche['orientation']}, lum {fiche['luminosite']}, "
                   f"mouvement {fiche['mouvement']}, visage {fiche['centre_visage']}, tags {fiche['tags']}"
+                  + (f", vu : {fiche['tags_auto']}" if fiche.get("tags_auto") else "")
                   + (f", react de {fiche['streamer']} sur {fiche['artiste']}" if fiche.get("streamer") else ""))
         # vidéos retirées de la Release : retirées de l'index
         if not dossier:
@@ -243,7 +246,8 @@ def nettoyer(banque: str, minimum: int) -> None:
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
-    p.add_argument("action", choices=["indexer", "liste", "nettoyer"])
+    p.add_argument("action", choices=["indexer", "liste", "nettoyer", "voir"],
+                   help="voir : ajoute ce que MONTRE chaque vidéo déjà indexée (OpenCLIP, étape 5)")
     p.add_argument("--sous", type=int, default=720, help="nettoyer : supprime les vidéos sous cette qualité (px)")
     p.add_argument("--banque", default="")
     p.add_argument("--dossier", type=Path)
@@ -252,6 +256,16 @@ if __name__ == "__main__":
         if not a.banque:
             raise SystemExit("--banque obligatoire pour nettoyer")
         nettoyer(a.banque, a.sous)
+    elif a.action == "voir":
+        from . import semantique
+        idx = lire_index()
+        if a.banque:
+            idx = {a.banque: idx.get(a.banque, {})}
+        n = semantique.completer_index(idx, a.dossier)
+        tout = lire_index()
+        tout.update(idx)
+        ecrire(BANQUE, tout)
+        print(f"{n} vidéo(s) regardée(s)")
     elif a.action == "liste":
         print(json.dumps({b: sorted(v) for b, v in lire_index().items()}, ensure_ascii=False, indent=1))
     else:

@@ -12,3 +12,5 @@ opencv-python-headless>=4.8,<5
 nudenet>=3.4           # contrôle nudité
 # Option (lent, ~1 Go) : séparation de la voix, activée par le réglage separer_voix
 # demucs>=4.0
+# Option (étape 5, ~1 Go avec torch) : banque intelligente, ce que MONTRE chaque vidéo (python -m musique.banque voir)
+# open_clip_torch>=2.24

@@ -105,7 +105,7 @@ def plans_banque(cle_artiste: str, sources: list[str], tags: list[str] | None = 
                 continue
             if t == "reacts" and f.get("artiste") != cle:  # jamais le react d'un autre artiste
                 continue
-            if tags and not set(x.lower() for x in tags) & set(f.get("tags", [])):
+            if tags and not set(x.lower() for x in tags) & set(f.get("tags", []) + f.get("tags_auto", [])):
                 continue
             p = dict(f, nom=nom, banque=banque, origine=t)
             if t == "reacts" and f.get("streamer"):
@@ -188,6 +188,19 @@ def chemin_plan(p: dict) -> Path:
 FAVORIS: list = []  # mis à jour par run.py depuis `lifestyle_favoris`
 
 
+def moment_voulu(p: dict, voulus: set, d: float, pris: list) -> float | None:
+    """Départ (s) pour que le plan de durée d soit centré sur un instant qui montre une ambiance voulue
+    (index `moments` d'OpenCLIP), sans reprendre un moment déjà utilisé ; None s'il n'y en a pas."""
+    from . import variantes
+    for t, tags in p.get("moments") or []:
+        if not voulus & set(tags):
+            continue
+        dep = min(max(t - d / 2, 0.0), max(p["duree"] - d, 0.0))
+        if not variantes.chevauche(pris, dep, d):
+            return round(dep, 2)
+    return None
+
+
 def choisir_plans(plans: list[dict], coupes: list[tuple[float, float, float]], graine: str,
                   paroles: list[dict] | None = None, themes: dict | None = None,
                   recents: dict | None = None, ouvertures_interdites: dict | None = None) -> list[dict]:
@@ -233,6 +246,8 @@ def choisir_plans(plans: list[dict], coupes: list[tuple[float, float, float]], g
                 s += 0.2  # pas de perte en recadrant
             if voulus and voulus & set(p.get("tags", [])):
                 s += 2.0  # colle aux paroles : passe devant les critères de mouvement / couleur
+            elif voulus and voulus & set(p.get("tags_auto", [])):
+                s += 1.8  # ÉTAPE 5 : la vidéo MONTRE ce que disent les paroles (vu par OpenCLIP), même sans le nom
             # mélange : on alterne les sources (ex. lifestyle ↔ clip de l'artiste) quand il y en a plusieurs
             if choix and len(sources) > 1:
                 s += 0.8 if p.get("origine") != choix[-1]["origine"] else 0.0
@@ -243,6 +258,9 @@ def choisir_plans(plans: list[dict], coupes: list[tuple[float, float, float]], g
         marge = max(p["duree"] - d, 0)
         # moments différents du même plan : on avance dans la vidéo à chaque réutilisation
         depart = (marge * ((n * 0.37 + rng.random() * 0.2) % 1.0)) if marge > 0 else 0.0
+        # ÉTAPE 5 : on se place sur le MOMENT de la vidéo qui montre ce que disent les paroles (s'il est libre)
+        cible = moment_voulu(p, voulus, d, fenetres.get(p["nom"], [])) if voulus else None
+        depart = cible if cible is not None else depart
         libre = variantes.depart_libre(p["duree"], d, fenetres.get(p["nom"], []), depart)
         depart = libre if libre is not None else depart
         fenetres.setdefault(p["nom"], []).append((depart, depart + d))
