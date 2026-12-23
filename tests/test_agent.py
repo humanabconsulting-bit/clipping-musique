@@ -246,3 +246,31 @@ class SynchroSansGit(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FichiersDuMac(Agent):
+    """Morceau sans son, mais clip déjà sur le Mac : copié (original intact), son extrait et rangé dans « sons »."""
+
+    def test_clip_local_devient_son(self):
+        from musique import agence
+        (self.d / "donnees" / "config").mkdir(parents=True)
+        (self.d / "donnees" / "config" / "reglages.json").write_text(json.dumps(
+            {"artistes": [{"cle": "artistea", "nom": "ArtisteA", "accord": True}]}))
+        (self.d / "donnees" / "data" / "campagnes.json").write_text(json.dumps({"campagnes": {"c1": {
+            "titre": "ARTISTEA - COLOMBE", "statut": "REJOINTE", "date_fin": "2099-01-01"}}}))
+        clip = self.d / "Telechargements" / "ArtisteA - Colombe (Clip Officiel).mp4"
+        clip.parent.mkdir(parents=True)
+        subprocess.run(["ffmpeg", "-nostdin", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=1080x1920:r=5:d=80",
+                        "-f", "lavfi", "-i", "sine=r=44100:d=80", "-c:v", "libx264", "-preset", "ultrafast",
+                        "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(clip)], check=True)
+        avant = agence.releases_assets
+        agence.releases_assets = lambda: {"sons": []}
+        try:
+            besoins = taches.besoins_locaux(self.ctx, dossiers=[self.d / "Telechargements"])
+        finally:
+            agence.releases_assets = avant
+        self.assertEqual([(b["artiste"], b["titre"]) for b in besoins], [("artistea", "COLOMBE")])
+        r = taches.local(self.ctx, besoins[0])
+        self.assertTrue(clip.exists())                                    # l'original n'a pas bougé
+        self.assertIn("QUALITE_VERIFIEE", r["statuts"])
+        self.assertTrue((self.releases / "sons").exists())                # son tiré du clip et rangé

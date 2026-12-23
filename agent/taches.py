@@ -184,8 +184,80 @@ def synchroniser(ctx: Contexte, p: dict) -> dict:
             if e["action"] == "A_RECUPERER" and res["ressources"] < ctx.cfg.get("max_par_synchro", 5):
                 if ctx.base.ajouter("ressource", f"ressource:{e['cle']}:{datetime.now(timezone.utc):%Y%m%d%H}", e):
                     res["ressources"] += 1
+    if ctx.cfg.get("chercher_sur_mac"):
+        try:
+            for e in besoins_locaux(ctx):
+                if res.setdefault("locaux", 0) < ctx.cfg.get("max_par_synchro", 5) and \
+                        ctx.base.ajouter("local", f"local:{e['artiste']}:{e['titre']}:{empreinte_fichier(Path(e['chemin']))}", e):
+                    res["locaux"] += 1
+        except Exception as e:  # noqa: BLE001 — la recherche locale ne bloque jamais la synchro
+            ctx.base.noter(f"synchro : recherche sur le Mac impossible ({type(e).__name__})", "alerte")
     ctx.base.ecrire_etat("derniere_synchro", datetime.now(timezone.utc).isoformat(timespec="seconds"))
     return res
+
+
+def besoins_locaux(ctx: Contexte, dossiers=None) -> list[dict]:
+    """Morceaux des campagnes actives dont on n'a PAS le son, mais dont un fichier existe déjà sur le Mac
+    (clip ou son téléchargé avant) : on le copie (l'original ne bouge pas), le moteur en tire le son."""
+    from datetime import date
+
+    from musique import agence, recuperation, strategie
+    camp = json.loads((ctx.donnees / "data" / "campagnes.json").read_text(encoding="utf-8"))["campagnes"]
+    cfg = json.loads((ctx.donnees / "config" / "reglages.json").read_text(encoding="utf-8"))
+    artistes = {a["cle"]: a for a in cfg.get("artistes", []) if a.get("accord") is True}
+    assets = agence.releases_assets()
+    sons = [n for t in ("sons", "entrees") for n in assets.get(t, [])]
+    out, vus = [], set()
+    for c in camp.values():
+        if c.get("statut") in ("TERMINEE", "IGNOREE") or (c.get("date_fin") or "9")[:10] < date.today().isoformat():
+            continue
+        a = agence.trouver_artiste(c, artistes)
+        if not a:
+            continue
+        for m in strategie.morceaux(c, a["cle"], sons)[:6]:
+            if agence.trouver_son(sons, a["cle"], m["titre"]) or (a["cle"], m["titre"]) in vus:
+                continue
+            vus.add((a["cle"], m["titre"]))
+            trouves = recuperation.depuis_mac(dossiers or recuperation.DOSSIERS_MAC, a["cle"], a.get("nom", a["cle"]),
+                                              m["titre"])
+            bons = [x for x in trouves if not x["alertes"] and not recuperation.extrait(x["info"], None)]
+            if bons:
+                out.append({"chemin": bons[0]["chemin"], "artiste": a["cle"], "titre": m["titre"],
+                            "campagne": c.get("titre", "")})
+    return out
+
+
+def local(ctx: Contexte, p: dict) -> dict:
+    """Fichier déjà présent sur le Mac pour un morceau qui manque : copie contrôlée, son extrait, rangé."""
+    f = Path(p["chemin"])
+    if not f.exists():
+        raise RuntimeError("SOURCE_MANQUANTE : fichier déplacé ou supprimé sur le Mac")
+    nom = f"{p['artiste']}_{re.sub(r'[^a-z0-9]+', '-', strategie_norm(p['titre'])).strip('-')}{f.suffix.lower()}"
+    if not ctx.reel:
+        return {"simulation": f"copierait {f.name} → {nom} et en tirerait le son"}
+    from musique import acquisition, medias
+    reg = medias.charger(ctx.medias)
+
+    def copier(_source, dossier: Path) -> list[Path]:
+        cible = dossier / nom
+        shutil.copy2(f, cible)                                 # l'original reste où il est
+        return [cible]
+
+    res = acquisition.acquerir(f"local:{p['artiste']}/{f.name}", artiste=p["artiste"], titre=p["titre"],
+                               type_media="audio" if f.suffix.lower() in medias.EXT_AUDIO else "clip_officiel",
+                               origine="mac-local",
+                               autorisation="fichier déjà présent sur le Mac du propriétaire (artiste avec accord)",
+                               reg=reg, telecharger=copier, ranger=ctx.ranger or ctx.ranger_release,
+                               apres=ctx.apres(ctx.ranger or ctx.ranger_release))
+    medias.sauver(reg, ctx.medias)
+    if not any(x["statut"] in ("QUALITE_VERIFIEE", "DEJA_LA") for x in res):
+        raise RuntimeError(f"{res[0]['statut']} : {res[0].get('message', '')[:150]}")
+    return _apres_acquisition(ctx, res, f"fichier du Mac {p['artiste']} {p['titre']}")
+
+
+def strategie_norm(t: str) -> str:
+    from musique import strategie
+    return strategie.norm(t)
 
 
 def _apres_acquisition(ctx: Contexte, res: list[dict], message: str) -> dict:
@@ -279,7 +351,7 @@ def salle(ctx: Contexte, p: dict) -> dict:
     return {"message": f"{p['code']} prête : à afficher dans la salle à la prochaine synchro (Claude)"}
 
 
-GESTIONNAIRES = {"synchroniser": synchroniser, "importer": importer, "ressource": ressource,
+GESTIONNAIRES = {"synchroniser": synchroniser, "importer": importer, "local": local, "ressource": ressource,
                  "indexer": indexer, "monter": monter, "salle": salle}
 DEFINITIFS = ("LIEN_EXPIRE", "SOURCE_MANQUANTE")
 

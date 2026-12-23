@@ -661,13 +661,17 @@ def main(argv=None) -> int:
         print(f"{n} vidéo(s) notée(s) comme notifiées")
         return 0
     reg = lire(DATA / "medias.json", {"medias": {}})
+    from . import performances
+    perf = performances.calculer(clips, decisions, lire(DATA / "stats_2424.json", {}),
+                                 lire(DATA / "publications_2424.json", {}), camp_fichier["campagnes"])
     assets = releases_assets()
     sons = [n for t in ("sons", "entrees") for n in assets.get(t, [])
             if Path(n).suffix.lower() in {".mp3", ".wav", ".m4a", ".flac", ".aac", ".mp4", ".mov", ".m4v", ".webm"}] \
         if assets else sons_disponibles()
     res = cycle(cfg, camp_fichier["campagnes"], clips, decisions, etat, sons, now, ecrire=a.ecrire,
                 lancer_montage=lancer_montage_cloud, reg=reg, chercher=sources.chercher, assets=assets,
-                banque=lire(DATA / "banque.json", {}), ident=recuperation.identite)
+                banque=lire(DATA / "banque.json", {}), ident=recuperation.identite,
+                stats_titres=perf.get("stats_titres"))
     print(("ÉCRITURE" if a.ecrire and vrai(regl(cfg)["actif"]) else "SIMULATION (rien écrit, rien lancé)"))
     if a.discret:
         print({k: len(v) for k, v in res.items() if isinstance(v, (list, dict)) and k != "evaluations"})
@@ -679,6 +683,7 @@ def main(argv=None) -> int:
             catalogue.main(["construire"])
         except Exception as e:  # noqa: BLE001
             print("catalogue non reconstruit :", type(e).__name__)
+        ecrire(DATA / "performances.json", perf)
         ecrire(fc, camp_fichier)
         ecrire(DECISIONS, decisions)
         ecrire(DATA / "agence.json", etat)
