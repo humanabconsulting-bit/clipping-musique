@@ -33,6 +33,37 @@ def _lisser(x: np.ndarray, n: int) -> np.ndarray:
     return np.convolve(x, np.ones(n) / n, mode="same")
 
 
+# Drops (étape 7, 23/12) : l'ancien calcul marquait des plateaux entiers (30 à 80 temps « drop » par morceau).
+# Un drop = un VRAI changement de section : les 16 temps d'après nettement plus forts que les 16 d'avant,
+# un seul instant par montée (le plus fort), au moins 16 temps entre deux drops, calé sur un 1er temps de mesure.
+DROP_FENETRE = 16
+DROP_MONTEE_MIN = 0.12    # hausse minimale de la force (énergie + basses, 0–1) pour parler de drop
+DROP_MONTEE_PLEINE = 0.35  # hausse qui donne un drop « plein » (1,0)
+
+
+def detecter_drops(force: np.ndarray, phase: int = 0) -> np.ndarray:
+    """Une valeur par temps : 0 partout sauf aux drops (0–1 selon la hauteur de la montée)."""
+    force = np.asarray(force, dtype=float)
+    n, w = len(force), DROP_FENETRE
+    hausse = np.zeros(n)
+    for i in range(w // 2, n - w // 4):
+        avant = force[max(0, i - w):i].mean()
+        apres = force[i:i + w].mean()
+        hausse[i] = (apres - avant) * (1.0 if avant < 0.55 else 0.7)
+    drop = np.zeros(n)
+    pris: list[int] = []
+    for i in np.argsort(-hausse):
+        if hausse[i] < DROP_MONTEE_MIN:
+            break
+        # recalé sur le 1er temps de mesure le plus proche (les sections changent sur un 1er temps)
+        j = int(min(range(max(0, i - 2), min(n, i + 3)), key=lambda k: (abs(k - i) if (k - phase) % 4 == 0 else 99)))
+        if any(abs(j - k) < w for k in pris):
+            continue
+        pris.append(j)
+        drop[j] = min(1.0, float(hausse[i]) / DROP_MONTEE_PLEINE)
+    return drop
+
+
 def analyser(audio: Path) -> dict:
     import librosa
     from scipy.ndimage import median_filter
@@ -88,13 +119,7 @@ def analyser(audio: Path) -> dict:
     rep = _lisser(_norm(rep), 8)
 
     e_n, b_n = _norm(e_b), _norm(b_b)
-    # Drop : énergie (et basses) des 8 temps suivants nettement plus forte que des 8 précédents
-    drop = np.zeros(n)
-    force = 0.6 * e_n + 0.4 * b_n
-    for i in range(8, n - 4):
-        avant, apres = force[max(0, i - 8):i].mean(), force[i:i + 8].mean()
-        drop[i] = max(0.0, apres - avant) * (1.0 if avant < 0.55 else 0.6)
-    drop = _norm(drop) if drop.max() > 0.15 else drop
+    drop = detecter_drops(0.6 * e_n + 0.4 * b_n, phase)
 
     # toutes les séries ont exactement une valeur par temps (morceaux très courts : complétées)
     nb = len(temps_beats)

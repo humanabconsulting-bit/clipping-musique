@@ -15,6 +15,12 @@ from .analyse_audio import mesures
 from .montage import HAUTEUR, IPS, LARGEUR, executer
 
 
+DROP_COUPE = 0.35        # force minimale d'un drop pour imposer une coupe dessus
+ENERGIE_RAFALE = 0.6     # énergie minimale juste après le drop pour couper en demi-mesures
+RAFALE_MESURES = 2       # durée de la rafale (en mesures)
+RAFALE_MIN = 0.75        # jamais un plan de moins de 0,75 s (illisible)
+
+
 def coupes(analyse: dict, debut: float, fin: float, pas_max: int = 2) -> list[tuple[float, float, float]]:
     """Segments (debut, fin, energie) RELATIFS au passage, calés sur les mesures."""
     bornes = [t for t in mesures(analyse) if debut - 0.05 <= t <= fin + 0.05]
@@ -30,17 +36,43 @@ def coupes(analyse: dict, debut: float, fin: float, pas_max: int = 2) -> list[tu
         v = [ener[i] for i, t in enumerate(beats) if a <= t < b]
         return float(np.mean(v)) if v else 0.5
 
+    # ÉTAPE 7 (23/12) : rythme avancé
+    # - une coupe tombe TOUJOURS pile sur un drop (jamais un plan qui « enjambe » le drop) ;
+    # - juste après un drop fort, si ça tape : plans d'une demi-mesure pendant 2 mesures (l'explosion), puis normal.
+    d = analyse.get("drop") or []
+    drops = sorted(beats[k] for k, x in enumerate(d) if x >= DROP_COUPE and debut - 0.1 < beats[k] < fin - 1.0)
+
+    def sur_drop(t):
+        return any(abs(t - x) < 0.08 for x in drops)
+
     segs = []
     i = 0
     while i < len(bornes) - 1:
         e = energie(bornes[i], bornes[min(i + 1, len(bornes) - 1)])
+        if sur_drop(bornes[i]) and e >= ENERGIE_RAFALE:
+            # demi-mesures (2 temps) pendant RAFALE_MESURES mesures, si chaque plan dure au moins RAFALE_MIN s
+            fin_rafale = bornes[min(i + RAFALE_MESURES, len(bornes) - 1)]
+            tps = [t for t in beats if bornes[i] - 0.05 <= t < fin_rafale - 0.05][::2] + [fin_rafale]
+            if len(tps) > 2 and min(y - x for x, y in zip(tps, tps[1:])) >= RAFALE_MIN:
+                for x, y in zip(tps, tps[1:]):
+                    segs.append((round(x - debut, 3), round(y - debut, 3), round(energie(x, y), 2)))
+                i = min(i + RAFALE_MESURES, len(bornes) - 1)
+                continue
         # plans de 1 à 2 mesures (≈ 2 à 5 s, comme l'exemple) : jamais un plan trop long qui ennuie
         pas = min(pas_max, 1 if e >= 0.66 else 2 if e >= 0.33 else 4)
         j = min(i + pas, len(bornes) - 1)
         if bornes[j] - bornes[i] < 1.2 and j < len(bornes) - 1:  # tempo très rapide : au moins 1,2 s par plan
             j += 1
+        # un drop entre les deux bornes : on coupe pile dessus
+        dedans = [k for k in range(i + 1, j) if sur_drop(bornes[k])]
+        if dedans and bornes[dedans[0]] - bornes[i] >= 0.8:
+            j = dedans[0]
         segs.append((round(bornes[i] - debut, 3), round(bornes[j] - debut, 3), round(energie(bornes[i], bornes[j]), 2)))
         i = j
+    # dernier plan trop court (fin du passage entre deux mesures) : collé au précédent
+    if len(segs) >= 2 and segs[-1][1] - segs[-1][0] < 1.0:
+        (a0, _, e0), (_, b1, _) = segs[-2], segs[-1]
+        segs[-2:] = [(a0, b1, e0)]
     return segs
 
 
