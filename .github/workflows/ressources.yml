@@ -1,0 +1,66 @@
+name: Ressources campagnes (2424 → banques)
+
+# Récupère les ressources des campagnes 2424 ouvertes (SwissTransfer, Frame.io, WeTransfer, Drive, Dropbox,
+# TikTok), contrôle leur qualité, les range dans les Releases PRIVÉES et met à jour le registre des médias.
+# Manuel pour l'instant (aucune programmation). YouTube / Instagram : jamais téléchargés (SOURCE_MANQUANTE).
+# Aucun lien, nom de campagne ni nom de fichier dans le journal (dépôt public).
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "simulation (ne touche à rien) ou reel"
+        default: "simulation"
+        type: choice
+        options: [simulation, reel]
+      max:
+        description: "Ressources récupérées au plus"
+        default: "5"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: musique-donnees
+  cancel-in-progress: false
+
+env:
+  DEPOT_DONNEES: humanabconsulting-bit/clipping-musique-donnees
+  DONNEES: donnees
+  GH_REPO: humanabconsulting-bit/clipping-musique-donnees
+  GH_TOKEN: ${{ secrets.DONNEES_TOKEN }}
+  I_MODE: ${{ inputs.mode }}
+  I_MAX: ${{ inputs.max }}
+
+jobs:
+  ressources:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/preparer
+        with:
+          jeton: ${{ secrets.DONNEES_TOKEN }}
+          lourd: "false"
+      - name: "🧰 ffmpeg + navigateur"
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+          pip install -q playwright gdown yt-dlp
+          python -m playwright install --with-deps chromium > /dev/null
+      - name: "📥 Ressources"
+        run: |
+          if [ "$I_MODE" = "reel" ]; then
+            python -m musique.ressources --reel --ranger --max "$I_MAX"
+          else
+            python -m musique.ressources
+          fi
+      - name: "📊 Sauvegarde du registre"
+        if: inputs.mode == 'reel'
+        run: |
+          cd donnees
+          git config user.name "clipping-musique-bot"
+          git config user.email "clipping-musique-bot@users.noreply.github.com"
+          git add data/medias.json data/acquisitions.json 2>/dev/null || true
+          git diff --cached --quiet && exit 0
+          git commit -q -m "Ressources campagnes : registre mis à jour"
+          for i in 1 2 3 4; do git pull -q --rebase && git push -q && exit 0; sleep $((i * 5)); done
+          exit 1

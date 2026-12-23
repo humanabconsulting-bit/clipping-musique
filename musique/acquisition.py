@@ -65,9 +65,13 @@ def statut_erreur(message: str) -> str:
 
 def acquerir(source: str, *, artiste: str, titre: str = "", type_media: str = "autre", campagne: str = "",
              origine: str = "", autorisation: str = "", reg: dict | None = None,
-             telecharger=None) -> list[dict]:
+             telecharger=None, ranger=None) -> list[dict]:
     """Retourne une liste de résultats {statut, fiche?, nouveau?, message}. Ne lève jamais : un échec ne
-    bloque pas les autres ressources."""
+    bloque pas les autres ressources.
+
+    `ranger(fichier, release, artiste) -> "release:TAG/NOM"` (facultatif) envoie un fichier nouveau et vérifié
+    dans une Release privée AVANT que le dossier temporaire ne soit effacé ; l'emplacement n'est inscrit au
+    registre qu'une fois l'envoi réussi. Sans `ranger` (ou s'il échoue), la fiche garde `a_deposer`."""
     reg = reg if reg is not None else medias.charger()
     deja = medias.deja_la(reg, url=source)
     if deja:
@@ -93,14 +97,22 @@ def acquerir(source: str, *, artiste: str, titre: str = "", type_media: str = "a
             try:
                 fiche, nouveau = medias.enregistrer(
                     reg, f, artiste=artiste, titre=titre, type_media=type_media, origine=origine, url=source,
-                    campagne=campagne, autorisation=autorisation, emplacement=f"release:{tag}/{nom}")
+                    campagne=campagne, autorisation=autorisation)
             except medias.MediaInvalide as e:
                 sortie.append({"statut": "VALIDATION_NECESSAIRE", "message": f"{f.name} : {e}"})
                 continue
+            message = f"{fiche['id']} {f.name} → release {tag}/{nom} (à déposer)"
             if nouveau and fiche["statut"] == "QUALITE_VERIFIEE":
-                fiche["a_deposer"] = {"release": tag, "nom": nom}   # envoi par deposer.deposer() (inchangé)
-            sortie.append({"statut": fiche["statut"], "fiche": fiche, "nouveau": nouveau,
-                           "message": f"{fiche['id']} {f.name} → release {tag}/{nom}"})
+                fiche["a_deposer"] = {"release": tag, "nom": nom}
+                if ranger:
+                    try:
+                        emplacement = ranger(f, tag, artiste)
+                        medias._ajouter_unique(fiche.setdefault("emplacements", []), emplacement)
+                        fiche.pop("a_deposer", None)
+                        message = f"{fiche['id']} {f.name} → {emplacement}"
+                    except Exception as e:  # noqa: BLE001 — la fiche garde a_deposer, on réessaiera
+                        message = f"{fiche['id']} {f.name} : envoi dans les Releases raté ({type(e).__name__})"
+            sortie.append({"statut": fiche["statut"], "fiche": fiche, "nouveau": nouveau, "message": message})
         return sortie or [{"statut": "SOURCE_MANQUANTE", "message": "aucun fichier audio ou vidéo dans la source"}]
     finally:
         shutil.rmtree(dossier, ignore_errors=True)

@@ -133,7 +133,24 @@ def _telecharger_partage(url: str, dossier: Path) -> list[Path]:
         raise RuntimeError(f"{e.statut} : {e}") from None
 
 
-def traiter(entrees: list[dict], reg: dict, suivi: dict, maximum: int = 5, telecharger=None) -> list[dict]:
+def ranger_release(fichier: Path, release: str, artiste: str) -> str:
+    """Envoie le fichier dans la Release privée prévue (banque-<artiste>, sons…) ; si ce dossier n'existe pas
+    encore, dans « entrees » (aucun dossier n'est créé automatiquement). Retourne « release:TAG/NOM »."""
+    import subprocess
+    from . import deposer
+    if subprocess.run(["gh", "release", "view", release], capture_output=True).returncode != 0:
+        release = "entrees"
+    import contextlib
+    import io
+    with contextlib.redirect_stdout(io.StringIO()):   # deposer() affiche les noms de fichiers : pas dans le journal public
+        noms = deposer.deposer([fichier], release, artiste)
+    if not noms:
+        raise RuntimeError("envoi refusé")
+    return f"release:{release}/{noms[0]}"
+
+
+def traiter(entrees: list[dict], reg: dict, suivi: dict, maximum: int = 5, telecharger=None,
+            ranger=None) -> list[dict]:
     """Mode réel : récupère au plus `maximum` ressources A_RECUPERER. Ne lève jamais."""
     faits = []
     for e in [x for x in entrees if x["action"] == "A_RECUPERER"][:maximum]:
@@ -141,7 +158,8 @@ def traiter(entrees: list[dict], reg: dict, suivi: dict, maximum: int = 5, telec
         try:
             res = acquisition.acquerir(e["url"], artiste=e["artiste"], titre=e["nom"], type_media=e["type"],
                                        campagne=e["campagne"], origine=f"2424:{e['hote']}",
-                                       autorisation="ressource fournie par la campagne 2424", reg=reg, telecharger=tel)
+                                       autorisation="ressource fournie par la campagne 2424", reg=reg, telecharger=tel,
+                                       ranger=ranger)
         except Exception as ex:  # noqa: BLE001 — sécurité : une ressource ne bloque jamais les autres
             res = [{"statut": "VALIDATION_NECESSAIRE", "message": type(ex).__name__}]
         ok = any(x["statut"] in ("QUALITE_VERIFIEE", "DEJA_LA") for x in res)
@@ -164,6 +182,7 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="python -m musique.ressources")
     p.add_argument("--reel", action="store_true", help="récupère vraiment (après accord du propriétaire)")
     p.add_argument("--max", type=int, default=5, help="ressources récupérées au plus par passage")
+    p.add_argument("--ranger", action="store_true", help="avec --reel : envoie aussi les fichiers dans les Releases privées")
     a = p.parse_args(argv)
     camp = json.loads((donnees() / "data" / "campagnes.json").read_text(encoding="utf-8"))["campagnes"]
     reg, suivi = medias.charger(), charger_suivi()
@@ -178,10 +197,11 @@ def main(argv: list[str] | None = None) -> int:
     if not a.reel:
         print("Simulation : rien téléchargé, rien écrit.")
         return 0
-    for f in traiter(entrees, reg, suivi, a.max):
+    for f in traiter(entrees, reg, suivi, a.max, ranger=ranger_release if a.ranger else None):
         for x in f["resultats"]:
+            rangé = " · rangé" if x.get("fiche") and not x["fiche"].get("a_deposer") and x.get("nouveau") else ""
             print(f"  → {x['statut']:<22} {f['artiste'][:18]} #{f['ressource']} "
-                  + (medias._resume(x["fiche"]["qualite"]) if x.get("fiche") else ""))
+                  + (medias._resume(x["fiche"]["qualite"]) + rangé if x.get("fiche") else ""))
     medias.sauver(reg)
     sauver_suivi(suivi)
     return 0

@@ -46,6 +46,30 @@ class Acquisition(unittest.TestCase):
         self.assertEqual(acquisition.statut_erreur("lien expiré"), "LIEN_EXPIRE")
         self.assertEqual(acquisition.statut_erreur("404 introuvable"), "SOURCE_MANQUANTE")
 
+    def test_ranger(self):
+        reg = {"version": 1, "medias": {}}
+        envoyes = []
+        def ranger(f, tag, artiste):
+            self.assertTrue(f.exists(), "envoi AVANT l'effacement du dossier temporaire")
+            envoyes.append(tag)
+            return f"release:{tag}/x.mp4"
+        r = acquisition.acquerir("https://we.tl/t-r", artiste="genezio", reg=reg, telecharger=self.faux_simple,
+                                 ranger=ranger)
+        self.assertEqual(envoyes, ["banque-genezio"])
+        self.assertNotIn("a_deposer", r[0]["fiche"])
+        self.assertEqual(r[0]["fiche"]["emplacements"], ["release:banque-genezio/x.mp4"])
+        def rate(f, tag, artiste):
+            raise RuntimeError("réseau")
+        reg2 = {"version": 1, "medias": {}}
+        r2 = acquisition.acquerir("https://we.tl/t-r2", artiste="genezio", reg=reg2, telecharger=self.faux_simple, ranger=rate)
+        self.assertEqual(r2[0]["statut"], "QUALITE_VERIFIEE")
+        self.assertIn("a_deposer", r2[0]["fiche"], "envoi raté : gardé pour plus tard")
+        self.assertEqual(r2[0]["fiche"]["emplacements"], [])
+
+    def faux_simple(self, source, dossier):
+        shutil.copy(self.d / "clip.mp4", dossier / "clip.mp4")
+        return [dossier / "clip.mp4"]
+
     def test_release_cible(self):
         self.assertEqual(acquisition.release_cible("master_audio", "dakeez"), "sons")
         self.assertEqual(acquisition.release_cible("rushs", "dakeez"), "banque-dakeez")
