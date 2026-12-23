@@ -52,6 +52,9 @@ def depuis_release(ref: str, dossier: Path, depot: str = "humanabconsulting-bit/
 
 
 def statut_erreur(message: str) -> str:
+    debut = message.split(" ", 1)[0].strip(" :")
+    if debut in medias.STATUTS:
+        return debut
     m = message.lower()
     if any(x in m for x in ("expir", "410", "404", "introuvable")):
         return "LIEN_EXPIRE" if "expir" in m or "410" in m else "SOURCE_MANQUANTE"
