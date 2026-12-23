@@ -270,6 +270,14 @@ class FichiersDuMac(Agent):
         finally:
             agence.releases_assets = avant
         self.assertEqual([(b["artiste"], b["titre"]) for b in besoins], [("artistea", "COLOMBE")])
+        interview = {"campagnes": {"c2": {"titre": "Planète Rap ArtisteA", "statut": "REJOINTE",
+                                          "date_fin": "2099-01-01", "brief": "émission radio"}}}
+        (self.d / "donnees" / "data" / "campagnes.json").write_text(json.dumps(interview))
+        agence.releases_assets = lambda: {"sons": []}
+        try:
+            self.assertEqual(taches.besoins_locaux(self.ctx, dossiers=[self.d / "Telechargements"]), [])
+        finally:
+            agence.releases_assets = avant
         r = taches.local(self.ctx, besoins[0])
         self.assertTrue(clip.exists())                                    # l'original n'a pas bougé
         self.assertIn("QUALITE_VERIFIEE", r["statuts"])

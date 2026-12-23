@@ -212,8 +212,8 @@ def besoins_locaux(ctx: Contexte, dossiers=None) -> list[dict]:
         if c.get("statut") in ("TERMINEE", "IGNOREE") or (c.get("date_fin") or "9")[:10] < date.today().isoformat():
             continue
         a = agence.trouver_artiste(c, artistes)
-        if not a:
-            continue
+        if not a or strategie.type_campagne(c)["type"] in ("interview", "promo", "streamer"):
+            continue                       # vidéo à monter telle quelle : pas de « son du morceau » à en tirer
         for m in strategie.morceaux(c, a["cle"], sons)[:6]:
             if agence.trouver_son(sons, a["cle"], m["titre"]) or (a["cle"], m["titre"]) in vus:
                 continue
