@@ -157,6 +157,9 @@ def choisir(analyse: dict, mots: list[dict], nombre: int, duree_min: float, dure
                 break
             if any(c["debut"] < x["fin"] - 0.1 and x["debut"] + 0.1 < c["fin"] for x in choisis[:1] + autres):
                 continue
+            # jamais un passage déjà utilisé pour ce son (sinon faux « doute » : il est exclu du choix)
+            if any(c["debut"] < f - 0.1 and d + 0.1 < c["fin"] for d, f in deja):
+                continue
             autres.append(c)
         top = choisis[0]
         top["alternatives"] = [{"debut": x["debut"], "fin": x["fin"], "score": x["score"],

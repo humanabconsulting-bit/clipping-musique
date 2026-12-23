@@ -54,6 +54,13 @@ class Score(unittest.TestCase):
             self.assertFalse(a["debut"] < ch[0]["fin"] - 0.1 and ch[0]["debut"] + 0.1 < a["fin"])
 
 
+    def test_propositions_sans_passage_deja_fait(self):
+        an = analyse_fictive([0.8] * 200)
+        ch = passages.choisir(an, [], 1, 15, 20, deja=[(0.0, 60.0)])
+        for a in ch[0]["alternatives"]:
+            self.assertGreaterEqual(a["debut"], 59.9)
+
+
 class Priorites(unittest.TestCase):
     def setUp(self):
         self.an = analyse_fictive([0.5] * 400)
