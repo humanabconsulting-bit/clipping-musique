@@ -125,6 +125,28 @@ test('session expirée → message clair, verrou posé, AUCUN nouvel essai', asy
   assert.equal(r3.erreur.code, 'SESSION_EXPIREE', 'aucune session fournie → arrêt sans navigateur');
 });
 
+test('passage planifié (3 h) : un seul essai malgré le verrou, reprise toute seule, actions toujours bloquées', async () => {
+  await avecSite({ session: false }, async (site) => {
+    const dir = F.preparerDonnees({ auto: { actif: true, dry_run: false } }); F.environnement(dir, site.base);
+    const r = await lancer(lireCampagnes, ['--planifie']);
+    assert.equal(r.erreur.code, 'SESSION_EXPIREE');
+    const j = () => lire(dir, 'journal_2424.json');
+    const premier = j().session_expiree_le; assert.ok(premier);
+    const r2 = await lancer(lireCampagnes, ['--planifie']);
+    assert.equal(r2.erreur.code, 'SESSION_EXPIREE', '1 essai au passage suivant');
+    assert.equal(j().session_expiree_le, premier, 'date du 1er constat gardée (propriétaire déjà prévenu)');
+    const p = await lancer(participer, ['fauxoffre00000001', '--planifie']);
+    assert.equal(p.erreur.code, 'ARRET', 'une action ne passe jamais outre le verrou');
+  });
+  await avecSite({}, async (site) => {
+    const dir = F.preparerDonnees(); F.environnement(dir, site.base);
+    C.poserVerrouSession(path.join(dir, 'data', 'journal_2424.json'));
+    const r = await lancer(lireCampagnes, ['--planifie']);
+    assert.ok(r.ok, JSON.stringify(r.erreur));
+    assert.equal(lire(dir, 'journal_2424.json').session_expiree_le, undefined, 'session renouvelée → verrou levé tout seul');
+  });
+});
+
 test('structure de page changée → erreur PAGE_CHANGEE, rien d\'inventé', async () => {
   await avecSite({ liste: 'liste-changee.html' }, async (site) => {
     const dir = F.preparerDonnees(); F.environnement(dir, site.base);

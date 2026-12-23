@@ -34,17 +34,24 @@ async function executer(nom, travail, { argv, env = process.env, sortie, sortir 
       journal('verrou_session_leve', { par: 'proprietaire' });
     }
     const verrou = C.verrouSession(cheminJournal);
-    if (verrou) {
+    // 23/12 : passage planifié (toutes les 3 h), LECTURE seulement : un seul essai par passage, même verrouillé.
+    // Si le propriétaire a renouvelé la session entre-temps, tout reprend tout seul (le verrou est levé au succès).
+    // Les actions (participer, soumettre) ne passent jamais outre le verrou.
+    const planifie = Boolean(opts.planifie) && nom.startsWith('lire-');
+    if (verrou && planifie) journal('essai_planifie', { verrou_depuis: verrou });
+    else if (verrou) {
       throw new C.ArretDemande(`session expirée le ${verrou}. Renouvelle la session (README), puis relance une fois ` +
         'avec --session-renouvelee');
     }
     const simulation = C.enSimulation(reglages, env);
     journal('debut', { script: nom, simulation });
     const resultat = await travail({ opts, journal, reglages, simulation, env });
+    if (verrou && planifie) { C.leverVerrouSession(cheminJournal); journal('verrou_session_leve', { par: 'passage_planifie' }); }
     journal('fin', { script: nom });
     res = { ok: true, resultat };
   } catch (e) {
-    if (e instanceof C.SessionExpiree) C.poserVerrouSession(cheminJournal);
+    // le 1er constat garde sa date : un passage planifié sait ainsi que le propriétaire a déjà été prévenu
+    if (e instanceof C.SessionExpiree && !C.verrouSession(cheminJournal)) C.poserVerrouSession(cheminJournal);
     const code = e instanceof C.Erreur2424 ? e.code : 'INATTENDUE';
     journal('erreur', { script: nom, code, message: e.message });
     res = { ok: false, erreur: { code, message: C.masquer(e.message) } };
