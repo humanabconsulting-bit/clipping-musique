@@ -6,6 +6,10 @@ import html
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from pathlib import Path
+from urllib.parse import parse_qs
+
+from . import centre
 from .base import Base
 
 STYLE = """body{font-family:-apple-system,system-ui,sans-serif;margin:24px;color:#1d1d1f;background:#fff}
@@ -53,13 +57,22 @@ def page(base: Base, cfg: dict) -> str:
 <p class=compte><span>En cours : <b>{c.get('en_cours', 0)}</b></span><span>En attente : <b>{c.get('attente', 0)}</b></span>
 <span>Faites : <b>{c.get('faite', 0)}</b></span><span>Abandonnées : <b>{c.get('abandon', 0)}</b></span>
 <span>Dernière synchro : {html.escape(base.lire_etat('derniere_synchro', '—')[:16].replace('T', ' '))} UTC</span></p>
+{_centre(cfg)}
+<h1 style='margin-top:40px'>Agent du Mac</h1>
 <h2>En cours (téléchargements, montages)</h2>{tab(en_cours)}
 <h2>En attente</h2>{tab(attente)}
 <h2>Erreurs</h2>{tab(erreurs)}
 <h2>Fichiers récupérés et tâches faites</h2>{tab(faites)}
 <h2>Historique</h2><table>{journal}</table>
-<p style='color:#888;font-size:12px'>Aucune publication n'est faite par l'agent : chaque vidéo attend ta validation dans la salle de projection.</p>
+<p style='color:#888;font-size:12px'>L'agent du Mac ne publie rien lui-même : il montre l'état et transmet tes ordres.</p>
 </body></html>"""
+
+
+def _centre(cfg: dict) -> str:
+    try:
+        return centre.sections(centre.donnees(Path(cfg["depot_donnees"]).expanduser()))
+    except Exception as ex:  # noqa: BLE001 — la page de l'agent reste visible même si une donnée est illisible
+        return f"<p class=erreur>Centre de contrôle indisponible : {html.escape(type(ex).__name__)}</p>"
 
 
 def serveur(base: Base, cfg: dict) -> ThreadingHTTPServer:
@@ -79,6 +92,9 @@ def serveur(base: Base, cfg: dict) -> ThreadingHTTPServer:
             if self.path == "/api/etat":
                 self._envoyer(200, json.dumps({"pause": base.en_pause, "compte": base.compte(),
                                                "mode": cfg.get("mode")}), "application/json")
+            elif self.path == "/api/centre":
+                d = centre.donnees(Path(cfg["depot_donnees"]).expanduser())
+                self._envoyer(200, json.dumps(d, ensure_ascii=False, default=list), "application/json")
             elif self.path in ("/", "/index.html"):
                 self._envoyer(200, page(base, cfg))
             else:
@@ -96,6 +112,16 @@ def serveur(base: Base, cfg: dict) -> ThreadingHTTPServer:
                 base.ecrire_etat("pause", "0"); base.noter("reprise demandée depuis l'interface")  # noqa: E702
             elif self.path == "/synchroniser":
                 base.ecrire_etat("synchro_demandee", "1")
+            elif self.path == "/commande":
+                n = min(int(self.headers.get("Content-Length") or 0), 4000)
+                f = {k: v[0] for k, v in parse_qs(self.rfile.read(n).decode("utf-8", "replace")).items()}
+                try:
+                    cmd = centre.ajouter_commande(Path(cfg["depot_donnees"]).expanduser(), f.get("action", ""),
+                                                  f.get("cible", ""), f.get("raison", ""))
+                except ValueError:
+                    return self._envoyer(400, "ordre inconnu", "text/plain")
+                base.noter(f"ordre : {cmd['action']} {cmd['cible']}".strip())
+                base.ecrire_etat("synchro_demandee", "1")     # envoyé à GitHub tout de suite
             elif self.path.startswith("/relancer/") and self.path.split("/")[-1].isdigit():
                 base.relancer(int(self.path.split("/")[-1])); base.noter(f"tâche #{self.path.split('/')[-1]} relancée")  # noqa: E702
             else:

@@ -75,7 +75,7 @@ def raison_sure(message: str) -> str:
 
 def acquerir(source: str, *, artiste: str, titre: str = "", type_media: str = "autre", campagne: str = "",
              origine: str = "", autorisation: str = "", reg: dict | None = None,
-             telecharger=None, ranger=None) -> list[dict]:
+             telecharger=None, ranger=None, apres=None) -> list[dict]:
     """Retourne une liste de résultats {statut, fiche?, nouveau?, message}. Ne lève jamais : un échec ne
     bloque pas les autres ressources.
 
@@ -122,6 +122,11 @@ def acquerir(source: str, *, artiste: str, titre: str = "", type_media: str = "a
                         message = f"{fiche['id']} {f.name} → {emplacement}"
                     except Exception as e:  # noqa: BLE001 — la fiche garde a_deposer, on réessaiera
                         message = f"{fiche['id']} {f.name} : envoi dans les Releases raté ({type(e).__name__})"
+                if apres:   # traitement automatique (son, identification, extraction) tant que le fichier est là
+                    try:
+                        fiche["traitement"] = apres(f, fiche, reg)
+                    except Exception as e:  # noqa: BLE001 — n'empêche jamais l'acquisition
+                        fiche["traitement"] = {"erreur": raison_sure(str(e))}
             sortie.append({"statut": fiche["statut"], "fiche": fiche, "nouveau": nouveau, "message": message})
         return sortie or [{"statut": "SOURCE_MANQUANTE", "message": "aucun fichier audio ou vidéo dans la source"}]
     finally:

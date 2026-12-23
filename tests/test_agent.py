@@ -73,7 +73,8 @@ class Agent(unittest.TestCase):
         shutil.copy(self.d / "importes" / "genezio" / "clip-test.mp4", self.d / "a-importer" / "genezio" / "copie.mp4")
         tour(self.ctx, force_synchro=True)
         reg = json.loads((self.d / "donnees" / "data" / "medias.json").read_text())
-        self.assertEqual(len(reg["medias"]), 1)
+        types = sorted(m["type"] for m in reg["medias"].values())
+        self.assertEqual(types, ["audio", "autre"], "1 clip (sans doublon) + son extrait automatiquement")
 
     def test_simulation_ne_touche_a_rien(self):
         self.cfg["mode"] = "simulation"
@@ -151,7 +152,10 @@ class FauxGitHub:
         if args[:2] == ("api", "-X"):
             chemin = args[3].split("/contents/")[1]
             corps = json.loads(entree)
-            if corps["sha"] != taches.blob_sha(self.fichiers[chemin]):
+            if "sha" not in corps:                                  # création : refusée si le fichier existe
+                if chemin in self.fichiers:
+                    raise sp.CalledProcessError(1, "gh", stderr="HTTP 422: sha wasn't supplied")
+            elif chemin not in self.fichiers or corps["sha"] != taches.blob_sha(self.fichiers[chemin]):
                 raise sp.CalledProcessError(1, "gh", stderr="HTTP 409: sha does not match")
             self.fichiers[chemin] = base64.b64decode(corps["content"])
             self.version += 1
@@ -207,6 +211,22 @@ class SynchroSansGit(unittest.TestCase):
         # la synchro garde la version locale non envoyée (pas perdue)
         self.assertTrue(self.ctx.mettre_a_jour(donnees, "x/donnees"))
         self.assertIn("MAC", (donnees / "data/medias.json").read_text())
+
+    def test_ordres_du_centre_crees_puis_mis_a_jour(self):
+        from agent import centre
+        donnees = self.d / "donnees"
+        self.ctx.mettre_a_jour(donnees, "x/donnees")
+        centre.ajouter_commande(donnees, "pause_compte", "@compte1")
+        self.ctx.sauver_donnees("ordre")
+        self.assertEqual(self.gh.envois, ["data/commandes.json"], "fichier absent de GitHub : créé")
+        centre.ajouter_commande(donnees, "refuser", "M0090", "paroles fausses")
+        self.assertTrue(self.ctx.mettre_a_jour(donnees, "x/donnees"))      # ordre pas encore envoyé : gardé
+        self.ctx.sauver_donnees("ordre 2")
+        self.assertEqual(self.gh.envois[-1], "data/commandes.json")
+        cmds = json.loads(self.gh.fichiers["data/commandes.json"])["commandes"]
+        self.assertEqual([c["action"] for c in cmds], ["pause_compte", "refuser"])
+        with self.assertRaises(ValueError):
+            centre.ajouter_commande(donnees, "publier", "M1")
 
     def test_copie_ancienne_jamais_envoyee(self):
         donnees = self.d / "donnees"

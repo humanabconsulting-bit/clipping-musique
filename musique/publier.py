@@ -23,8 +23,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import buffer, cloud, controles
-from .commun import CLIPS, DECISIONS, artiste, ecrire, lire, maintenant, reglages
+from . import agence, buffer, cloud, controles, suivi
+from .commun import CLIPS, DATA, DECISIONS, artiste, ecrire, lire, maintenant, reglages
 
 ALERTE_MARQUE = ("⚠ {code} : {artiste} est en « contenu de marque » : l'API Buffer ne permet pas (à notre "
                  "connaissance) de cocher l'option TikTok « contenu de marque ». Coche-la à la main dans "
@@ -46,7 +46,11 @@ def _minutes(h) -> int:
 def planifier(cfg: dict, clips: list[dict], decisions: dict, maintenant_utc: datetime) -> int:
     tz = ZoneInfo(cfg.get("fuseau", "Europe/Paris"))
     faits = 0
-    for ch in [c for c in cfg.get("chaines", []) if c.get("actif")]:
+    ag = agence.regl(cfg, agence.charger_commandes())
+    if agence.vrai(ag.get("pause")):
+        print("Pause générale (agence.pause) : aucune nouvelle vidéo planifiée")
+        return 0
+    for ch in [c for c in cfg.get("chaines", []) if c.get("actif") and c["nom"] not in ag["comptes_en_pause"]]:
         # créneaux : 19 ou "15:30" (heure de France) → minutes depuis minuit
         heures = sorted(_minutes(h) for h in (ch.get("heures") or [18]))
         par_jour = ch.get("par_jour", len(heures))
@@ -59,6 +63,8 @@ def planifier(cfg: dict, clips: list[dict], decisions: dict, maintenant_utc: dat
                 sons.setdefault(q.date(), set()).add(d.get("son", ""))
         a_placer = [c for c in clips if statut(c, decisions) == "approuve"
                     and not decisions.get(c["id"], {}).get("prevu_le")
+                    and decisions.get(c["id"], {}).get("chaine_prevue") in (None, "", ch["nom"])
+                    and decisions.get(c["id"], {}).get("campagne") not in ag["campagnes_en_pause"]
                     and (c.get("video") or {}).get("type") == "release"]
         a_placer.sort(key=lambda c: (-(c.get("score") or 0)))
         for c in a_placer:
@@ -97,26 +103,37 @@ def planifier(cfg: dict, clips: list[dict], decisions: dict, maintenant_utc: dat
 
 
 def programmer(cfg: dict, clips: dict, decisions: dict, maintenant_utc: datetime) -> int:
-    chaines = {ch["nom"]: ch for ch in cfg.get("chaines", []) if ch.get("actif") and ch.get("buffer_id")}
-    total = 0
+    ag = agence.regl(cfg, agence.charger_commandes())
+    if agence.vrai(ag.get("pause")):
+        print("Pause générale (agence.pause) : rien n'est envoyé à Buffer")
+        return 0
+    chaines = {ch["nom"]: ch for ch in cfg.get("chaines", []) if ch.get("actif") and ch.get("buffer_id")
+               and ch["nom"] not in ag["comptes_en_pause"]}
+    total, pleins = 0, set()
     for cid, d in sorted(decisions.items(), key=lambda x: x[1].get("prevu_le", "")):
         c = clips.get(cid)
         ch = chaines.get(d.get("chaine", ""))
-        if not c or not ch or not d.get("prevu_le") or ch["buffer_id"] in (d.get("buffer") or {}):
+        if not c or not ch or ch["nom"] in pleins or not d.get("prevu_le") or ch["buffer_id"] in (d.get("buffer") or {}):
             continue
         quand = datetime.fromisoformat(d["prevu_le"])
         if quand < maintenant_utc + timedelta(minutes=10) or quand > maintenant_utc + timedelta(hours=cfg.get("fenetre_heures", 6)):
             continue
+        if d.get("campagne") in ag["campagnes_en_pause"] or d.get("opposition") or d.get("statut") == "rejete":
+            print(f"• {c.get('code')} : campagne en pause ou vidéo refusée, pas envoyée")
+            continue
         fiche = artiste(cfg, c["artiste"])
         pb = controles.publiable(c, fiche, d)  # revérifié juste avant (accord retiré entre-temps ?)
+        if fiche.get("contenu_de_marque") and d.get("approuve_par") == "exception":
+            pb.append("contenu de marque : la mention ne peut pas être cochée automatiquement")
         if pb:
             print(f"✘ {c.get('code')} bloquée : {' ; '.join(pb)}")
             continue
         en_file = sum(1 for x in decisions.values() for b, info in (x.get("buffer") or {}).items()
                       if b == ch["buffer_id"] and info.get("prevu", "") > maintenant_utc.isoformat())
         if en_file >= cfg.get("buffer_file_max", 10):
-            print(f"• file Buffer pleine ({en_file}) : {c.get('code')} attend le prochain passage")
-            break
+            print(f"• file Buffer pleine sur {ch['nom']} ({en_file}) : {c.get('code')} attend le prochain passage")
+            pleins.add(ch["nom"])     # seul ce compte attend ; les autres comptes continuent
+            continue
         try:
             if not d.get("cloud_url") or d.get("cloud_supprime"):
                 v = c["video"]
@@ -145,15 +162,26 @@ def programmer(cfg: dict, clips: dict, decisions: dict, maintenant_utc: datetime
 
 def nettoyer(cfg: dict, clips: list[dict], decisions: dict, maintenant_utc: datetime) -> None:
     # 1. Dépôt public : retrait dès que Buffer a publié (ou 12 h après le créneau)
-    statuts = {}
+    statuts, tous = {}, {}
     for ch in [c for c in cfg.get("chaines", []) if c.get("actif") and c.get("buffer_id")]:
         try:
             buffer.CLE = ch.get("buffer_cle", "BUFFER_API_KEY_MUSIQUE")
             org = buffer.organisations()[0]["id"]
             for p in buffer.posts(org, [ch["buffer_id"]]):
                 statuts[p["id"]] = p["status"]
+                tous[p["id"]] = p
         except Exception as e:
             print(f"Buffer (statuts) : {e}")
+    # 0. Suivi : lien TikTok publié, échecs, doublons, file de soumission 2424 (soumission = action verrouillée)
+    try:
+        camps = (lire(DATA / "campagnes.json", {}) or {}).get("campagnes", {})
+        soumis = (lire(DATA / "publications_2424.json", {}) or {}).get("publications", {})
+        r = suivi.verifier(tous, clips, decisions, camps, soumis, maintenant_utc)
+        for k, v in r.items():
+            if v:
+                print(f"Suivi {k} : {', '.join(x if isinstance(x, str) else x['code'] for x in v)}")
+    except Exception as e:  # noqa: BLE001 — le suivi n'empêche jamais le nettoyage
+        print(f"Suivi : {type(e).__name__}")
     for d in decisions.values():
         if not d.get("cloud_id") or d.get("cloud_supprime"):
             continue
@@ -275,6 +303,16 @@ def main(planning_seul: bool = False) -> None:
     clips_l = lire(CLIPS, [])
     decisions = lire(DECISIONS, {})
     maintenant_utc = datetime.now(timezone.utc)
+    # ordres du centre de contrôle (refus, approbation, annulation d'un post pas encore publié)
+    etat = lire(DATA / "agence.json", {"version": 1})
+    deja = set(etat.get("commandes_appliquees", []))
+    for code in agence.appliquer_commandes(agence.charger_commandes(), clips_l, decisions, deja):
+        try:
+            annuler_codes(code, "annulée depuis le centre de contrôle")
+        except Exception as e:  # noqa: BLE001 — une annulation ratée est signalée, les autres continuent
+            print(f"✘ annulation {code} : {e}")
+    etat["commandes_appliquees"] = sorted(deja)[-2000:]
+    ecrire(DATA / "agence.json", etat)
     n = planifier(cfg, clips_l, decisions, maintenant_utc)
     print(f"Planning : {n} nouvelle(s) vidéo(s) planifiée(s)")
     if not planning_seul:

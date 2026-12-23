@@ -79,7 +79,9 @@ class Ressources(unittest.TestCase):
         self.assertEqual(statuts["EXCLU"], "QUALITE_VERIFIEE")
         teaser = next(x for x in faits if x["nom"] == "TEASER")["resultats"][0]
         self.assertFalse(teaser["nouveau"], "même fichier par un autre lien : fusionné dans la fiche existante")
-        self.assertEqual(len(self.reg["medias"]), 1)
+        self.assertEqual(len([m for m in self.reg["medias"].values() if m["type"] != "audio"]), 1)
+        self.assertTrue(all(any(o.startswith("extrait:") for o in m.get("origines", [])) for m in self.reg["medias"].values()
+                            if m["type"] == "audio"), "son extrait automatiquement de la vidéo")
         f2 = {e["nom"]: e["action"] for e in ressources.file_attente(CAMP, self.reg, self.suivi)}
         self.assertEqual(f2["MASTER AUDIO"], "LIEN_EXPIRE")
         self.assertEqual(f2["EXCLU"], "DEJA_LA")

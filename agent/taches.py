@@ -23,7 +23,10 @@ from pathlib import Path
 from .base import Base
 
 # fichiers du registre que l'agent peut écrire dans le dépôt de données (rien d'autre)
-FICHIERS_DONNEES = ("data/medias.json", "data/acquisitions.json")
+FICHIERS_DONNEES = ("data/medias.json", "data/acquisitions.json", "data/commandes.json")
+# Fichiers que le Mac peut CRÉER sur GitHub s'ils n'y existent pas encore (ordres du centre de contrôle).
+CREABLES = ("data/commandes.json",)
+ABSENT = "absent"
 EXT = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".wav", ".flac", ".mp3", ".m4a", ".aac", ".aiff", ".aif"}
 
 
@@ -46,6 +49,7 @@ class Contexte:
         self.cfg.setdefault("github_code", "humanabconsulting-bit/clipping-musique")
         self.cfg.setdefault("github_donnees", "humanabconsulting-bit/clipping-musique-donnees")
         self.lancer_montage = self._monter
+        self.apres = lambda ranger: __import__("musique.sources", fromlist=["x"]).apres(ranger)
         self.sauver_donnees = self._sauver_donnees
 
     # --- vraies actions (sans git : tout passe par gh, déjà connecté sur le Mac) ----------------------
@@ -78,6 +82,8 @@ class Contexte:
             for f in FICHIERS_DONNEES:                          # version de référence (ce qui est sur GitHub)
                 if (neuf / f).exists():
                     self.base.ecrire_etat(f"blob:{depot}:{f}", blob_sha((neuf / f).read_bytes()))
+                elif f in CREABLES and depot == self.cfg.get("github_donnees"):
+                    self.base.ecrire_etat(f"blob:{depot}:{f}", ABSENT)   # pas encore sur GitHub : création permise
             for f, contenu in garder.items():
                 (neuf / f).write_bytes(contenu)
             if dossier.exists():
@@ -92,7 +98,7 @@ class Contexte:
         """Vrai si le fichier a été changé ici depuis la dernière version reçue de GitHub (sans version de
         référence connue : jamais envoyé, pour ne pas écraser le cloud avec une copie ancienne)."""
         p = dossier / f
-        ref = self.base.lire_etat(f"blob:{self.cfg.get('github_donnees', '')}:{f}")
+        ref = self.base.lire_etat(f"blob:{self.cfg.get('github_donnees', '')}:{f}") or (ABSENT if f in CREABLES else "")
         return bool(ref) and p.exists() and dossier == self.donnees and blob_sha(p.read_bytes()) != ref
 
     def _sauver_donnees(self, message: str) -> None:
@@ -103,8 +109,10 @@ class Contexte:
             if not self.a_envoyer(self.donnees, f):
                 continue
             contenu = (self.donnees / f).read_bytes()
-            corps = {"message": f"Agent Mac : {message}", "content": base64.b64encode(contenu).decode(),
-                     "sha": self.base.lire_etat(f"blob:{depot}:{f}"), "branch": "main"}
+            ref = self.base.lire_etat(f"blob:{depot}:{f}") or ABSENT   # a_envoyer : seul un CREABLE arrive sans réf.
+            corps = {"message": f"Agent Mac : {message}", "content": base64.b64encode(contenu).decode(), "branch": "main"}
+            if ref != ABSENT:
+                corps["sha"] = ref       # sans sha : création seulement (GitHub refuse si le fichier existe déjà)
             try:
                 r = self.gh("api", "-X", "PUT", f"repos/{depot}/contents/{f}", "--input", "-",
                             "--jq", ".content.sha", entree=json.dumps(corps))
@@ -219,7 +227,8 @@ def importer(ctx: Contexte, p: dict) -> dict:
     res = acquisition.acquerir(f"import:{p['artiste']}/{f.name}", artiste=p["artiste"], titre=f.stem,
                                type_media=p.get("type", "autre"), origine="import-mac",
                                autorisation="fichier fourni par l'artiste / le label (dossier d'import)",
-                               reg=reg, telecharger=copier, ranger=ctx.ranger or ctx.ranger_release)
+                               reg=reg, telecharger=copier, ranger=ctx.ranger or ctx.ranger_release,
+                               apres=ctx.apres(ctx.ranger or ctx.ranger_release))
     medias.sauver(reg, ctx.medias)
     if not any(x["statut"] in ("QUALITE_VERIFIEE", "DEJA_LA") for x in res):
         raise RuntimeError(f"{res[0]['statut']} : {res[0].get('message', '')[:150]}")

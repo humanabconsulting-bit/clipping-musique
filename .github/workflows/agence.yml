@@ -1,0 +1,45 @@
+name: Chef d'agence (campagnes, production, comptes)
+
+# Toutes les 3 h : évalue les campagnes, lance les montages manquants (si production_auto), répartit les vidéos
+# sur les comptes, applique la validation par exception (si activée). Interrupteurs : reglages.json → "agence".
+# Journal public : seulement des compteurs (aucun nom de campagne, aucun lien).
+on:
+  schedule:
+    - cron: "17 */3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write          # lancer le workflow « Clips musique » de ce dépôt
+
+concurrency:
+  group: musique-donnees
+  cancel-in-progress: false
+
+env:
+  DONNEES: donnees
+  GH_REPO: humanabconsulting-bit/clipping-musique-donnees
+  GH_TOKEN: ${{ secrets.DONNEES_TOKEN }}
+  GH_TOKEN_ACTIONS: ${{ github.token }}
+
+jobs:
+  agence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/preparer
+        with:
+          jeton: ${{ secrets.DONNEES_TOKEN }}
+          lourd: "false"
+      - name: "🧠 Passage du chef d'agence"
+        run: python -m musique.agence --ecrire --discret
+      - name: "📊 Sauvegarde"
+        run: |
+          cd donnees
+          git config user.name "clipping-musique-bot"
+          git config user.email "clipping-musique-bot@users.noreply.github.com"
+          git add data/ && git diff --cached --quiet && exit 0
+          git commit -q -m "Chef d'agence : passage"
+          for i in 1 2 3 4; do git pull -q --rebase && git push -q && exit 0; sleep $((i * 5)); done
+          exit 1

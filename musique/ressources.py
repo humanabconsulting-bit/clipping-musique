@@ -26,7 +26,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import acquisition, medias
+from . import acquisition, sources, medias
 
 OUVERTES = ("offre", "en_cours")
 ESSAIS_MAX = 3
@@ -159,7 +159,7 @@ def traiter(entrees: list[dict], reg: dict, suivi: dict, maximum: int = 5, telec
             res = acquisition.acquerir(e["url"], artiste=e["artiste"], titre=e["nom"], type_media=e["type"],
                                        campagne=e["campagne"], origine=f"2424:{e['hote']}",
                                        autorisation="ressource fournie par la campagne 2424", reg=reg, telecharger=tel,
-                                       ranger=ranger)
+                                       ranger=ranger, apres=sources.apres(ranger))
         except Exception as ex:  # noqa: BLE001 — sécurité : une ressource ne bloque jamais les autres
             res = [{"statut": "VALIDATION_NECESSAIRE", "message": type(ex).__name__}]
         ok = any(x["statut"] in ("QUALITE_VERIFIEE", "DEJA_LA") for x in res)

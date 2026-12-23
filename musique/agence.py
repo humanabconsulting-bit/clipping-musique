@@ -1,0 +1,615 @@
+"""Chef d'agence (23/12) : la production autonome, supervisée par le propriétaire.
+
+À chaque passage (toutes les 3 h, après la lecture 2424media et la récupération des ressources) :
+  1. CAMPAGNES   : chaque campagne connue est évaluée (les anciennes campagnes actives sont gardées, jamais
+                   abandonnées pour une nouvelle) → PARTICIPER (critères couverts par les autorisations
+                   prédéfinies) · A_EXAMINER (ambiguë : mise de côté, signalée) · IGNORER · PRODUIRE (rejointe)
+                   · ARRETER (clôturée, épuisée, date passée) ;
+  2. PRODUCTION  : pour chaque campagne à produire, 3 à 4 variantes au départ, puis un stock entretenu
+                   (vidéos créées, programmées et publiées comptées) → file de montages (workflow « Clips musique ») ;
+  3. COMPTES     : chaque vidéo prête reçoit un compte TikTok (3–4 par compte et par jour, artistes et morceaux
+                   diversifiés, thématique et performances du compte) ;
+  4. VALIDATION PAR EXCEPTION : une vidéo prête est présentée dans une notification ; si la notification a été
+                   DÉLIVRÉE, que le délai d'opposition (2 h) est passé, qu'aucune opposition n'a été faite et que
+                   tous les contrôles sont bons → approuvée automatiquement (seulement si ce mode est activé).
+                   Toute situation ambiguë ou non conforme reste bloquée.
+
+Interrupteurs (config/reglages.json → "agence") : actif, pause, campagnes_en_pause, comptes_en_pause,
+participation_auto, production_auto, validation_par_exception.actif. Réglage manquant = arrêté.
+Fichier d'état (dépôt privé) : data/agence.json (évaluations, file de production, notifications, journal).
+
+Usage : python -m musique.agence              (simulation : calcule et affiche, n'écrit rien, ne lance rien)
+        python -m musique.agence --ecrire     (écrit les décisions dans les données ; lance les montages et les
+                                               participations seulement si les interrupteurs le permettent)
+        python -m musique.agence notification (texte de la notification à envoyer au propriétaire)
+        python -m musique.agence notifiee M0090,M0091   (note que la notification a bien été délivrée)
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from . import controles, sources
+
+DEFAUT = {
+    "actif": False,                    # le chef d'agence écrit ses décisions
+    "pause": False,                    # pause générale : plus rien de nouveau (montages, participations, approbations)
+    "campagnes_en_pause": [],          # identifiants de campagnes en pause
+    "comptes_en_pause": [],            # noms de comptes TikTok en pause
+    "participation_auto": False,       # rejoindre seul les campagnes qui remplissent TOUS les critères
+    "production_auto": False,          # lancer seul les montages de la file
+    "validation_par_exception": {"actif": False, "delai_opposition_heures": 2},
+    "variantes_initiales": 4,          # 3 à 4 au départ (3 si peu de matière ou petit budget)
+    "stock_min": 2,                    # vidéos prêtes non publiées à garder par campagne active
+    "montages_max_par_passage": 4,
+    "par_compte_par_jour": 4,
+    "criteres": {
+        "plateformes": ["TikTok"],
+        "remuneration_min_par_1000": 0.3,      # € pour 1 000 vues
+        "budget_restant_min": 100,             # €
+        "pourcentage_utilise_max": 90,
+        "jours_restants_min": 3,
+        "artiste_avec_accord": True,           # l'artiste doit être dans nos réglages avec accord: true
+        "mots_bloquants": ["achat de vues", "bots", "faux engagement", "frais d'inscription", "paiement préalable",
+                           "exclusivité", "visage obligatoire", "face cam", "voix off", "tournage"],
+        "mots_ambigus": ["challenge", "danse", "duo", "acting", "lien en bio", "story", "mention", "son original"],
+    },
+}
+
+FIN_SITE = {"terminee", "termine", "cloturee", "clôturée", "terminée", "epuisee", "épuisée", "fermee"}
+
+
+def norm(t: str) -> str:
+    return sources.norm(t)
+
+
+def regl(cfg: dict, commandes: list | None = None) -> dict:
+    """Réglages de l'agence fusionnés avec les valeurs par défaut (prudentes : tout arrêté), puis les PAUSES
+    demandées depuis le centre de contrôle (data/commandes.json, écrit par le Mac seulement)."""
+    a = json.loads(json.dumps(DEFAUT))
+    perso = cfg.get("agence") or {}
+    for k, v in perso.items():
+        if isinstance(v, dict) and isinstance(a.get(k), dict):
+            a[k].update(v)
+        else:
+            a[k] = v
+    p = pauses(commandes or [])
+    a["pause"] = vrai(a["pause"]) or p["generale"]
+    a["campagnes_en_pause"] = sorted(set(a["campagnes_en_pause"]) | p["campagnes"])
+    a["comptes_en_pause"] = sorted(set(a["comptes_en_pause"]) | p["comptes"])
+    return a
+
+
+# ------------------------------------------------------------------------------------------ commandes
+ACTIONS = {"pause", "reprise", "pause_campagne", "reprise_campagne", "pause_compte", "reprise_compte",
+           "refuser", "approuver", "annuler_publication"}
+
+
+def pauses(commandes: list) -> dict:
+    """État des pauses d'après les commandes, dans l'ordre (la dernière commande gagne)."""
+    g, camp, comptes = False, set(), set()
+    for c in commandes:
+        a, cible = c.get("action"), c.get("cible", "")
+        if a == "pause":
+            g = True
+        elif a == "reprise":
+            g = False
+        elif a == "pause_campagne":
+            camp.add(cible)
+        elif a == "reprise_campagne":
+            camp.discard(cible)
+        elif a == "pause_compte":
+            comptes.add(cible)
+        elif a == "reprise_compte":
+            comptes.discard(cible)
+    return {"generale": g, "campagnes": camp, "comptes": comptes}
+
+
+def appliquer_commandes(commandes: list, clips: list[dict], decisions: dict, deja: set) -> list[str]:
+    """Refus, approbation et annulation demandés depuis le centre de contrôle → décisions. Chaque commande n'est
+    appliquée qu'une fois (`deja` = identifiants déjà appliqués). Retourne les codes des vidéos dont un post
+    Buffer encore à venir doit être annulé."""
+    par_code = {c["code"]: c for c in clips}
+    a_annuler = []
+    for cmd in commandes:
+        if cmd.get("id") in deja or cmd.get("action") not in ("refuser", "approuver", "annuler_publication"):
+            continue
+        deja.add(cmd.get("id"))
+        c = par_code.get(cmd.get("cible", ""))
+        if not c:
+            continue
+        d = decisions.setdefault(c["id"], {})
+        if cmd["action"] == "refuser":
+            d.update(statut="rejete", opposition=True, raison_texte=cmd.get("raison", "refusée depuis le centre de contrôle"),
+                     maj=cmd.get("le"))
+            if d.get("buffer"):
+                a_annuler.append(c["code"])
+        elif cmd["action"] == "approuver" and d.get("statut") != "rejete":
+            d.update(statut="approuve", approuve_par="proprietaire", approuve_le=cmd.get("le"))
+        elif cmd["action"] == "annuler_publication":
+            d["opposition"] = True
+            a_annuler.append(c["code"])
+    return a_annuler
+
+
+def charger_commandes() -> list:
+    from .commun import DATA, lire
+    return (lire(DATA / "commandes.json", {"commandes": []}) or {}).get("commandes", [])
+
+
+def vrai(x) -> bool:
+    return x is True   # un interrupteur n'est allumé que s'il vaut exactement true
+
+
+# ------------------------------------------------------------------------------------------ 1. campagnes
+def contraintes_brief(brief: str) -> tuple[list[str], list[str], list[str]]:
+    """(interdits, bloquants, ambigus). « fake react interdit » est une CONTRAINTE (on n'en fait pas), pas un motif
+    de refus ; « exclusivité » exigée est bloquante ; « challenge » demandé est ambigu (à examiner)."""
+    b = norm(brief)
+    interdits = [norm(m.group(1)) for m in re.finditer(r"((?:\w+ ){0,2}\w+) (?:interdit|interdite|interdits|proscrit)", b)]
+    interdits += [norm(m.group(1)) for m in re.finditer(r"(?:pas de|aucun|aucune|sans) ((?:\w+ ){0,1}\w+)", b)]
+    sans_interdits = b
+    for i in interdits:
+        sans_interdits = sans_interdits.replace(i, " ")
+    return interdits, [], [sans_interdits]
+
+
+def evaluer(c: dict, crit: dict, artistes: dict, maintenant_utc: datetime) -> dict:
+    """Décision pour UNE campagne + motifs lisibles. Ne lève jamais."""
+    contraintes = []
+    statut, site = c.get("statut", ""), norm(c.get("statut_site") or "")
+    fin = c.get("date_fin")
+    jours = None
+    if fin:
+        try:
+            jours = (date.fromisoformat(fin[:10]) - maintenant_utc.date()).days
+        except ValueError:
+            jours = None
+    restant, pct = c.get("budget_restant"), c.get("pourcentage_utilise")
+    # --- arrêt : campagne finie ou épuisée (on arrête la production, on garde le suivi)
+    if statut in ("TERMINEE", "IGNOREE") or site in FIN_SITE or (jours is not None and jours < 0) \
+            or (isinstance(restant, (int, float)) and restant <= 0) or (isinstance(pct, (int, float)) and pct >= 100):
+        return {"decision": "ARRETER", "motifs": ["campagne clôturée, épuisée ou date passée"], "contraintes": [],
+                "jours_restants": jours}
+    artiste = trouver_artiste(c, artistes)
+    brief = c.get("brief") or ""
+    interdits, _, (libre,) = contraintes_brief(brief)
+    contraintes = [f"{i} interdit" for i in interdits]
+    bloquants = [m for m in crit["mots_bloquants"] if norm(m) in libre]
+    ambigus = [m for m in crit["mots_ambigus"] if norm(m) in libre]
+    if statut in ("REJOINTE", "CONTENUS_DISPONIBLES", "MONTAGE_EN_COURS", "EN_ATTENTE_VALIDATION", "APPROUVEE",
+                  "PROGRAMMEE", "PUBLIEE", "SOUMISE", "SUIVIE"):
+        if not artiste:
+            return {"decision": "A_EXAMINER", "motifs": ["rejointe mais artiste inconnu de nos réglages"],
+                    "contraintes": contraintes, "jours_restants": jours}
+        if crit.get("artiste_avec_accord") and artiste.get("accord") is not True:
+            return {"decision": "A_EXAMINER", "motifs": [f"rejointe mais pas d'accord pour {artiste.get('nom')}"],
+                    "contraintes": contraintes, "jours_restants": jours, "artiste": artiste["cle"]}
+        return {"decision": "PRODUIRE", "motifs": ["campagne rejointe et active"], "contraintes": contraintes,
+                "jours_restants": jours, "artiste": artiste["cle"], "priorite": priorite(c, jours)}
+    # --- nouvelle offre : critères
+    if bloquants:
+        return {"decision": "IGNORER", "motifs": [f"exigence refusée : {', '.join(bloquants)}"],
+                "contraintes": contraintes, "jours_restants": jours}
+    plats = [p.lower() for p in c.get("plateformes") or []]
+    if plats and not any(p.lower() in plats for p in crit["plateformes"]):
+        return {"decision": "IGNORER", "motifs": [f"plateformes {', '.join(c['plateformes'])} (TikTok absent)"],
+                "contraintes": contraintes, "jours_restants": jours}
+    rem = c.get("remuneration") or {}
+    par1000 = None
+    if rem.get("type") == "vues" and rem.get("montant") is not None and rem.get("pour_vues"):
+        par1000 = rem["montant"] * 1000 / rem["pour_vues"]
+    manque = []
+    if par1000 is None:
+        manque.append("rémunération illisible")
+    if not isinstance(restant, (int, float)):
+        manque.append("budget restant inconnu")
+    if jours is None:
+        manque.append("date de fin inconnue")
+    if c.get("brief_complet") is not True:
+        manque.append("brief pas encore lu en entier")
+    if not plats:
+        manque.append("plateformes inconnues")
+    if not artiste:
+        manque.append("artiste absent de nos réglages")
+    elif crit.get("artiste_avec_accord") and artiste.get("accord") is not True:
+        manque.append(f"pas d'accord pour {artiste.get('nom')}")
+    if manque or ambigus:
+        return {"decision": "A_EXAMINER", "motifs": manque + [f"demande à vérifier : {m}" for m in ambigus],
+                "contraintes": contraintes, "jours_restants": jours, "artiste": (artiste or {}).get("cle")}
+    trop_bas = []
+    if par1000 < crit["remuneration_min_par_1000"]:
+        trop_bas.append(f"{par1000:.2f} €/1000 vues < {crit['remuneration_min_par_1000']}")
+    if restant < crit["budget_restant_min"]:
+        trop_bas.append(f"budget restant {restant:.0f} € < {crit['budget_restant_min']}")
+    if isinstance(pct, (int, float)) and pct > crit["pourcentage_utilise_max"]:
+        trop_bas.append(f"budget utilisé à {pct} %")
+    if jours < crit["jours_restants_min"]:
+        trop_bas.append(f"{jours} jour(s) restant(s)")
+    if trop_bas:
+        return {"decision": "IGNORER", "motifs": trop_bas, "contraintes": contraintes, "jours_restants": jours,
+                "artiste": artiste["cle"]}
+    return {"decision": "PARTICIPER", "motifs": [f"{par1000:.2f} €/1000 vues, {restant:.0f} € restants, {jours} j"],
+            "contraintes": contraintes, "jours_restants": jours, "artiste": artiste["cle"], "priorite": priorite(c, jours)}
+
+
+def priorite(c: dict, jours) -> float:
+    """Plus c'est payé, plus il reste de budget et moins il reste de temps : plus c'est prioritaire."""
+    rem = c.get("remuneration") or {}
+    par1000 = (rem.get("montant") or 0) * 1000 / (rem.get("pour_vues") or 1000)
+    return round(par1000 * min(c.get("budget_restant") or 0, 2000) / 100 + (5 / max(jours or 30, 1)), 3)
+
+
+def trouver_artiste(c: dict, artistes: dict) -> dict | None:
+    brut = norm(c.get("artiste_ou_streamer") or c.get("titre", "").split(" - ")[0])
+    principal = re.split(r" (?:ft|feat|featuring|x|et) | & ", brut)[0].strip()
+    for a in artistes.values():
+        noms = {norm(a.get("nom", "")), norm(a.get("cle", "")), norm(a.get("nom", "")).replace(" ", "")}
+        if principal in noms or principal.replace(" ", "") in noms or norm(a.get("nom", "")) == principal:
+            return a
+    return None
+
+
+def liens_campagne(c: dict) -> list[str]:
+    return [r.get("url") or r.get("lien") for r in c.get("ressources") or [] if isinstance(r, dict)
+            and (r.get("url") or r.get("lien"))]
+
+
+def titre_morceau(c: dict) -> str:
+    t = c.get("titre") or ""
+    return t.split(" - ", 1)[1].strip() if " - " in t else t
+
+
+# ------------------------------------------------------------------------------------------ 2. production
+def meme_titre(a: str, b: str) -> bool:
+    """« COLOMBE » = « Colombe (feat. Invite) » : on compare le titre sans les invités ni les parenthèses."""
+    nettoie = lambda t: norm(re.split(r"[(\[]| feat| ft", t or "", flags=re.I)[0])  # noqa: E731
+    x, y = nettoie(a), nettoie(b)
+    return bool(x and y) and (x == y or x in y or y in x)
+
+
+def clips_campagne(clips: list[dict], cle: str, titre: str) -> list[dict]:
+    return [x for x in clips if x.get("artiste") == cle and meme_titre(x.get("titre_son", ""), titre)]
+
+
+def etat_clip(c: dict, decisions: dict) -> str:
+    d = decisions.get(c["id"], {})
+    if d.get("statut") == "rejete" or d.get("opposition"):
+        return "refusee"
+    if d.get("buffer") or d.get("statut") == "publie":
+        return "publiee"
+    if d.get("prevu_le"):
+        return "programmee"
+    return "prete"
+
+
+def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en_cours: dict, a: dict,
+            sons: list[str]) -> list[dict]:
+    """Montages à lancer, par ordre de priorité. Une campagne sans son disponible est signalée et les autres
+    continuent. `en_cours` : montages lancés et pas encore arrivés (clé = campagne)."""
+    jobs = []
+    for cid, ev in sorted(evals.items(), key=lambda x: -(x[1].get("priorite") or 0)):
+        if ev["decision"] != "PRODUIRE" or cid in a["campagnes_en_pause"]:
+            continue
+        c = campagnes[cid]
+        cle, titre = ev["artiste"], titre_morceau(c)
+        source = trouver_son(sons, cle, titre)
+        if not source:
+            ev.setdefault("motifs", []).append("son du morceau introuvable dans « sons » : récupération en attente")
+            ev["bloque"] = "son manquant"
+            continue
+        deja = clips_campagne(clips, cle, titre)
+        etats = [etat_clip(x, decisions) for x in deja]
+        utiles = [e for e in etats if e != "refusee"]
+        if cid in en_cours:
+            continue
+        if len(utiles) < a["variantes_initiales"]:
+            n = a["variantes_initiales"] - len(utiles)
+        elif etats.count("prete") < a["stock_min"]:
+            n = a["stock_min"] - etats.count("prete")
+        else:
+            continue
+        jobs.append({"campagne": cid, "artiste": cle, "titre": titre, "source": source, "nb": min(n, 4),
+                     "contraintes": ev.get("contraintes", []), "deja": len(deja),
+                     "options": options_variantes(len(deja), ev.get("contraintes", []))})
+    return jobs[: a["montages_max_par_passage"]]
+
+
+AMBIANCES = ["nuit,ville", "luxe,voiture", "rue,quartier", "studio,scene", "soleil,plage", "pluie,neon"]
+
+
+def options_variantes(deja: int, contraintes: list[str]) -> str:
+    """Montage différent à chaque lancement : on fait tourner les ambiances lifestyle (le passage est choisi par
+    le programme : imposé > campagne > TikTok > meilleur > refrain ; la 1re image est toujours différente)."""
+    tags = AMBIANCES[deja % len(AMBIANCES)]
+    return f"--tags {tags}"
+
+
+def trouver_son(sons: list[str], cle: str, titre: str) -> str:
+    """Fichier du morceau dans « sons » (de préférence) ou « entrees » (clip dont on prend le son) :
+    <cle>_<titre>.<ext>. Les sons passent avant les vidéos."""
+    ok = [s for s in sons if Path(s).stem.lower().startswith(cle + "_")
+          and meme_titre(Path(s).stem.split("_", 1)[1].replace("-", " "), titre)]
+    ok.sort(key=lambda s: Path(s).suffix.lower() not in (".mp3", ".wav", ".m4a", ".flac", ".aac"))
+    return ok[0] if ok else ""
+
+
+# ------------------------------------------------------------------------------------------ 3. comptes
+def choisir_compte(c: dict, chaines: list[dict], decisions: dict, campagne: str, jour: date, tz,
+                   a: dict, stats: dict | None = None) -> str | None:
+    """Compte TikTok pour une vidéo : charge du jour, diversité (pas le même morceau deux fois le même jour sur un
+    compte, artistes variés), thème du compte, performances passées de l'artiste sur le compte."""
+    meilleurs = []
+    for ch in chaines:
+        if not ch.get("actif") or ch["nom"] in a["comptes_en_pause"]:
+            continue
+        du_jour = [d for d in decisions.values() if d.get("chaine") == ch["nom"] and d.get("prevu_le")
+                   and datetime.fromisoformat(d["prevu_le"]).astimezone(tz).date() == jour]
+        cap = min(ch.get("par_jour", a["par_compte_par_jour"]), a["par_compte_par_jour"])
+        if len(du_jour) >= cap:
+            continue
+        son = f"{c['artiste']}/{c.get('titre_son', '')}"
+        if any(d.get("son") == son for d in du_jour):
+            continue
+        # vidéos déjà attribuées à ce compte mais pas encore planifiées : elles comptent dans la charge
+        reservees = [d for d in decisions.values() if d.get("chaine_prevue") == ch["nom"] and not d.get("prevu_le")
+                     and d.get("statut") not in ("rejete", "publie")]
+        score = len(du_jour) * 1.0 + len(reservees) / max(cap, 1)
+        score += 0.7 * sum(1 for d in du_jour if str(d.get("son", "")).startswith(c["artiste"] + "/"))
+        score += 0.5 * sum(1 for d in du_jour if d.get("campagne") == campagne)
+        themes = [norm(t) for t in ch.get("themes", [])]
+        if themes and not any(t in norm(" ".join(c.get("tags_ambiance", []) + [c.get("artiste", "")])) for t in themes):
+            score += 0.3
+        perf = ((stats or {}).get(ch["nom"], {}) or {}).get(c["artiste"])
+        if perf:
+            score -= min(perf / 10000, 1.0)   # l'artiste marche bien sur ce compte
+        meilleurs.append((score, ch["nom"]))
+    return min(meilleurs)[1] if meilleurs else None
+
+
+# ------------------------------------------------------------------------------------------ 4. validation
+def a_presenter(clips: list[dict], decisions: dict, cfg: dict) -> list[dict]:
+    """Vidéos prêtes, pas encore approuvées, refusées ni notifiées."""
+    out = []
+    for c in clips:
+        d = decisions.get(c["id"], {})
+        if d.get("statut") in ("approuve", "rejete", "publie") or d.get("notifie_le") or d.get("opposition"):
+            continue
+        if (c.get("video") or {}).get("type") != "release":
+            continue
+        out.append(c)
+    return out
+
+
+def avertissements(c: dict, cfg: dict, d: dict) -> list[str]:
+    from .commun import artiste
+    pb = controles.publiable(c, artiste(cfg, c["artiste"]), d)
+    if c.get("passage_doute"):
+        pb.append("passage incertain")
+    if (c.get("paroles_source") or "").startswith("whisper") and not c.get("paroles_verifiees"):
+        pb.append("paroles transcrites automatiquement (non relues)")
+    if not d.get("son_tiktok_ok") and cfg.get("son_tiktok_obligatoire"):
+        pb.append("son TikTok à choisir dans l'appli")
+    if artiste(cfg, c["artiste"]).get("contenu_de_marque"):
+        pb.append("mention « contenu de marque » à cocher à la main : publication auto impossible")
+    return pb
+
+
+def notification(clips: list[dict], decisions: dict, cfg: dict, campagnes: dict, liens_apercu: dict) -> str:
+    a = regl(cfg)
+    lignes = []
+    for c in a_presenter(clips, decisions, cfg):
+        d = decisions.get(c["id"], {})
+        camp = campagnes.get(d.get("campagne", ""), {}).get("titre", "—")
+        av = avertissements(c, cfg, d)
+        lignes.append(f"• {c['code']} — {c.get('artiste_nom', c['artiste'])} « {c.get('titre_son', '')} » "
+                      f"({c.get('duree', 0):.0f} s) · campagne : {camp} · compte : {d.get('chaine_prevue', 'à choisir')}"
+                      f" · aperçu : {liens_apercu.get(c['code'], 'salle de projection')}"
+                      + (f"\n    ⚠ {' ; '.join(av)} → restera bloquée" if av else ""))
+    if not lignes:
+        return ""
+    delai = a["validation_par_exception"]["delai_opposition_heures"]
+    return (f"🎬 {len(lignes)} vidéo(s) prête(s). Sans refus de ta part dans {delai} h, celles sans avertissement "
+            f"seront programmées (créneaux 15 h 30 / 18 h 30 / 21 h).\n" + "\n".join(lignes))
+
+
+def noter_notifiees(codes: list[str], clips: list[dict], decisions: dict, quand: str) -> int:
+    n = 0
+    for c in clips:
+        if c["code"] in codes:
+            decisions.setdefault(c["id"], {})["notifie_le"] = quand
+            n += 1
+    return n
+
+
+def approuver_par_exception(clips: list[dict], decisions: dict, cfg: dict, maintenant_utc: datetime) -> list[str]:
+    """Approuve les vidéos dont le délai d'opposition est passé. Conditions TOUTES nécessaires : mode activé, pas de
+    pause, notification délivrée, délai écoulé, aucune opposition, aucun avertissement (contrôles réussis)."""
+    a = regl(cfg)
+    v = a["validation_par_exception"]
+    if not vrai(v.get("actif")) or vrai(a.get("pause")):
+        return []
+    delai = timedelta(hours=float(v.get("delai_opposition_heures", 2)))
+    faites = []
+    for c in clips:
+        d = decisions.get(c["id"], {})
+        if d.get("statut") in ("approuve", "rejete", "publie") or d.get("opposition") or not d.get("notifie_le"):
+            continue
+        if d.get("campagne") in a["campagnes_en_pause"]:
+            continue
+        if maintenant_utc - datetime.fromisoformat(d["notifie_le"]) < delai:
+            continue
+        av = avertissements(c, cfg, d)
+        if av:
+            d["bloque"] = av
+            continue
+        d.update(statut="approuve", approuve_par="exception", approuve_le=maintenant_utc.isoformat(timespec="seconds"))
+        faites.append(c["code"])
+    return faites
+
+
+# ------------------------------------------------------------------------------------------ passage complet
+def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: dict, sons: list[str],
+          maintenant_utc: datetime, *, ecrire: bool = False, lancer_montage=None, stats=None, reg=None,
+          chercher=None) -> dict:
+    """Un passage. Avec ecrire=False : calcule seulement (simulation). Retourne un résumé ; met à jour `etat`,
+    `campagnes` (participations autorisées) et `decisions` seulement si ecrire=True et l'agence est active."""
+    a = regl(cfg)
+    actif = vrai(a["actif"]) and ecrire
+    artistes = {x["cle"]: x for x in cfg.get("artistes", [])} if isinstance(cfg.get("artistes"), list) \
+        else (cfg.get("artistes") or {})
+    res = {"participer": [], "a_examiner": [], "produire": [], "arreter": [], "montages": [], "approuvees": [],
+           "comptes": [], "erreurs": []}
+    evals = {}
+    for cid, c in campagnes.items():
+        try:
+            ev = evaluer(c, a["criteres"], artistes, maintenant_utc)
+        except Exception as e:  # noqa: BLE001 — une campagne illisible n'arrête pas les autres
+            ev = {"decision": "A_EXAMINER", "motifs": [f"erreur d'analyse ({type(e).__name__})"]}
+            res["erreurs"].append(cid)
+        evals[cid] = ev
+        cle = {"PARTICIPER": "participer", "A_EXAMINER": "a_examiner", "PRODUIRE": "produire",
+               "ARRETER": "arreter"}.get(ev["decision"])
+        if cle:
+            res[cle].append(cid)
+    # participation automatique (autorisation prédéfinie du propriétaire = la règle, notée dans la fiche)
+    if actif and vrai(a["participation_auto"]) and not vrai(a["pause"]):
+        for cid in res["participer"]:
+            c = campagnes[cid]
+            if c.get("statut") in ("DECOUVERTE", "ANALYSEE", "ELIGIBLE") and cid not in a["campagnes_en_pause"]:
+                c["autorisation_participation"] = {"par": "proprietaire", "le": maintenant_utc.isoformat(timespec="seconds"),
+                                                   "mode": "autorisation_predefinie", "motifs": evals[cid]["motifs"]}
+                c.setdefault("historique", []).append({"de": c["statut"], "vers": "EN_ATTENTE_PARTICIPATION",
+                                                       "motif": "critères remplis (autorisation prédéfinie)",
+                                                       "le": maintenant_utc.isoformat(timespec="seconds")})
+                c["statut"] = "EN_ATTENTE_PARTICIPATION"
+    # production
+    en_cours = {k: v for k, v in (etat.get("en_cours") or {}).items()
+                if maintenant_utc - datetime.fromisoformat(v["lance_le"]) < timedelta(hours=3)}
+    jobs = besoins(evals, campagnes, clips, decisions, en_cours, a, sons)
+    res["montages"] = jobs
+    for cid, ev in evals.items():          # campagne en attente de matière : d'où viendra-t-elle ? (rien téléchargé ici)
+        if ev.get("bloque") == "son manquant" and chercher is not None:   # recherche seulement si on la donne
+            try:
+                ev["source_plan"] = sources.plan(reg or {"medias": {}}, artistes[ev["artiste"]]["nom"],
+                                                 titre_morceau(campagnes[cid]), liens_campagne(campagnes[cid]),
+                                                 chercher=chercher)
+            except Exception as e:  # noqa: BLE001
+                ev["source_plan"] = {"action": "erreur", "detail": type(e).__name__}
+    if actif and vrai(a["production_auto"]) and not vrai(a["pause"]) and lancer_montage:
+        for j in jobs:
+            try:
+                lancer_montage(j)
+                en_cours[j["campagne"]] = {"lance_le": maintenant_utc.isoformat(timespec="seconds"), "nb": j["nb"]}
+            except Exception as e:  # noqa: BLE001 — un montage raté n'empêche pas les autres
+                res["erreurs"].append(f"montage {j['campagne']} : {type(e).__name__}")
+    # rattacher les vidéos à leur campagne et leur choisir un compte
+    tz = ZoneInfo(cfg.get("fuseau", "Europe/Paris"))
+    for cid, ev in evals.items():
+        if ev["decision"] != "PRODUIRE":
+            continue
+        for c in clips_campagne(clips, ev["artiste"], titre_morceau(campagnes[cid])):
+            d = decisions.get(c["id"], {})
+            if actif:
+                d = decisions.setdefault(c["id"], {})
+                d.setdefault("campagne", cid)
+            if not d.get("chaine_prevue") and etat_clip(c, decisions) == "prete":
+                ch = choisir_compte(c, cfg.get("chaines", []), decisions, cid, maintenant_utc.astimezone(tz).date(),
+                                    tz, a, stats)
+                if ch:
+                    res["comptes"].append((c["code"], ch))
+                    if actif:
+                        d["chaine_prevue"] = ch
+    if actif:
+        res["approuvees"] = approuver_par_exception(clips, decisions, cfg, maintenant_utc)
+        etat.update(en_cours=en_cours, evaluations=evals, maj=maintenant_utc.isoformat(timespec="seconds"))
+        etat.setdefault("journal", []).append({"le": maintenant_utc.isoformat(timespec="seconds"),
+                                               **{k: (len(v) if isinstance(v, list) else v) for k, v in res.items()}})
+        etat["journal"] = etat["journal"][-500:]
+    res["evaluations"] = evals
+    return res
+
+
+def lancer_montage_cloud(job: dict) -> None:
+    """Workflow « Clips musique » (dépôt public : minutes gratuites). Le journal public ne montre que le nom du son."""
+    subprocess.run(["gh", "workflow", "run", "musique.yml", "-R", "humanabconsulting-bit/clipping-musique",
+                    "--ref", "main", "-f", "mode=son", "-f", f"source={job['source']}", "-f", f"artiste={job['artiste']}",
+                    "-f", f"titre={job['titre']}", "-f", f"nb_clips={job['nb']}", "-f", "visuels=banque",
+                    "-f", f"options={job['options']}"], check=True, capture_output=True, timeout=120,
+                   env=os.environ | ({"GH_TOKEN": os.environ["GH_TOKEN_ACTIONS"]} if os.environ.get("GH_TOKEN_ACTIONS") else {}))
+
+
+def sons_disponibles() -> list[str]:
+    """Noms des fichiers audio / vidéo des Releases « sons » puis « entrees » (lecture seule)."""
+    noms = []
+    for tag in ("sons", "entrees"):
+        r = subprocess.run(["gh", "api", f"repos/humanabconsulting-bit/clipping-musique-donnees/releases/tags/{tag}",
+                            "--jq", ".assets[].name"], capture_output=True, text=True, timeout=60)
+        if r.returncode == 0:
+            noms += [n for n in r.stdout.split() if Path(n).suffix.lower() in
+                     {".mp3", ".wav", ".m4a", ".flac", ".aac", ".mp4", ".mov", ".m4v", ".webm"}]
+    return noms
+
+
+def resume(res: dict, campagnes: dict) -> str:
+    t = lambda ids: ", ".join(campagnes[i].get("titre", i)[:28] for i in ids) or "—"  # noqa: E731
+    lignes = [f"Participer (critères remplis) : {t(res['participer'])}",
+              f"À examiner (ambiguës, mises de côté) : {t(res['a_examiner'])}",
+              f"En production : {t(res['produire'])}",
+              f"Arrêtées (clôturées/épuisées) : {len(res['arreter'])}",
+              "Montages à lancer : " + (", ".join(f"{j['artiste']} « {j['titre']} » ×{j['nb']}" for j in res["montages"]) or "—")]
+    bloquees = [f"{campagnes[c].get('titre', c)[:28]} ({e['bloque']})" for c, e in res["evaluations"].items() if e.get("bloque")]
+    if bloquees:
+        lignes.append("En attente de matière : " + ", ".join(bloquees))
+    if res["approuvees"]:
+        lignes.append("Approuvées sans opposition : " + ", ".join(res["approuvees"]))
+    if res["comptes"]:
+        lignes.append("Comptes proposés : " + ", ".join(f"{c}→{n}" for c, n in res["comptes"]))
+    return "\n".join(lignes)
+
+
+def main(argv=None) -> int:
+    from .commun import CLIPS, DATA, DECISIONS, ecrire, lire, maintenant, reglages
+    p = argparse.ArgumentParser(prog="python -m musique.agence")
+    p.add_argument("commande", nargs="?", default="cycle", choices=["cycle", "notification", "notifiee"])
+    p.add_argument("codes", nargs="?", default="")
+    p.add_argument("--ecrire", action="store_true")
+    p.add_argument("--discret", action="store_true", help="journal public : compteurs seulement, aucun nom")
+    a = p.parse_args(argv)
+    cfg = reglages()
+    fc = DATA / "campagnes.json"
+    camp_fichier = lire(fc, {"campagnes": {}})
+    clips, decisions = lire(CLIPS, []), lire(DECISIONS, {})
+    etat = lire(DATA / "agence.json", {"version": 1})
+    now = datetime.now(timezone.utc)
+    if a.commande == "notification":
+        print(notification(clips, decisions, cfg, camp_fichier["campagnes"], {}))
+        return 0
+    if a.commande == "notifiee":
+        n = noter_notifiees([x for x in a.codes.split(",") if x], clips, decisions, maintenant())
+        ecrire(DECISIONS, decisions)
+        print(f"{n} vidéo(s) notée(s) comme notifiées")
+        return 0
+    reg = lire(DATA / "medias.json", {"medias": {}})
+    res = cycle(cfg, camp_fichier["campagnes"], clips, decisions, etat, sons_disponibles(), now, ecrire=a.ecrire,
+                lancer_montage=lancer_montage_cloud, reg=reg, chercher=sources.chercher)
+    print(("ÉCRITURE" if a.ecrire and vrai(regl(cfg)["actif"]) else "SIMULATION (rien écrit, rien lancé)"))
+    if a.discret:
+        print({k: len(v) for k, v in res.items() if isinstance(v, (list, dict)) and k != "evaluations"})
+    else:
+        print(resume(res, camp_fichier["campagnes"]))
+    if a.ecrire and vrai(regl(cfg)["actif"]):
+        ecrire(fc, camp_fichier)
+        ecrire(DECISIONS, decisions)
+        ecrire(DATA / "agence.json", etat)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

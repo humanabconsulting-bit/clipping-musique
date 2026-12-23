@@ -130,6 +130,39 @@ API Pexels gratuite, plan gratuit Buffer, GitHub Actions gratuit.
 - Lecture : ne jamais cliquer « Non merci » / « Oui » sur la fenêtre « Bibliothèque de clips » (elle est cachée localement).
 - Tests (faux site local) : `node --test --test-concurrency=1 outils/2424/tests/*.test.js`.
 
+## Autonomie supervisée (23/12) — chef d'agence, récupération, centre de contrôle
+Le propriétaire a demandé (23/12) que la production devienne autonome : il ne veut plus être sollicité pour les
+décisions techniques ordinaires, seulement pour les résultats, les nouvelles campagnes, les publications, les gains
+et les vrais problèmes. **Ces autorisations ne s'appliquent qu'après sa validation finale** : jusque-là tout reste
+arrêté / en simulation. Une fois activées, elles REMPLACENT, dans leurs limites, l'ancienne règle « son accord pour
+chaque campagne et chaque publication » :
+- **Campagnes** (`musique/agence.py`, toutes les 3 h) : anciennes campagnes actives gardées (jamais abandonnées pour
+  une nouvelle) ; nouvelle offre → PARTICIPER seulement si TOUS les critères de `agence.criteres` sont remplis
+  (TikTok, rémunération, budget, dates, brief lu en entier, artiste avec `accord: true`, aucun mot bloquant) ;
+  le moindre doute → A_EXAMINER (mise de côté et signalée, jamais rejointe seule) ; clôturée / épuisée → ARRETER.
+  « X interdit » dans un brief est une CONTRAINTE de montage, pas un refus.
+- **Production** : 3–4 variantes au départ par campagne, puis stock entretenu (vidéos faites, programmées, publiées
+  comptées ; refusées non comptées) ; montage différent à chaque variante ; une source manquante ne bloque que sa campagne.
+- **Comptes** : 3–4 vidéos par compte et par jour, jamais le même son deux fois le même jour sur un compte, charge répartie.
+- **Validation par exception** : notification (campagne, vidéos, aperçus, compte, planning, avertissements) ; si elle
+  a été DÉLIVRÉE, sans opposition pendant le délai (2 h) et tous les contrôles bons → approuvée. Toute situation
+  ambiguë ou non conforme reste bloquée. Contenu de marque à cocher, son TikTok imposé : jamais en automatique.
+- **Après publication** (`musique/suivi.py`) : lien TikTok récupéré par Buffer et vérifié, échecs et doublons
+  signalés, file « à soumettre » ; la soumission reste l'action verrouillée de `outils/2424/actions/`.
+- **Interrupteurs** (`config/reglages.json` → `agence`, tous `false` par défaut ; réglage manquant = arrêté) :
+  `actif`, `participation_auto`, `production_auto`, `validation_par_exception.actif`, `pause`, `campagnes_en_pause`,
+  `comptes_en_pause`. Le centre de contrôle écrit aussi des ordres dans `data/commandes.json` (pause générale /
+  campagne / compte, refuser, approuver, annuler une publication pas encore faite), appliqués par la publication.
+- **Récupération des sons et clips** (`musique/sources.py`) : banque → ressources de la campagne → liens directs
+  (Drive, WeTransfer, SwissTransfer, Dropbox…) → recherche du clip officiel (YouTube Data API officielle avec une clé
+  gratuite, sinon MusicBrainz) → demande du fichier à l'artiste / au label → import manuel. **Pas de téléchargement
+  automatique depuis YouTube** (conditions de YouTube, même avec l'accord de l'artiste) ni de service type Loader.to.
+  Chaque fichier : contrôle, son vérifié, morceau identifié contre le master, son extrait par FFmpeg s'il manque.
+- **Centre de contrôle** : page de l'agent du Mac http://127.0.0.1:8766 (vue générale, campagnes, salle, planning
+  multi-comptes, production, erreurs, ordres). Ne publie rien elle-même.
+- Restent TOUJOURS interdits sans accord : payer quoi que ce soit, contourner une protection, acheter des vues /
+  faux engagement, réutiliser une session exposée, publier sans les contrôles.
+
 ## Dépôt de fichiers
 - Le propriétaire donne la matière par artiste (clips, vidéos) : lien WeTransfer / Drive dans le chat, ou fichiers.
 - Claude écrit le lien dans `a-deposer/<dossier>/lien.txt` du dépôt PRIVÉ (ou les fichiers dans ce dossier),
