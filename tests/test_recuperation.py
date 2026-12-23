@@ -1,0 +1,73 @@
+"""Moteur de récupération : connecteurs indépendants, ordre, versions suspectes (sans réseau, noms fictifs)."""
+from pathlib import Path
+
+from musique import recuperation as r
+
+INFO = {"lisible": True, "duree": 180.0, "taille": 10, "largeur": 1920, "hauteur": 1080, "son": True}
+
+
+def sonde(_f):
+    return dict(INFO)
+
+
+def test_type_lien_et_politique():
+    assert r.type_lien("https://we.tl/t-abc") == "wetransfer"
+    assert r.type_lien("https://www.tiktok.com/@x/video/1") == "tiktok"
+    assert r.type_lien("https://open.spotify.com/track/1") == "spotify"
+    assert r.type_lien("https://exemple.org/son.mp3") == "direct"
+    assert r.POLITIQUE["tiktok"] == "identifier" and r.POLITIQUE["youtube"] == "identifier"
+    assert r.POLITIQUE["drive"] == "recuperer"
+
+
+def test_correspondance_noms():
+    assert r.correspond("ArtisteA - Colombe feat. ArtisteB Clip Officiel", "ArtisteA ft ArtisteB", "COLOMBE") == 100
+    assert r.correspond("EmissionSoleil ArtisteA partie 2", "ArtisteA", "EMISSION SOLEIL") > 0   # mots collés
+    assert r.correspond("ArtisteA - Etoile", "ArtisteA", "COLOMBE") == 0
+    assert r.alertes_version("Colombe (Sped Up)", "Colombe") == ["accélérée"]
+    assert r.alertes_version("Colombe Remix", "Colombe Remix") == []          # demandé dans le titre
+
+
+def test_banques_ignore_les_montages():
+    assets = {"clips-2026-12": ["m0001_artistea_colombe.mp4"], "sons": ["artistea_colombe.m4a"],
+              "banque-artistea": ["artistea_colombe-clip.mp4", "artistea_etoile.mp4"]}
+    res = r.depuis_banques(assets, "artistea", "ArtisteA", "Colombe")
+    assert [x["nom"] for x in res] == ["artistea_colombe.m4a", "artistea_colombe-clip.mp4"]
+
+
+def test_mac_dedoublonne_et_ecarte_les_remix(tmp_path: Path):
+    for d in ("a", "b"):
+        (tmp_path / d).mkdir()
+        (tmp_path / d / "ArtisteA - Colombe Clip Officiel.mp4").write_bytes(b"x" * 10)
+    (tmp_path / "a" / "ArtisteA - Colombe (Remix).mp3").write_bytes(b"y")
+    (tmp_path / "a" / ".cache").mkdir()
+    (tmp_path / "a" / ".cache" / "ArtisteA - Colombe.mp4").write_bytes(b"z")
+    res = r.depuis_mac([tmp_path / "a", tmp_path / "b"], "artistea", "ArtisteA", "Colombe", sonde)
+    assert len(res) == 2 and res[0]["alertes"] == [] and res[1]["alertes"] == ["remix"]
+
+
+def test_une_methode_en_panne_n_arrete_pas_les_autres(tmp_path: Path):
+    (tmp_path / "ArtisteA - Colombe.mp4").write_bytes(b"x")
+
+    def panne(*_a):
+        raise RuntimeError("503")
+    res = r.rechercher("ArtisteA", "Colombe", "artistea", dossiers=[tmp_path], chercher_public=panne,
+                       ident=panne, sonde=sonde)
+    assert res["statut"] == "TROUVE" and res["source"]["methode"] == "local"
+    assert {j["methode"]: j["ok"] for j in res["journal"]}["public"] is False
+
+
+def test_banque_passe_avant_le_mac_et_blocage(tmp_path: Path):
+    (tmp_path / "ArtisteA - Colombe.mp4").write_bytes(b"x")
+    res = r.rechercher("ArtisteA", "Colombe", "artistea", assets={"sons": ["artistea_colombe.m4a"]},
+                       dossiers=[tmp_path], ident=lambda a, t: {}, sonde=sonde)
+    assert res["source"]["methode"] == "banque"
+    vide = r.rechercher("ArtisteA", "Minuit", "artistea", liens=["https://www.tiktok.com/@x/video/1"],
+                        ident=lambda a, t: {}, sonde=sonde)
+    assert vide["statut"] == "BLOQUE" and "Minuit" in vide["blocage"]
+    assert any(j["methode"] == "tiktok" for j in vide["journal"])
+
+
+def test_extrait_jamais_complet():
+    assert r.extrait({"duree": 45}, None)
+    assert r.extrait({"duree": 150}, 200)
+    assert not r.extrait({"duree": 198}, 200)
