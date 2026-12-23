@@ -165,6 +165,7 @@ def traiter(entrees: list[dict], reg: dict, suivi: dict, maximum: int = 5, telec
         ok = any(x["statut"] in ("QUALITE_VERIFIEE", "DEJA_LA") for x in res)
         essai = suivi["liens"].setdefault(e["cle"], {"essais": 0})
         essai.update(statut=res[0]["statut"] if not ok else "RECUPERE",
+                     raison="" if ok else acquisition.raison_sure(res[0].get("message", "")),
                      dernier=datetime.now(timezone.utc).isoformat(timespec="seconds"),
                      campagne=e["campagne"], ressource=e["ressource"])
         if not ok:

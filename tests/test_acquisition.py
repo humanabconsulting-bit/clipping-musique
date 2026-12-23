@@ -44,6 +44,12 @@ class Acquisition(unittest.TestCase):
         r = acquisition.acquerir("https://we.tl/t-x", artiste="a", reg={"version": 1, "medias": {}}, telecharger=refuse)
         self.assertEqual(r[0]["statut"], "ACCES_REFUSE")
         self.assertEqual(acquisition.statut_erreur("lien expiré"), "LIEN_EXPIRE")
+        self.assertEqual(acquisition.statut_erreur(
+            "WeTransfer a refusé le téléchargement (403). Le lien a peut-être expiré (7 jours)."), "ACCES_REFUSE",
+            "un « peut-être expiré » n'est jamais définitif")
+        self.assertEqual(acquisition.statut_erreur("HTTP 410 Gone"), "LIEN_EXPIRE")
+        self.assertEqual(acquisition.statut_erreur("ProxyError: Max retries"), "ACCES_REFUSE")
+        self.assertNotIn("http", acquisition.raison_sure("échec sur https://we.tl/t-abc et host='x.wetransfer.com'"))
         self.assertEqual(acquisition.statut_erreur("404 introuvable"), "SOURCE_MANQUANTE")
 
     def test_ranger(self):

@@ -14,6 +14,7 @@ Usage :
 from __future__ import annotations
 
 import argparse
+import re
 import shutil
 import subprocess
 import tempfile
@@ -52,15 +53,24 @@ def depuis_release(ref: str, dossier: Path, depot: str = "humanabconsulting-bit/
 
 
 def statut_erreur(message: str) -> str:
+    """Classe un échec. LIEN_EXPIRE seulement quand c'est CERTAIN (il n'est plus jamais réessayé) : un refus
+    « peut-être expiré » (403) reste ACCES_REFUSE, réessayé au passage suivant."""
     debut = message.split(" ", 1)[0].strip(" :")
     if debut in medias.STATUTS:
         return debut
     m = message.lower()
-    if any(x in m for x in ("expir", "410", "404", "introuvable")):
-        return "LIEN_EXPIRE" if "expir" in m or "410" in m else "SOURCE_MANQUANTE"
-    if any(x in m for x in ("403", "401", "refus", "captcha", "partage doit")):
+    if any(x in m for x in ("403", "401", "refus", "captcha", "partage doit", "proxy")):
         return "ACCES_REFUSE"
+    if re.search(r"\b410\b|a expiré|has expired|lien expiré|transfer expired", m):
+        return "LIEN_EXPIRE"
+    if re.search(r"\b404\b|introuvable|not found", m):
+        return "SOURCE_MANQUANTE"
     return "VALIDATION_NECESSAIRE"
+
+
+def raison_sure(message: str) -> str:
+    """Raison d'échec sans aucune adresse (pour le suivi privé)."""
+    return re.sub(r"https?://\S+|host='[^']+'", "<lien>", message)[:200]
 
 
 def acquerir(source: str, *, artiste: str, titre: str = "", type_media: str = "autre", campagne: str = "",
