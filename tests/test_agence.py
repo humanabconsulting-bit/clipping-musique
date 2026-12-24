@@ -253,7 +253,7 @@ class AlbumStock(unittest.TestCase):
         dec = {f"x{i}": {"statut": "publie"} for i in range(30)}
         with mock.patch.object(ag.strategie, "type_campagne", return_value={"type": "album", "indice": "t", "featuring": False}):
             res = ag.cycle(cfg(), {"c": c}, clips, dec, {}, ["artistea_minuit.mp3"], MAINTENANT,
-                           banque={"banque-artistea": {f"v{i}.mp4": {"largeur": 1080, "hauteur": 1920} for i in range(3)}})
+                           tracklist=lambda *_: ["Minuit"], banque={"banque-artistea": {f"v{i}.mp4": {"largeur": 1080, "hauteur": 1920} for i in range(3)}})
         self.assertTrue(res["montages"], res["evaluations"]["c"] if "evaluations" in res else res)
         self.assertEqual(res["montages"][0]["nb"], 2)
 
@@ -265,8 +265,15 @@ class VideoDeBase(unittest.TestCase):
             "a": {"campagnes": ["c"], "artiste": "x", "type": "tiktok", "duree": 10, "emplacements": ["release:entrees/x_court.mp4"]},
             "b": {"campagnes": ["c"], "artiste": "x", "type": "tiktok", "duree": 18, "emplacements": ["release:entrees/x_long.mp4"]},
             "i": {"campagnes": ["c"], "artiste": "x", "type": "interview", "duree": 40, "emplacements": ["release:entrees/x_itw.mp4"]}}}
+        self.assertFalse(ag.video_de_campagne(med, "c", "x"))
+        for fiche in med["medias"].values():
+            fiche.update(qualite={"audio": True, "video": True, "ok": True},
+                         statut="QUALITE_VERIFIEE", autorisation="campagne")
         self.assertEqual(ag.video_de_campagne(med, "c", "x"), "x_long.mp4")
-        self.assertEqual(ag.video_de_campagne(med, "c", "x", {"x_long.mp4": 1}), "x_court.mp4")
+        self.assertEqual(ag.video_de_campagne(med, "c", "x", deja={"x_long.mp4": 1}), "x_court.mp4")
+        # une source dont une vidéo a été bloquée (nudité) n'est plus reprise, même si elle est la moins utilisée
+        self.assertEqual(ag.video_de_campagne(med, "c", "x", exclues={"x_long.mp4"}), "x_court.mp4")
+        self.assertFalse(ag.video_de_campagne(med, "c", "x", exclues={"x_long.mp4", "x_court.mp4"}))
 
 
 class SansFichier(unittest.TestCase):

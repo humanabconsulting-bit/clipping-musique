@@ -58,12 +58,19 @@ def chevauche(fenetres: list[tuple[float, float]], depart: float, duree: float, 
 
 def depart_libre(duree_source: float, duree: float, fenetres: list[tuple[float, float]], prefere: float) -> float | None:
     """Un départ dans la vidéo source qui ne reprend aucun moment déjà utilisé dans CETTE vidéo (None si impossible)."""
-    marge = max(duree_source - duree, 0.0)
-    essais = [prefere] + [marge * i / 20 for i in range(21)]
-    for d in essais:
-        d = min(max(d, 0.0), marge)
-        if not chevauche(fenetres, d, duree):
-            return round(d, 2)
+    from math import ceil, floor, isfinite
+    if not all(map(isfinite, (duree_source, duree, prefere))) or duree <= 0 or duree_source < duree:
+        return None
+    # Départs au centième : tester les bornes des espaces libres plutôt que 21 points arbitraires.
+    maximum = floor((duree_source - duree) * 100 + 1e-8)
+    cible = min(max(round(prefere * 100), 0), maximum)
+    essais = {0, maximum, cible}
+    for a, b in fenetres:
+        essais.add(ceil((b + 0.2) * 100 - 1e-8))
+        essais.add(floor((a - duree - 0.2) * 100 + 1e-8))
+    for cent in sorted(essais, key=lambda x: (abs(x - cible), x)):
+        if 0 <= cent <= maximum and not chevauche(fenetres, cent / 100, duree, marge=0.2 - 1e-9):
+            return cent / 100
     return None
 
 

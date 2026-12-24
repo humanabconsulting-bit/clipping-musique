@@ -1,0 +1,61 @@
+name: Consolider les données (branches des tâches planifiées)
+
+# Les tâches planifiées Claude ne peuvent pousser que sur des branches `claude/*` du dépôt de données.
+# Ce workflow (jeton DONNEES_TOKEN) les ramène dans `main` champ par champ avec outils/consolider_branches.py
+# (journal = union, aperçus = union, décisions : main fait foi, campagnes : lecture la plus récente pour les
+# champs du site, chef d'agence conservé). Rien n'est écrasé. Journal public : seulement des compteurs.
+# Les branches ne sont supprimées que sur demande (supprimer=true) et seulement si leur contenu est retrouvé dans main.
+on:
+  workflow_dispatch:
+    inputs:
+      supprimer:
+        description: "Supprimer les branches claude/* une fois consolidées"
+        default: "false"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: musique-donnees
+  cancel-in-progress: false
+
+jobs:
+  consolider:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: "📥 Données (historique complet)"
+        env:
+          JETON: ${{ secrets.DONNEES_TOKEN }}
+        run: |
+          git clone -q "https://x-access-token:${JETON}@github.com/humanabconsulting-bit/clipping-musique-donnees" donnees
+      - name: "🧩 Consolidation"
+        run: |
+          python3 outils/consolider_branches.py donnees --ecrire > rapport.json
+          python3 -c "import json;r=json.load(open('rapport.json'));print('branches', len(r['branches']));print('avant/après', r['avant_apres']);print('conflits', len(r['conflits']));print('autres fichiers', len(r['autres_fichiers']))"
+          python3 -c "import json,sys;sys.exit(1 if json.load(open('rapport.json'))['autres_fichiers'] else 0)" || { echo "Fichiers inattendus sur une branche : consolidation arrêtée"; exit 1; }
+      - name: "💾 Sauvegarde dans main"
+        run: |
+          cd donnees
+          git config user.name "clipping-musique-bot"
+          git config user.email "clipping-musique-bot@users.noreply.github.com"
+          git add data/ && git diff --cached --quiet && { echo "rien à consolider"; exit 0; }
+          git commit -q -m "Consolidation des branches des tâches planifiées"
+          for i in 1 2 3 4; do git pull -q --rebase && git push -q origin HEAD:main && exit 0; sleep $((i * 5)); done
+          exit 1
+      - name: "🧹 Branches consolidées"
+        if: ${{ inputs.supprimer == 'true' }}
+        run: |
+          cd donnees && git fetch -q --prune origin
+          python3 ../outils/consolider_branches.py . > ../apres.json
+          python3 - <<'E'
+          import json, subprocess
+          r = json.load(open("../apres.json"))
+          aa = r["avant_apres"]
+          if any(a != b for a, b in (aa["journal_entrees"], aa["apercus"], aa["campagnes"])):
+              raise SystemExit("une branche apporte encore des données : aucune suppression")
+          for b in r["branches"]:
+              subprocess.run(["git", "push", "-q", "origin", "--delete", b.removeprefix("origin/")], check=True)
+          print("branches supprimées :", len(r["branches"]))
+          E

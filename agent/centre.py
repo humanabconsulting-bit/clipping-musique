@@ -156,6 +156,7 @@ def donnees(dossier: Path, maintenant: datetime | None = None) -> dict:
             "budget_restant": c.get("budget_restant"), "date_fin": c.get("date_fin") or "—",
             "ressources": len(c.get("ressources") or []), "montages": len(liees),
             "publiees": sum(v["etat"].startswith("publiée") for v in liees), "en_pause": cid in p["campagnes"],
+            "bibliotheque_proposee": c.get("bibliotheque_proposee") is True,
             "bloque": ev.get("bloque", ""),
             "revenus": sum((s or {}).get("gains", 0) for k, s in ((stats.get("publications") or {}).items()
                                                                    if isinstance(stats, dict) else [])
@@ -215,7 +216,12 @@ def sections(d: dict) -> str:
     lignes = []
     for c in d["campagnes"]:
         bout = _bouton("reprise_campagne" if c["en_pause"] else "pause_campagne", c["id"], "▶" if c["en_pause"] else "⏸")
-        lignes.append(f"<tr><td><b>{e(c['titre'])}</b><br><small>{e(c['brief'][:140])}</small></td><td>{e(c['statut'])}"
+        invitation = ""
+        if c.get("bibliotheque_proposee") and c["id"].isascii() and c["id"].isalnum():
+            invitation = (f'<br><a href="https://2424media.com/clipper/campaigns/{c["id"]}" '
+                          'target="_blank" rel="noreferrer">Bibliothèque proposée · ouvrir la campagne</a>'
+                          f'<br><small>Dossier local · bibliotheque-2424/{c["id"]}</small>')
+        lignes.append(f"<tr><td><b>{e(c['titre'])}</b>{invitation}<br><small>{e(c['brief'][:140])}</small></td><td>{e(c['statut'])}"
                       f"<br><b>{e(c['decision'])}</b>{' ⏸' if c['en_pause'] else ''}</td><td>{e(c['remuneration'])}</td>"
                       f"<td>{e(str(c['budget_restant']))} €</td><td>{e(str(c['date_fin'])[:10])}</td><td>{c['ressources']}</td>"
                       f"<td>{c['montages']} / {c['publiees']}</td><td>{c['revenus']:.2f} €</td>"

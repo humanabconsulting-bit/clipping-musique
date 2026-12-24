@@ -187,3 +187,22 @@ chaque campagne et chaque publication » :
 - `GIT_OK` : l'accès Git en lecture fonctionne déjà. `GH_HELPER_OK` : l'accès GitHub CLI fonctionne et peut fournir les identifiants à Git sans les afficher. Pour récupérer une copie de travail de lecture absente, relancer avec `--clone <nouveau-dossier-local>` (ne jamais écraser un dossier existant). Le helper n'est pas persisté dans la configuration Git.
 - `ACCES_NON_VERIFIE` ou `API_OK_GIT_ECHEC` : signaler le résultat, ne pas demander de jeton dans le chat, ne pas répéter en boucle. Faire effectuer les opérations distantes par les workflows existants qui utilisent DONNEES_TOKEN. Le diagnostic ne prouve pas les droits d'écriture de la session Claude.
 - Le workflow `Diagnostic privé (lecture seule)` peut être lancé manuellement pour contrôler le secret existant dans GitHub Actions, sans montage, publication, participation ni soumission. Ne pas dupliquer les tâches de production. Aucun contenu privé n'est affiché dans les journaux.
+
+## Bibliothèque de clips 2424 — procédure pour les montages déjà fournis
+- Lors de la lecture de la fiche après participation et des campagnes déjà rejointes, conserver uniquement
+  le signal `bibliotheque_proposee` dans les données privées. La carte permanente « Ouvrir la bibliothèque »
+  est aussi un signal. Ne jamais copier le code personnel, les liens privés ou le bloc d'accès dans le brief,
+  les journaux, les captures, les messages, le dépôt ou un service tiers. En lecture, ne répondre à aucune invitation.
+- Le propriétaire ouvre lui-même la bibliothèque avec son code personnel sur le site indiqué dans la campagne.
+  Utiliser les fichiers autorisés déposés localement. Le connecteur de projection ne se connecte pas à la bibliothèque.
+- Le Mac prépare un dossier par campagne active signalée dont le budget restant atteint 100 €.
+  Ne pas envoyer les prêts-à-poster dans la banque Lifestyle ni les traiter comme des masters audio.
+  Priorité à la version sans texte pour l'adaptation. Garder les originaux intacts. Conserver les crédits.
+- Si l'écriture est incrustée, demander une version sans texte si nécessaire. Ne pas recouvrir, effacer ou
+  doubler l'écriture. Si les droits de modification, le son ou les mots restent incertains, laisser en contrôle.
+  La calligraphie rose ne s'applique qu'aux sources Full HD confirmées sans texte, avec adaptation autorisée,
+  paroles vérifiées et minutées et contrôle OCR sans alerte. Ne jamais inventer un mot.
+- Relire le brief intégral, vérifier la musique imposée, les voix, les formats interdits, les doublons, les images
+  sensibles, la miniature et les droits. Le contrôle automatique ne certifie pas ces points.
+  Aucun aperçu local n'est une validation. Ne jamais l'envoyer directement à Buffer ou à 2424.
+  Voir agent/BIBLIOTHEQUE.md pour les formats et les tests.

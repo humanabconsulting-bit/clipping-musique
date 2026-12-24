@@ -156,5 +156,22 @@ class RechercheYouTube(unittest.TestCase):
             sources.chercher_youtube("ArtisteA", "Minuit", cle="")
 
 
+class Variantes(unittest.TestCase):
+    def test_espace(self):
+        self.assertTrue(sources.officiel_probable(dict(chaine="Les Rives", titre="Bleu-Nuit (Lyrics Video)"), "LesRives feat Ami", "Bleu Nuit"))
+
+    def test_paroles(self):
+        self.assertEqual(sources.type_video("Bleu Nuit (Lyrics Video)"), "paroles")
+
+    def test_homonyme(self):
+        self.assertFalse(sources.officiel_probable(dict(chaine="Autre Music", titre="Bleu Nuit"), "LesRives", "Bleu Nuit"))
+
+    def test_label(self):
+        self.assertTrue(sources.officiel_probable(dict(chaine="Exemple Records", titre="Les Rives - Bleu Nuit"), "Les Rives", "Bleu Nuit"))
+
+    def test_remix(self):
+        self.assertFalse(sources.officiel_probable(dict(chaine="Les Rives", titre="Bleu Nuit remix"), "LesRives", "Bleu Nuit"))
+
+
 if __name__ == "__main__":
     unittest.main()

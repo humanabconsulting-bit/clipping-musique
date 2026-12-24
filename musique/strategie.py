@@ -176,9 +176,20 @@ def plan(c: dict, cle: str, sons: list[str], banque: dict, clips_par_titre: dict
          trouver_son, *, tracklist=None, stats=None, resoudre=None) -> dict:
     """Plan complet pour une campagne : type, morceaux classés, volume, nouvelles variantes, matière."""
     t = type_campagne(c)
-    liste = morceaux(c, cle, sons, tracklist=tracklist, stats=stats, resoudre=resoudre)
+    liste = pistes_projet(c, cle, sons, tracklist=tracklist, stats=stats, resoudre=resoudre)
     total = volume(c, len(liste), aujourd_hui, t["type"])
-    a_faire = repartition(liste, total, clips_par_titre)
-    for m in a_faire:
-        m["matiere"] = matiere(cle, m["titre"], sons, banque, trouver_son)
-    return {**t, "morceaux": liste, "volume": total, "a_faire": a_faire}
+    compte = {norm(m["titre"]): clips_par_titre.get(norm(m["titre"]), 0) for m in liste}
+    prets, attentes = [], []
+    for m in liste:
+        info = matiere(cle, m["titre"], sons, banque, trouver_son)
+        (prets if info["pret"] else attentes).append({**m, "matiere": info})
+    a_faire = repartition(prets, total, compte)
+    return {**t, "morceaux": liste, "volume": total, "a_faire": a_faire, "attentes": attentes}
+
+
+def pistes_projet(c, cle, sons, *, tracklist=None, stats=None, resoudre=None):
+    """Un ancien son de l'artiste ne prouve pas qu'il figure sur cet album."""
+    if type_campagne(c)["type"] not in ("album", "ep", "mixtape"):
+        return morceaux(c, cle, sons, tracklist=tracklist, stats=stats, resoudre=resoudre)
+    pistes = morceaux(c, cle, [], tracklist=tracklist, stats=stats, resoudre=resoudre)
+    return [m for m in pistes if m["origine"] != "titre de la campagne"]
