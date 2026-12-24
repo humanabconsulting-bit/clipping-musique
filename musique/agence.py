@@ -43,7 +43,7 @@ DEFAUT = {
     "campagnes_en_pause": [],          # identifiants de campagnes en pause
     "comptes_en_pause": [],            # noms de comptes TikTok en pause
     "participation_auto": False,       # rejoindre seul les campagnes qui remplissent TOUS les critères
-    "participation_max_par_jour": 2,   # nouvelles campagnes rejointes seules, au plus, par jour
+    "participation_plafond_jour": 5,   # plafond absolu ; la limite réelle est calculée (limite_participations)
     "production_auto": False,          # lancer seul les montages de la file
     "validation_par_exception": {"actif": False, "delai_opposition_heures": 2},
     "variantes_initiales": 4,          # 3 à 4 au départ (3 si peu de matière ou petit budget)
@@ -257,6 +257,22 @@ def trouver_artiste(c: dict, artistes: dict) -> dict | None:
     return None
 
 
+def artiste_auto(c: dict, accord: dict) -> dict | None:
+    """Artiste d'une campagne absent des réglages, créé grâce à l'accord GÉNÉRAL du propriétaire
+    (config → accords_artistes.tous = true, 23/12 : « j'ai l'autorisation de tous les artistes »)."""
+    if not (accord or {}).get("tous") is True:
+        return None
+    brut = (c.get("artiste_ou_streamer") or c.get("titre", "").split(" - ")[0]).strip()
+    nom = re.split(r" (?:ft|feat|featuring|x|et) | & ", brut, flags=re.I)[0].strip()
+    cle = re.sub(r"[^a-z0-9]", "", norm(nom))
+    if not cle or len(cle) > 30:
+        return None
+    return {"cle": cle, "nom": nom.title() if nom.isupper() else nom, "tiktok": "", "accord": True,
+            "accord_note": f"accord général du propriétaire (accords_artistes.tous) — ajouté seul le "
+                           f"{date.today():%d/%m/%Y} pour la campagne « {c.get('titre', '')} »",
+            "contenu_de_marque": False, "hashtags": "", "ajoute_par": "agence"}
+
+
 def liens_campagne(c: dict) -> list[str]:
     return [r.get("url") or r.get("lien") for r in c.get("ressources") or [] if isinstance(r, dict)
             and (r.get("url") or r.get("lien"))]
@@ -290,8 +306,23 @@ def etat_clip(c: dict, decisions: dict) -> str:
     return "prete"
 
 
+TYPES_BASE = {"tiktok", "teaser", "autre", "clip_officiel", "exclusif"}
+
+
+def video_de_campagne(medias: dict, cid: str, cle: str) -> str:
+    """Nom de la vidéo (avec son) fournie par CETTE campagne et rangée dans une banque, sinon ""."""
+    for f in (medias.get("medias") or {}).values():
+        if cid in (f.get("campagnes") or []) and f.get("artiste") == cle and f.get("type") in TYPES_BASE:
+            for e in f.get("emplacements") or []:
+                nom = e.split("/")[-1]
+                if e.startswith("release:") and nom.lower().endswith((".mp4", ".mov", ".m4v")) and f.get("son", True):
+                    return nom
+    return ""
+
+
 def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en_cours: dict, a: dict,
-            sons: list[str], banque: dict | None = None, stats_titres: dict | None = None) -> list[dict]:
+            sons: list[str], banque: dict | None = None, stats_titres: dict | None = None,
+            medias: dict | None = None, tracklist=None, resoudre=None) -> list[dict]:
     """Montages à lancer, par ordre de priorité. Une campagne sans son disponible est signalée et les autres
     continuent. `en_cours` : montages lancés et pas encore arrivés (clé = campagne)."""
     jobs = []
@@ -306,11 +337,11 @@ def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en
             # projet complet : plusieurs morceaux, volume adapté au budget / aux jours / aux performances
             faits = {}
             for x in clips:
-                if x.get("artiste") == cle:
+                if x.get("artiste") == cle and etat_clip(x, decisions) != "refusee":   # refusées : non comptées
                     k = strategie.norm(re.split(r"[(\[]| feat| ft", x.get("titre_son") or "", flags=re.I)[0])
                     faits[k] = faits.get(k, 0) + 1
             pl = strategie.plan(c, cle, sons, banque or {}, faits, date.today(), trouver_son,
-                                stats=(stats_titres or {}).get(cle))
+                                stats=(stats_titres or {}).get(cle), tracklist=tracklist, resoudre=resoudre)
             ev["morceaux"] = [m["titre"] for m in pl["morceaux"]]
             for m in pl["a_faire"]:
                 if not m["matiere"]["pret"]:
@@ -322,6 +353,13 @@ def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en
                              "options": options_variantes(d, ev.get("contraintes", []))})
             continue
         source = trouver_son(sons, cle, titre)
+        mode = "son"
+        if not source:
+            # pas de son seul, mais une VIDÉO fournie par la campagne avec son propre son (ex. TikTok d'annonce) :
+            # montage en mode « base » (la vidéo reste le fil, extraits de la banque autour)
+            base = video_de_campagne(medias or {}, cid, cle)
+            if base:
+                source, mode = base, "base"
         if not source and typ["type"] in ("interview", "promo", "streamer"):
             # la matière est la VIDÉO elle-même (émission, interview, live) : pas de morceau à chercher
             ev.setdefault("motifs", []).append("vidéo de l'émission / de l'artiste absente de nos banques")
@@ -342,7 +380,7 @@ def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en
             n = a["stock_min"] - etats.count("prete")
         else:
             continue
-        jobs.append({"campagne": cid, "artiste": cle, "titre": titre, "source": source, "nb": min(n, 4),
+        jobs.append({"campagne": cid, "artiste": cle, "titre": titre, "source": source, "nb": min(n, 4), "mode": mode,
                      "contraintes": ev.get("contraintes", []), "deja": len(deja),
                      "options": options_variantes(len(deja), ev.get("contraintes", []))})
     return jobs[: a["montages_max_par_passage"]]
@@ -482,9 +520,38 @@ def approuver_par_exception(clips: list[dict], decisions: dict, cfg: dict, maint
 
 
 # ------------------------------------------------------------------------------------------ passage complet
+def limite_participations(a: dict, cfg: dict, campagnes: dict, evals: dict, clips: list[dict], sons: list[str],
+                          candidates: list[str]) -> dict:
+    """Combien de NOUVELLES campagnes rejoindre aujourd'hui, selon :
+    - la capacité de publication : somme des publications par jour des comptes actifs (hors pause) ;
+    - la charge : chaque campagne rejointe qui produit (son disponible ou vidéos déjà faites) prend 1 créneau par jour ;
+      une campagne bloquée (son manquant) ne prend rien ;
+    - le potentiel : une candidate bien plus rentable que les campagnes en cours (priorité ≥ 1,5 × la meilleure)
+      obtient une place même si les comptes sont pleins (elle passera devant) ;
+    - un plafond absolu (participation_plafond_jour)."""
+    comptes = [c for c in cfg.get("chaines", []) if c.get("actif") and c.get("nom") not in a["comptes_en_pause"]]
+    capacite = sum(int(c.get("par_jour") or a["par_compte_par_jour"]) for c in comptes)
+    productives = []
+    for cid, ev in evals.items():
+        if ev.get("decision") != "PRODUIRE":
+            continue
+        c, cle = campagnes[cid], ev.get("artiste") or ""
+        if trouver_son(sons, cle, titre_morceau(c)) or clips_campagne(clips, cle, titre_morceau(c)):
+            productives.append(ev.get("priorite") or 0)
+    places = capacite - len(productives)
+    meilleure_en_cours = max(productives, default=0)
+    fortes = [k for k in candidates if (evals[k].get("priorite") or 0) >= 1.5 * meilleure_en_cours > 0]
+    limite = max(places, 1 if fortes else 0)
+    limite = max(0, min(limite, int(a.get("participation_plafond_jour", 5)), len(candidates)))
+    raison = (f"{capacite} publication(s)/jour sur {len(comptes)} compte(s), {len(productives)} campagne(s) déjà en "
+              f"production → {max(places, 0)} place(s)" + (" (+1 pour une campagne à fort potentiel)" if fortes and places <= 0 else ""))
+    return {"limite": limite, "capacite": capacite, "en_production": len(productives), "raison": raison}
+
+
 def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: dict, sons: list[str],
           maintenant_utc: datetime, *, ecrire: bool = False, lancer_montage=None, stats=None, reg=None,
-          chercher=None, assets=None, banque=None, dossiers=None, ident=None, stats_titres=None) -> dict:
+          chercher=None, assets=None, banque=None, dossiers=None, ident=None, stats_titres=None,
+          tracklist=None, resoudre=None) -> dict:
     """Un passage. Avec ecrire=False : calcule seulement (simulation). Retourne un résumé ; met à jour `etat`,
     `campagnes` (participations autorisées) et `decisions` seulement si ecrire=True et l'agence est active."""
     a = regl(cfg)
@@ -494,6 +561,16 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
     res = {"participer": [], "a_examiner": [], "produire": [], "arreter": [], "montages": [], "approuvees": [],
            "comptes": [], "erreurs": []}
     evals = {}
+    res["artistes_ajoutes"] = []
+    for cid, c in campagnes.items():                 # artistes inconnus : accord général du propriétaire
+        try:
+            if c.get("statut") not in ("TERMINEE", "IGNOREE") and not trouver_artiste(c, artistes):
+                nouv = artiste_auto(c, cfg.get("accords_artistes"))
+                if nouv and nouv["cle"] not in artistes:
+                    artistes[nouv["cle"]] = nouv
+                    res["artistes_ajoutes"].append(nouv)
+        except Exception:  # noqa: BLE001 — fiche illisible : traitée (à examiner) juste après
+            pass
     for cid, c in campagnes.items():
         try:
             ev = evaluer(c, a["criteres"], artistes, maintenant_utc)
@@ -510,10 +587,12 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
         jour = maintenant_utc.date().isoformat()
         deja = sum(1 for c in campagnes.values() if (c.get("autorisation_participation") or {}).get("mode")
                    == "autorisation_predefinie" and str(c["autorisation_participation"].get("le", ""))[:10] == jour)
+        lim = limite_participations(a, cfg, campagnes, evals, clips, sons, res["participer"])
+        res["limite_participations"] = lim
         for cid in sorted(res["participer"], key=lambda k: -(evals[k].get("priorite") or 0)):
             c = campagnes[cid]
-            if deja >= int(a.get("participation_max_par_jour", 2)):
-                evals[cid].setdefault("motifs", []).append("limite de participations du jour atteinte : demain")
+            if deja >= lim["limite"]:
+                evals[cid].setdefault("motifs", []).append(f"pas rejointe aujourd'hui : {lim['raison']}")
                 continue
             if c.get("statut") in ("DECOUVERTE", "ANALYSEE", "ELIGIBLE") and cid not in a["campagnes_en_pause"]:
                 deja += 1
@@ -526,7 +605,8 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
     # production
     en_cours = {k: v for k, v in (etat.get("en_cours") or {}).items()
                 if maintenant_utc - datetime.fromisoformat(v["lance_le"]) < timedelta(hours=3)}
-    jobs = besoins(evals, campagnes, clips, decisions, en_cours, a, sons, banque, stats_titres)
+    jobs = besoins(evals, campagnes, clips, decisions, en_cours, a, sons, banque, stats_titres, medias=reg,
+                   tracklist=tracklist, resoudre=resoudre)
     res["montages"] = jobs
     for cid, ev in evals.items():          # son manquant : le moteur de récupération cherche partout (rien téléchargé ici)
         if ev.get("bloque") == "son manquant" and assets is not None:
@@ -590,7 +670,7 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
 def lancer_montage_cloud(job: dict) -> None:
     """Workflow « Clips musique » (dépôt public : minutes gratuites). Le journal public ne montre que le nom du son."""
     subprocess.run(["gh", "workflow", "run", "musique.yml", "-R", "humanabconsulting-bit/clipping-musique",
-                    "--ref", "main", "-f", "mode=son", "-f", f"source={job['source']}", "-f", f"artiste={job['artiste']}",
+                    "--ref", "main", "-f", f"mode={job.get('mode', 'son')}", "-f", f"source={job['source']}", "-f", f"artiste={job['artiste']}",
                     "-f", f"titre={job['titre']}", "-f", f"nb_clips={job['nb']}", "-f", "visuels=banque",
                     "-f", f"options={job['options']}"], check=True, capture_output=True, timeout=120,
                    env=os.environ | ({"GH_TOKEN": os.environ["GH_TOKEN_ACTIONS"]} if os.environ.get("GH_TOKEN_ACTIONS") else {}))
@@ -627,6 +707,7 @@ def resume(res: dict, campagnes: dict) -> str:
               f"À examiner (ambiguës, mises de côté) : {t(res['a_examiner'])}",
               f"En production : {t(res['produire'])}",
               f"Arrêtées (clôturées/épuisées) : {len(res['arreter'])}",
+              "Artistes ajoutés (accord général) : " + (", ".join(x["nom"] for x in res.get("artistes_ajoutes", [])) or "—"),
               "Montages à lancer : " + (", ".join(f"{j['artiste']} « {j['titre']} » ×{j['nb']}" for j in res["montages"]) or "—")]
     bloquees = [f"{campagnes[c].get('titre', c)[:28]} ({e['bloque']})" for c, e in res["evaluations"].items() if e.get("bloque")]
     if bloquees:
@@ -683,7 +764,8 @@ def main(argv=None) -> int:
     res = cycle(cfg, camp_fichier["campagnes"], clips, decisions, etat, sons, now, ecrire=a.ecrire,
                 lancer_montage=lancer_montage_cloud, reg=reg, chercher=sources.chercher, assets=assets,
                 banque=lire(DATA / "banque.json", {}), ident=recuperation.identite,
-                stats_titres=perf.get("stats_titres"))
+                stats_titres=perf.get("stats_titres"), tracklist=recuperation.tracklist_deezer,
+                resoudre=recuperation.resoudre_titre)
     print(("ÉCRITURE" if a.ecrire and vrai(regl(cfg)["actif"]) else "SIMULATION (rien écrit, rien lancé)"))
     if a.discret:
         print({k: len(v) for k, v in res.items() if isinstance(v, (list, dict)) and k != "evaluations"})
@@ -695,6 +777,10 @@ def main(argv=None) -> int:
             catalogue.main(["construire"])
         except Exception as e:  # noqa: BLE001
             print("catalogue non reconstruit :", type(e).__name__)
+        if res.get("artistes_ajoutes") and isinstance(cfg.get("artistes"), list):
+            from .commun import CONFIG
+            cfg["artistes"] += res["artistes_ajoutes"]
+            ecrire(CONFIG, cfg)
         ecrire(DATA / "performances.json", perf)
         ecrire(fc, camp_fichier)
         ecrire(DECISIONS, decisions)

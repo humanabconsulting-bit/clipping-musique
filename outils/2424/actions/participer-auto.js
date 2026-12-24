@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ACTION VERROUILLÉE — rejoindre les campagnes que le chef d'agence a marquées « autorisation prédéfinie ».
-// Usage : node outils/2424/actions/participer-auto.js [--max 2]
+// Usage : node outils/2424/actions/participer-auto.js [--max N]  (limite du jour calculée par le chef d'agence)
 //
 // Pour chaque campagne au statut EN_ATTENTE_PARTICIPATION avec autorisation_participation.par = "proprietaire",
 // on revérifie les critères les plus sensibles sur les données du jour (budget restant ≥ minimum, date de fin,
@@ -16,7 +16,7 @@ const { participer } = require('./participer');
 function criteres(reglagesComplets) {
   const a = (reglagesComplets && reglagesComplets.agence) || {};
   const c = a.criteres || {};
-  return { actif: a.participation_auto === true, max: Number(a.participation_max_par_jour || 2),
+  return { actif: a.participation_auto === true, max: Number(a.participation_plafond_jour || 5),
     budgetMin: Number(c.budget_restant_min ?? 100), joursMin: Number(c.jours_restants_min ?? 3) };
 }
 

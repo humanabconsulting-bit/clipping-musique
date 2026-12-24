@@ -260,6 +260,68 @@ def identite_deezer(artiste: str, titre: str, http=None) -> dict:
         return {"trouve": False, "raison": type(e).__name__}
 
 
+def _sans_espace(t: str) -> str:
+    return norm(t).replace(" ", "")
+
+
+def _sigle(t: str) -> str:
+    """« Les Dents Du Bonheur (Réédition) » → « lddb » : initiales des mots hors parenthèses."""
+    return "".join(w[0] for w in norm(re.sub(r"\(.*?\)|\[.*?\]", "", t)).split())
+
+
+def tracklist_deezer(artistes: str, projet: str, http=None) -> list[str]:
+    """Tracklist OFFICIELLE d'un projet (API publique de Deezer, gratuite, sans clé). Reconnaît le nom exact, un nom
+    contenu, ou un sigle (« LDDB » = « Les Dents Du Bonheur ») ; préfère la réédition si le projet en parle.
+    Lève une exception si rien n'est trouvé (strategie.morceaux continue alors sans tracklist)."""
+    import requests
+    http = http or requests
+    principal = re.split(r" (?:ft|feat|featuring|x|et) | & ", norm(artistes))[0]
+    r = http.get("https://api.deezer.com/search/album", params={"q": principal}, timeout=20)
+    albums = [a for a in r.json().get("data", []) if _sans_espace(a.get("artist", {}).get("name", "")) == principal.replace(" ", "")]
+    p_mots = norm(projet).split()
+    reed = any(w.startswith("reed") or w in ("deluxe", "edition") for w in p_mots)
+    cle = " ".join(w for w in p_mots if not (w.startswith("reed") or w in ("deluxe", "edition", "album", "projet")))
+
+    def score(a):
+        t = norm(a.get("title", ""))
+        s = 3 if norm(re.sub(r"\(.*?\)", "", a["title"])).strip() == cle else 2 if cle and cle in t else \
+            2 if cle.replace(" ", "") and _sigle(a["title"]).startswith(cle.replace(" ", "")) else 0
+        return s + (1 if s and reed == ("reedition" in t or "deluxe" in t) else 0), a.get("nb_tracks") or 0
+    albums = sorted((a for a in albums if score(a)[0] > 0), key=score, reverse=True)
+    if not albums:
+        raise LookupError(f"projet « {projet} » introuvable sur Deezer")
+    t = http.get(f"https://api.deezer.com/album/{albums[0]['id']}/tracks", params={"limit": 100}, timeout=20).json()
+    return [x["title"] for x in t.get("data", [])]
+
+
+def resoudre_titre(artiste: str, titre_brief: str, http=None) -> str | None:
+    """Titre du brief qui n'est pas un vrai titre (« le morceau Genezio Mous K ») → titre officiel du morceau
+    (« LA CITÉ (feat. Mous-K) ») par la recherche publique de Deezer. None si rien de sûr."""
+    try:
+        import requests
+        http = http or requests
+        principal = re.split(r" (?:ft|feat|featuring|x|et) | & ", norm(artiste))[0]
+        r = http.get("https://api.deezer.com/search", params={"q": titre_brief}, timeout=20)
+        reste = norm(titre_brief).replace(principal, " ").split()
+        candidats = [t for t in r.json().get("data", [])[:10]
+                     if _sans_espace(t.get("artist", {}).get("name", "")) == principal.replace(" ", "")]
+        for t in candidats:
+            titre = t.get("title", "")
+            if _sans_espace(titre) == _sans_espace(titre_brief):
+                return titre
+            if reste and all(w in norm(titre) for w in reste):      # les invités cités sont dans le titre officiel
+                return titre
+        # sinon : invités cités = crédits du morceau (« LA CITÉ » a Mous-K dans ses contributeurs)
+        for t in candidats[:5]:
+            d = http.get(f"https://api.deezer.com/track/{t['id']}", timeout=20).json()
+            invites = " ".join(norm(c.get("name", "")) for c in d.get("contributors", [])[1:])
+            if reste and invites and _sans_espace(" ".join(reste)) in invites.replace(" ", ""):
+                return t.get("title")
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
 def identite(artiste: str, titre: str, http=None) -> dict:
     """MusicBrainz, puis Deezer si MusicBrainz échoue (souvent en panne ou en retard sur les sorties)."""
     mb = identite_musicbrainz(artiste, titre, http)

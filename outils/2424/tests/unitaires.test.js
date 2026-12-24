@@ -274,3 +274,14 @@ test('date de fin passée sur une campagne ouverte → année suivante, valeur l
   const tresVieille = An.corrigerDateFin({ statut_site: 'offre', date_fin: '2023-05-01' }, R);
   assert.equal(tresVieille.date_fin, '2023-05-01'); assert.match(tresVieille.date_fin_corrigee, /à vérifier/);
 });
+
+test('page d\'une campagne terminée (plus de rémunération ni budget) → statut terminee, pas PAGE_CHANGEE', () => {
+  const texte = ['Mes campagnes', 'ARTISTEA - EMISSION', 'Terminée', 'Aperçu', 'Soumettre', 'Mes vidéos', 'Mes gains',
+    'Comment tu es payé', 'Aucune rémunération aux vues ouverte pour l\'instant.', 'Brief de la campagne',
+    'À respecter pour que tes vues soient rémunérées (contrat, art. 4).', 'Clipping libre autour de l\'émission.',
+    'Mis à jour il y a 1h'].join('\n');
+  const d = An.analyserDetail(texte, { id: 'fauxtermine0000001', titreH1: 'ARTISTEA - EMISSION', boutons: ['Soumettre'] });
+  assert.equal(d.statut_site, 'terminee');
+  assert.match(d.brief, /Clipping libre/);
+  assert.throws(() => An.analyserDetail('Rien\nici', { id: 'x', titreH1: 'X' }), /ni rémunération ni budget/);
+});

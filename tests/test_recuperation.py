@@ -98,3 +98,41 @@ class Deezer(unittest.TestCase):
         self.assertIn("rejoindre la campagne", sol[0])
         self.assertTrue(any("PAYANT" in x for x in sol))
         self.assertFalse(any("ssstik" in x.lower() or "loader" in x.lower() for x in sol))
+
+
+class Tracklist(unittest.TestCase):
+    """Tracklist officielle par sigle (« LDDB ») et titre du brief résolu par les invités (faux serveur Deezer)."""
+
+    class Rep:
+        def __init__(self, d): self.d, self.status_code = d, 200
+        def json(self): return self.d
+
+    def http(self):
+        Rep = self.Rep
+
+        class Http:
+            def get(self, url, params=None, timeout=None):
+                if url.endswith("/search/album"):
+                    return Rep({"data": [
+                        {"id": 1, "title": "Les Nuits Du Bord", "artist": {"name": "Artiste A"}, "nb_tracks": 12},
+                        {"id": 2, "title": "Les Nuits Du Bord (Réédition)", "artist": {"name": "Artiste A"}, "nb_tracks": 20},
+                        {"id": 3, "title": "Autre", "artist": {"name": "Quelquun"}, "nb_tracks": 9}]})
+                if "/album/2/tracks" in url:
+                    return Rep({"data": [{"title": "Colombe"}, {"title": "Minuit"}]})
+                if url.endswith("/search"):
+                    return Rep({"data": [{"id": 5, "title": "ETOILE (feat. Invite-B)", "artist": {"name": "Artiste A"}},
+                                         {"id": 6, "title": "LUNE", "artist": {"name": "Artiste A"}}]})
+                if url.endswith("/track/5"):
+                    return Rep({"contributors": [{"name": "Artiste A"}, {"name": "Invite-B"}]})
+                if url.endswith("/track/6"):
+                    return Rep({"contributors": [{"name": "Artiste A"}, {"name": "Invite C"}]})
+                raise AssertionError(url)
+        return Http()
+
+    def test_sigle_et_reedition(self):
+        self.assertEqual(r.tracklist_deezer("ARTISTEA", "LNDB RÉÉDITION", self.http()), ["Colombe", "Minuit"])
+
+    def test_titre_du_brief_par_les_invites(self):
+        self.assertEqual(r.resoudre_titre("ArtisteA", "ArtisteA Invite B", self.http()), "ETOILE (feat. Invite-B)")
+        self.assertEqual(r.resoudre_titre("ArtisteA", "ArtisteA Invite C", self.http()), "LUNE", "invité dans les crédits")
+        self.assertIsNone(r.resoudre_titre("ArtisteA", "ArtisteA Personne", self.http()))

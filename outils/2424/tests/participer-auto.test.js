@@ -10,7 +10,7 @@ const auto = require('../actions/participer-auto');
 
 const sortie = [];
 const lancer = (argv, extra = {}) => auto.principal({ argv, env: process.env, sortie: (l) => sortie.push(l), sortir: false, ...extra });
-const crit = { actif: true, max: 2, budgetMin: 100, joursMin: 3 };
+const crit = { actif: true, max: 5, budgetMin: 100, joursMin: 3 };
 const dans = (j) => new Date(Date.now() + j * 864e5).toISOString().slice(0, 10);
 
 test('seules les campagnes autorisées et encore dans les critères sont retenues', () => {
@@ -26,7 +26,7 @@ test('seules les campagnes autorisées et encore dans les critères sont retenue
 
 test('sans DRY_RUN=false : simulation seulement, aucun navigateur ouvert', async () => {
   const dir = F.preparerDonnees({ reglagesBruts: JSON.stringify({ auto_2424: { actif: true, dry_run: false },
-    agence: { participation_auto: true, participation_max_par_jour: 2 } }) });
+    agence: { participation_auto: true, participation_plafond_jour: 5 } }) });
   F.environnement(dir, 'http://127.0.0.1:9');
   C.ecrireJSON(path.join(dir, 'data', 'campagnes.json'), { version: 1, campagnes: {
     fauxoffre00000001: { id: 'fauxoffre00000001', statut: 'EN_ATTENTE_PARTICIPATION', budget_restant: 400, date_fin: dans(15),

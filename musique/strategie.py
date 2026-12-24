@@ -81,7 +81,8 @@ def sons_artiste(sons: list[str], cle: str) -> list[str]:
             if Path(s).stem.lower().startswith(cle + "_") and Path(s).suffix.lower() in EXT_AUDIO]
 
 
-def morceaux(c: dict, cle: str, sons: list[str], *, tracklist=None, stats: dict | None = None) -> list[dict]:
+def morceaux(c: dict, cle: str, sons: list[str], *, tracklist=None, stats: dict | None = None,
+             resoudre=None) -> list[dict]:
     """Morceaux à travailler, par priorité. `tracklist(artiste, projet)` → [titres] (MusicBrainz), optionnelle.
     `stats` : {titre normalisé: vues moyennes} des vidéos déjà publiées."""
     typ = type_campagne(c)["type"]
@@ -89,7 +90,16 @@ def morceaux(c: dict, cle: str, sons: list[str], *, tracklist=None, stats: dict 
     stats = stats or {}
     if typ in ("single", "featuring", "freestyle"):
         return [{"titre": titre, "origine": "titre de la campagne", "priorite": 100}]
-    liste = [{"titre": t, "origine": "demandé dans le brief", "priorite": 90} for t in titres_du_brief(c.get("brief", ""))]
+    liste = []
+    for t in titres_du_brief(c.get("brief", "")):
+        officiel = None
+        if resoudre:
+            try:
+                officiel = resoudre(artistes, t)
+            except Exception:  # noqa: BLE001
+                officiel = None
+        liste.append({"titre": officiel or t, "origine": "demandé dans le brief" + (f" (« {t} »)" if officiel else ""),
+                      "priorite": 90})
     if typ in ("album", "ep", "mixtape"):
         liste += [{"titre": t, "origine": "son déjà dans nos banques", "priorite": 60} for t in sons_artiste(sons, cle)]
         if tracklist:
@@ -163,10 +173,10 @@ def matiere(cle: str, titre: str, sons: list[str], banque: dict, trouver_son) ->
 
 
 def plan(c: dict, cle: str, sons: list[str], banque: dict, clips_par_titre: dict[str, int], aujourd_hui: date,
-         trouver_son, *, tracklist=None, stats=None) -> dict:
+         trouver_son, *, tracklist=None, stats=None, resoudre=None) -> dict:
     """Plan complet pour une campagne : type, morceaux classés, volume, nouvelles variantes, matière."""
     t = type_campagne(c)
-    liste = morceaux(c, cle, sons, tracklist=tracklist, stats=stats)
+    liste = morceaux(c, cle, sons, tracklist=tracklist, stats=stats, resoudre=resoudre)
     total = volume(c, len(liste), aujourd_hui, t["type"])
     a_faire = repartition(liste, total, clips_par_titre)
     for m in a_faire:

@@ -209,11 +209,20 @@ class Cycle(unittest.TestCase):
     def test_participation_auto_limite_par_jour(self):
         camps = {k: campagne(f"ARTISTEA - TITRE{k}", "ArtisteA", budget_restant=200 + i * 100)
                  for i, k in enumerate("abc")}
-        agence.cycle(cfg(actif=True, participation_auto=True, participation_max_par_jour=2), camps, [], {}, {}, [],
-                     MAINTENANT, ecrire=True)
-        statuts = {k: c["statut"] for k, c in camps.items()}
-        self.assertEqual(sorted(statuts.values()).count("EN_ATTENTE_PARTICIPATION"), 2)
-        self.assertEqual(statuts["a"], "DECOUVERTE", "la moins prioritaire attend le lendemain")
+        # 2 comptes x 4 = 8 places, 0 campagne en production → les 3 candidates passent
+        r = agence.cycle(cfg(actif=True, participation_auto=True), camps, [], {}, {}, [], MAINTENANT, ecrire=True)
+        self.assertEqual(r["limite_participations"]["limite"], 3)
+        # comptes presque pleins : 1 compte x 2 publications, 2 campagnes rejointes qui produisent → 0 place
+        c2 = cfg(actif=True, participation_auto=True)
+        c2["chaines"] = [{"nom": "@compte1", "actif": True, "par_jour": 2}]
+        camps = {k: campagne(f"ARTISTEA - TITRE{k}", "ArtisteA", budget_restant=200 + i * 100)
+                 for i, k in enumerate("abc")}
+        camps.update({f"r{i}": campagne(f"ARTISTEA - EN COURS{i}", "ArtisteA", statut="REJOINTE", budget_restant=5000,
+                                        remuneration={"type": "vues", "montant": 2, "pour_vues": 1000}) for i in (1, 2)})
+        r = agence.cycle(c2, camps, [], {}, {}, ["artistea_en-cours1.mp3", "artistea_en-cours2.mp3"], MAINTENANT,
+                         ecrire=True)
+        self.assertEqual(r["limite_participations"]["limite"], 0)
+        self.assertEqual(camps["c"]["statut"], "DECOUVERTE", "comptes pleins : on attend")
 
     def test_campagne_illisible_ne_bloque_pas(self):
         camps = {"casse": {"titre": None, "remuneration": "n'importe quoi", "date_fin": 12},
@@ -221,6 +230,15 @@ class Cycle(unittest.TestCase):
         res = agence.cycle(cfg(), camps, [], {}, {}, ["artistea_minuit.mp3"], MAINTENANT)
         self.assertIn("casse", res["a_examiner"])
         self.assertEqual([j["campagne"] for j in res["montages"]], ["ok"])
+
+
+class ArtisteAuto(unittest.TestCase):
+    def test_accord_general(self):
+        from musique import agence as ag
+        c = {"titre": "ARTISTEA FT INVITEB - COLOMBE"}
+        self.assertIsNone(ag.artiste_auto(c, {}))
+        a = ag.artiste_auto(c, {"tous": True})
+        self.assertEqual((a["cle"], a["nom"], a["accord"]), ("artistea", "Artistea", True))
 
 
 if __name__ == "__main__":

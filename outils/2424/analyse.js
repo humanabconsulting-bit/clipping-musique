@@ -195,7 +195,10 @@ function analyserDetail(texte, { id, titreH1, liensRessources = [], boutons = []
   const reste = budgetLigne.match(/reste\s+([\d\s\u202f\u00a0.,]+)\s*€/i);
   const rem = remuneration(L.join('\n'));
   const budget = nombreFr(valeurApres(L, 'Budget de la campagne'));
-  if (!rem && budget === null) throw new PageChangee('ni rémunération ni budget trouvés');
+  // 24/12 : une campagne terminée n'affiche plus ni rémunération ni budget (« Aucune rémunération aux vues
+  // ouverte pour l'instant ») mais garde son badge « Terminée » : c'est un constat, pas une page changée.
+  const terminee = L.some((l) => /^termin[ée]e$/i.test(l)) || L.some((l) => /aucune rémunération aux vues ouverte/i.test(l));
+  if (!rem && budget === null && !terminee) throw new PageChangee('ni rémunération ni budget trouvés');
   const finPrevue = valeurApres(L, 'Fin de campagne prévue', 1);
   const rejointe = boutons.some((b) => /^soumettre$/i.test(b)) || L.some((l) => /^Mes vidéos$/i.test(l));
   const resteVoirPlus = boutons.some((b) => /^[↓]?\s*voir plus$/i.test(b));
@@ -205,7 +208,7 @@ function analyserDetail(texte, { id, titreH1, liensRessources = [], boutons = []
   return {
     id,
     titre,
-    statut_site: rejointe ? 'en_cours' : (boutons.some((b) => /^participer$/i.test(b)) ? 'offre' : 'inconnu'),
+    statut_site: terminee ? 'terminee' : rejointe ? 'en_cours' : (boutons.some((b) => /^participer$/i.test(b)) ? 'offre' : 'inconnu'),
     remuneration: rem,
     budget_total: budget,
     budget_restant: reste ? nombreFr(reste[1]) : null,
