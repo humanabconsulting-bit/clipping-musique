@@ -309,15 +309,19 @@ def etat_clip(c: dict, decisions: dict) -> str:
 TYPES_BASE = {"tiktok", "teaser", "autre", "clip_officiel", "exclusif"}
 
 
-def video_de_campagne(medias: dict, cid: str, cle: str) -> str:
-    """Nom de la vidéo (avec son) fournie par CETTE campagne et rangée dans une banque, sinon ""."""
+def video_de_campagne(medias: dict, cid: str, cle: str, deja: dict | None = None) -> str:
+    """Vidéo (avec son) fournie par CETTE campagne et rangée dans une banque, sinon "". Choix : la moins utilisée
+    comme base (`deja` = {nom: nombre de montages}), puis la plus LONGUE (plus de passages = plus de variantes)."""
+    deja = deja or {}
+    cands = []
     for f in (medias.get("medias") or {}).values():
         if cid in (f.get("campagnes") or []) and f.get("artiste") == cle and f.get("type") in TYPES_BASE:
             for e in f.get("emplacements") or []:
                 nom = e.split("/")[-1]
                 if e.startswith("release:") and nom.lower().endswith((".mp4", ".mov", ".m4v")) and f.get("son", True):
-                    return nom
-    return ""
+                    cands.append((deja.get(nom, 0), -(f.get("duree") or 0), nom))
+                    break
+    return min(cands)[2] if cands else ""
 
 
 def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en_cours: dict, a: dict,
@@ -343,7 +347,22 @@ def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en
             pl = strategie.plan(c, cle, sons, banque or {}, faits, date.today(), trouver_son,
                                 stats=(stats_titres or {}).get(cle), tracklist=tracklist, resoudre=resoudre)
             ev["morceaux"] = [m["titre"] for m in pl["morceaux"]]
-            for m in pl["a_faire"]:
+            a_faire = list(pl["a_faire"])
+            if not a_faire:
+                # volume initial atteint : on ENTRETIENT un stock de vidéos prêtes (comme pour un single), sur le
+                # morceau prêt le moins travaillé (le brief d'abord) — production continue tant que la campagne vit
+                pretes = sum(1 for x in clips if x.get("artiste") == cle and etat_clip(x, decisions) == "prete")
+                manque_stock = a["stock_min"] - pretes
+                prets = [m for m in pl["morceaux"]
+                         if strategie.matiere(cle, m["titre"], sons, banque or {}, trouver_son)["pret"]]
+                if manque_stock > 0 and prets:
+                    m = min(prets, key=lambda m: ((m.get("priorite") or 0) < 90,
+                                                  faits.get(strategie.norm(m["titre"]), 0)))
+                    a_faire = [{**m, "nb": min(4, manque_stock),
+                                "matiere": strategie.matiere(cle, m["titre"], sons, banque or {}, trouver_son)}]
+                elif manque_stock <= 0:
+                    ev.setdefault("motifs", []).append(f"{pretes} vidéo(s) prête(s) en attente de validation")
+            for m in a_faire:
                 if not m["matiere"]["pret"]:
                     ev.setdefault("motifs", []).append(f"« {m['titre']} » : {' et '.join(m['matiere']['manque'])} manquant(s)")
                     continue
@@ -357,7 +376,11 @@ def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en
         if not source:
             # pas de son seul, mais une VIDÉO fournie par la campagne avec son propre son (ex. TikTok d'annonce) :
             # montage en mode « base » (la vidéo reste le fil, extraits de la banque autour)
-            base = video_de_campagne(medias or {}, cid, cle)
+            utilisees = {}
+            for x in clips:
+                if x.get("artiste") == cle and x.get("source"):
+                    utilisees[x["source"]] = utilisees.get(x["source"], 0) + 1
+            base = video_de_campagne(medias or {}, cid, cle, utilisees)
             if base:
                 source, mode = base, "base"
         if not source and typ["type"] in ("interview", "promo", "streamer"):

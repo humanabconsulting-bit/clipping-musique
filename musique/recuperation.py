@@ -112,6 +112,29 @@ def sonder(f: Path) -> dict:
             "son": bool(a), "son_codec": (a or {}).get("codec_name"), "son_kbps": int((a or {}).get("bit_rate") or 0) // 1000}
 
 
+def tags_media(f: Path) -> dict:
+    """Tags du fichier (titre, artiste, ISRC), lecture seule, fichiers locaux uniquement (idée du propriétaire, 24/12)."""
+    r = subprocess.run(["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-show_entries", "format_tags",
+                        "-of", "json", str(f)], capture_output=True, text=True, timeout=25)
+    if r.returncode:
+        return {}
+    t = {k.lower(): str(v) for k, v in (json.loads(r.stdout or "{}").get("format", {}).get("tags") or {}).items()}
+    return {"titre": t.get("title", ""), "artiste": t.get("artist", "") or t.get("album_artist", ""),
+            "isrc": t.get("isrc") or t.get("tsrc") or ""}
+
+
+def par_tags(tags: dict, artiste: str, titre: str, isrc: str = "") -> tuple[int, str]:
+    """(score, preuve). ISRC identique → 100 ; ISRC différent → 0 (autre enregistrement) ; sinon titre + artiste des tags."""
+    code = re.sub(r"[^A-Z0-9]", "", (tags.get("isrc") or "").upper())
+    if isrc and code:
+        return (100, "ISRC") if code == re.sub(r"[^A-Z0-9]", "", isrc.upper()) else (0, "")
+    t = sans_invites(titre).replace(" ", "")
+    a = norm(re.split(r" ft | feat | x | & ", artiste or "", flags=re.I)[0]).replace(" ", "")
+    if t and a and t in norm(tags.get("titre", "")).replace(" ", "") and a in norm(tags.get("artiste", "")).replace(" ", ""):
+        return 80, "tags"
+    return 0, ""
+
+
 def vraie_hd(f: Path, info: dict) -> dict:
     """Une vidéo « 1080p » agrandie depuis 480p est floue : on mesure la netteté (énergie des contours) à la taille
     native et après un aller-retour 50 %. Une vraie HD perd beaucoup de détails à l'aller-retour ; une vidéo
@@ -191,10 +214,13 @@ def depuis_campagne(liens: list[str]) -> list[dict]:
     return [x for x in out if x["action"] in ("recuperer", "verifier_telechargement")]
 
 
-def depuis_mac(dossiers, cle: str, artiste: str, titre: str, sonde=sonder, profondeur: int = 4) -> list[dict]:
-    """Fichiers du Mac dont le nom correspond au morceau (lecture des noms seulement, rien n'est déplacé)."""
+def depuis_mac(dossiers, cle: str, artiste: str, titre: str, sonde=sonder, profondeur: int = 4, isrc: str = "",
+               lire_tags=tags_media, max_tags: int = 3000) -> list[dict]:
+    """Fichiers du Mac qui correspondent au morceau, par le NOM du fichier ou, à défaut, par ses TAGS (titre +
+    artiste, ou ISRC connu par Deezer) : un fichier au nom quelconque est aussi trouvé. Lecture seule."""
     out = []
     vus = set()
+    lus = 0
     for d in dossiers:
         racine = Path(d).expanduser()
         if not racine.is_dir():
@@ -212,6 +238,18 @@ def depuis_mac(dossiers, cle: str, artiste: str, titre: str, sonde=sonder, profo
                 continue
             s = correspond(f.stem, artiste, titre) or (correspond(f.stem.split("_", 1)[-1], "", titre)
                                                         if f.stem.lower().startswith(cle + "_") else 0)
+            preuve = "nom" if s else ""
+            if lire_tags and lus < max_tags and (isrc or not s):
+                lus += 1
+                try:
+                    tg = lire_tags(f)
+                except Exception:  # noqa: BLE001 — fichier illisible : ignoré
+                    tg = {}
+                st, pv = par_tags(tg, artiste, titre, isrc)
+                if isrc and tg.get("isrc") and not pv:
+                    continue                    # ISRC différent : autre enregistrement, même si le nom ressemble
+                if st > s:
+                    s, preuve = st, pv
             if not s:
                 continue
             try:
@@ -227,7 +265,8 @@ def depuis_mac(dossiers, cle: str, artiste: str, titre: str, sonde=sonder, profo
             hd = (info.get("hauteur") or 0) >= 1080 and (info.get("largeur") or 0) >= 1080 or \
                 (info.get("largeur") or 0) >= 1920
             out.append({"methode": "local", "chemin": str(f), "nature": "son" if ext in EXT_AUDIO else "video",
-                        "score": s + (5 if hd else 0), "info": info, "alertes": alertes_version(f.stem, titre)})
+                        "score": s + (5 if hd else 0), "preuve": preuve, "info": info,
+                        "alertes": [] if preuve == "ISRC" else alertes_version(f.stem, titre)})
     return sorted(out, key=lambda x: (bool(x["alertes"]), -x["score"], -(x["info"].get("taille") or 0)))
 
 
@@ -393,9 +432,10 @@ def rechercher(artiste: str, titre: str, cle: str, *, liens: list[str] = (), ass
         if POLITIQUE[type_lien(u)] == "identifier":
             journal.append({"methode": type_lien(u), "ok": True, "note": "lien gardé pour identifier le morceau "
                             "(pas de téléchargement : conditions de la plateforme)"})
-    if dossiers:
-        candidats += essai("local", lambda: depuis_mac(dossiers, cle, artiste, titre, sonde))
     idt = essai("identite", lambda: (ident or identite)(artiste, titre))
+    if dossiers:
+        isrc = (idt or {}).get("isrc", "") if isinstance(idt, dict) else ""
+        candidats += essai("local", lambda: depuis_mac(dossiers, cle, artiste, titre, sonde, isrc=isrc))
     publics = essai("public", lambda: (chercher_public or (lambda a, t: []))(artiste, titre))
 
     def rang(c):

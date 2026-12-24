@@ -136,3 +136,16 @@ class Tracklist(unittest.TestCase):
         self.assertEqual(r.resoudre_titre("ArtisteA", "ArtisteA Invite B", self.http()), "ETOILE (feat. Invite-B)")
         self.assertEqual(r.resoudre_titre("ArtisteA", "ArtisteA Invite C", self.http()), "LUNE", "invité dans les crédits")
         self.assertIsNone(r.resoudre_titre("ArtisteA", "ArtisteA Personne", self.http()))
+
+
+def test_mac_par_tags_et_isrc(tmp_path: Path):
+    """Nom de fichier quelconque : trouvé par ses tags, ou par l'ISRC ; un ISRC différent écarte le fichier."""
+    (tmp_path / "piste01.m4a").write_bytes(b"x")
+    (tmp_path / "ArtisteA - Colombe.mp3").write_bytes(b"y")
+    tags = {"piste01.m4a": {"titre": "Colombe (feat. InviteB)", "artiste": "ArtisteA", "isrc": "FRZZZ2600001"},
+            "ArtisteA - Colombe.mp3": {"titre": "Colombe", "artiste": "ArtisteA", "isrc": "FRZZZ2600099"}}
+    lire = lambda f: tags[f.name]  # noqa: E731
+    res = r.depuis_mac([tmp_path], "artistea", "ArtisteA", "Colombe", sonde, lire_tags=lire)
+    assert {x["chemin"].split("/")[-1]: x["preuve"] for x in res} == {"piste01.m4a": "tags", "ArtisteA - Colombe.mp3": "nom"}
+    res = r.depuis_mac([tmp_path], "artistea", "ArtisteA", "Colombe", sonde, isrc="FR-ZZZ-26-00001", lire_tags=lire)
+    assert [(x["chemin"].split("/")[-1], x["preuve"], x["score"] >= 100) for x in res] == [("piste01.m4a", "ISRC", True)]

@@ -241,5 +241,33 @@ class ArtisteAuto(unittest.TestCase):
         self.assertEqual((a["cle"], a["nom"], a["accord"]), ("artistea", "Artistea", True))
 
 
+class AlbumStock(unittest.TestCase):
+    def test_volume_atteint_stock_entretenu(self):
+        """Album dont le volume initial est atteint : un montage est relancé quand le stock de prêtes est bas."""
+        from musique import agence as ag
+        from unittest import mock
+        c = campagne("ARTISTEA - ALBUM COLOMBE", "ArtisteA", statut="REJOINTE")
+        c["type"] = "album"
+        c["brief"] = "Promotion de l'album Colombe."
+        clips = [{"id": f"x{i}", "code": f"M{i}", "artiste": "artistea", "titre_son": "minuit"} for i in range(30)]
+        dec = {f"x{i}": {"statut": "publie"} for i in range(30)}
+        with mock.patch.object(ag.strategie, "type_campagne", return_value={"type": "album", "indice": "t", "featuring": False}):
+            res = ag.cycle(cfg(), {"c": c}, clips, dec, {}, ["artistea_minuit.mp3"], MAINTENANT,
+                           banque={"banque-artistea": {f"v{i}.mp4": {"largeur": 1080, "hauteur": 1920} for i in range(3)}})
+        self.assertTrue(res["montages"], res["evaluations"]["c"] if "evaluations" in res else res)
+        self.assertEqual(res["montages"][0]["nb"], 2)
+
+
+class VideoDeBase(unittest.TestCase):
+    def test_plus_longue_puis_moins_utilisee(self):
+        from musique import agence as ag
+        med = {"medias": {
+            "a": {"campagnes": ["c"], "artiste": "x", "type": "tiktok", "duree": 10, "emplacements": ["release:entrees/x_court.mp4"]},
+            "b": {"campagnes": ["c"], "artiste": "x", "type": "tiktok", "duree": 18, "emplacements": ["release:entrees/x_long.mp4"]},
+            "i": {"campagnes": ["c"], "artiste": "x", "type": "interview", "duree": 40, "emplacements": ["release:entrees/x_itw.mp4"]}}}
+        self.assertEqual(ag.video_de_campagne(med, "c", "x"), "x_long.mp4")
+        self.assertEqual(ag.video_de_campagne(med, "c", "x", {"x_long.mp4": 1}), "x_court.mp4")
+
+
 if __name__ == "__main__":
     unittest.main()

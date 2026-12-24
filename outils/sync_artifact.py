@@ -68,12 +68,15 @@ def rapatrier(dossier: Path) -> None:
 def apercus(dossier: Path) -> None:
     """Aperçus 720p (et affiches) des vidéos encore sur GitHub et pas encore dans la page."""
     assets = lire(DONNEES / "data/assets_artifact.json", {})
+    decisions = lire(DONNEES / "data/decisions.json", {})
     sortie = dossier / "apercus"
     sortie.mkdir(parents=True, exist_ok=True)
     for c in lire(DONNEES / "data/clips.json", []):
         v = c.get("video") or {}
         if c["id"] in assets or v.get("type") != "release" or c.get("remplacee_par"):
             continue
+        if (decisions.get(c["id"]) or {}).get("statut") in ("approuve", "rejete", "publie", "manuel"):
+            continue          # déjà décidée : inutile de l'envoyer dans la salle
         hd = dossier / "hd" / v["nom"]
         hd.parent.mkdir(parents=True, exist_ok=True)
         # API REST (marche aussi là où « gh release download » n'est pas permis)
@@ -183,6 +186,53 @@ def ecritures(dossier: Path) -> None:
     print(f"{len(writes)} écriture(s) préparée(s) dans {dossier / 'ecritures.json'}")
 
 
+def depuis_jsonl(dossier: Path, fichier: Path) -> None:
+    """Résultat de « db_list decisions as_file » (une ligne JSON par document) → <D>/actuel/decisions/<id>.json."""
+    sortie = dossier / "actuel" / "decisions"
+    sortie.mkdir(parents=True, exist_ok=True)
+    n = 0
+    for ligne in fichier.read_text(encoding="utf-8").splitlines():
+        try:
+            doc = json.loads(ligne)
+        except json.JSONDecodeError:
+            continue
+        cid = str(doc.get("id") or "")
+        if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", cid) and isinstance(doc.get("data"), dict):
+            ecrire(sortie / f"{cid}.json", doc["data"])
+            n += 1
+    print(f"{n} décision(s) lue(s) dans la salle")
+
+
+def assets_json(dossier: Path, fichier: Path) -> None:
+    """Résultat d'upload_asset (JSON collé dans un fichier) → data/assets_artifact.json. Le résultat ne donne pas les
+    noms : chaque asset est reconnu par l'empreinte sha256 des fichiers de <D>/apercus."""
+    import hashlib
+    empreintes = {hashlib.sha256(f.read_bytes()).hexdigest(): f for f in (dossier / "apercus").glob("*.*")}
+    lignes = []
+    for a in json.loads(fichier.read_text(encoding="utf-8")).get("assets", []):
+        f = empreintes.get(a.get("sha256") or a.get("source_sha256"))
+        if f and re.fullmatch(r"[0-9a-f]{32}", a.get("opaque_id", "")):
+            lignes.append(f'x/{f.name}" (id {a["opaque_id"]})')
+    (dossier / "assets.txt").write_text("\n".join(lignes) + "\n", encoding="utf-8")
+    noter_assets(dossier, dossier / "assets.txt")
+
+
+def a_ecrire(dossier: Path, version_resume: int) -> None:
+    """Liste prête pour db_write_files : fiches des vidéos dont l'aperçu vient d'être envoyé (nouvelles : merge sans
+    version) + etat/resume (set avec sa version actuelle). Chemins absolus."""
+    codes = {f.stem for f in (dossier / "apercus").glob("*.mp4")}
+    w = []
+    for e in lire(dossier / "ecritures.json", []):
+        if "file_path" not in e:          # suppression d'une ancienne version : faite à la main
+            continue
+        chemin = str(Path(e["file_path"]).resolve())
+        if e["collection"] == "clips" and e["doc_id"] in codes and e["op"] == "set":
+            w.append({"op": "merge", "path": f"clips/{e['doc_id']}", "file_path": chemin})
+        elif e["collection"] == "etat":
+            w.append({"op": "set", "path": "etat/resume", "file_path": chemin, "ifVersion": version_resume})
+    print(json.dumps(w, ensure_ascii=False))
+
+
 if __name__ == "__main__":
     action, dossier = sys.argv[1], Path(sys.argv[2])
     if action == "rapatrier":
@@ -193,3 +243,9 @@ if __name__ == "__main__":
         noter_assets(dossier, Path(sys.argv[3]))
     elif action == "ecritures":
         ecritures(dossier)
+    elif action == "depuis-jsonl":
+        depuis_jsonl(dossier, Path(sys.argv[3]))
+    elif action == "assets-json":
+        assets_json(dossier, Path(sys.argv[3]))
+    elif action == "a-ecrire":
+        a_ecrire(dossier, int(sys.argv[3]))

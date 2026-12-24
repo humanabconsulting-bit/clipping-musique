@@ -36,7 +36,7 @@ def verifier(posts: dict, clips: list[dict], decisions: dict, campagnes: dict, d
             if p.get("status") != "sent":
                 continue
             envoyes.setdefault(bid, []).append(info["post"])
-            lien = p.get("externalLink") or ""
+            lien = (p.get("externalLink") or "").split("?")[0].split("#")[0]   # sans les paramètres de suivi (utm…)
             if RE_TIKTOK.match(lien):
                 if d.get("lien_tiktok") != lien:
                     d["lien_tiktok"] = lien
@@ -52,7 +52,9 @@ def verifier(posts: dict, clips: list[dict], decisions: dict, campagnes: dict, d
             d["doublon"] = "publiée deux fois sur le même compte"
             res["doublons"].append(c["code"])
         camp = campagnes.get(d.get("campagne") or "", {})
-        lien = d.get("lien_tiktok", "")
+        lien = d.get("lien_tiktok", "").split("?")[0]
+        if lien and d.get("lien_tiktok") != lien:
+            d["lien_tiktok"] = lien                    # anciens liens notés avec ?utm_… : nettoyés
         if lien and camp.get("statut") in ACTIVES and lien not in deja_soumis and not d.get("doublon"):
             d.setdefault("soumission_2424", "A_SOUMETTRE")
             res["a_soumettre"].append({"code": c["code"], "campagne": d["campagne"], "lien": lien})
