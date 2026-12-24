@@ -8,3 +8,4 @@ donnees/
 # Les données vivent dans le dépôt privé clipping-musique-donnees (jamais ici, dépôt public)
 data/
 config/reglages.json
+salle-sync/

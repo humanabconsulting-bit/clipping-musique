@@ -55,3 +55,15 @@ class Suivi(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LienPropre(unittest.TestCase):
+    def test_parametres_de_suivi_retires(self):
+        from datetime import datetime, timezone
+        from musique import suivi
+        brut = "https://www.tiktok.com/@compte/video/7000000000000000001?utm_campaign=x&utm_source=y"
+        dec = {"i": {"buffer": {"b": {"post": "p"}}, "campagne": "c"}}
+        r = suivi.verifier({"p": {"status": "sent", "externalLink": brut}}, [{"id": "i", "code": "M1"}], dec,
+                           {"c": {"statut": "REJOINTE"}}, {}, datetime(2026, 12, 24, tzinfo=timezone.utc))
+        self.assertEqual(dec["i"]["lien_tiktok"], brut.split("?")[0])
+        self.assertEqual(r["a_soumettre"][0]["lien"], brut.split("?")[0])

@@ -285,7 +285,8 @@ def besoins_locaux(ctx: Contexte, dossiers=None) -> list[dict]:
                 if protegees:
                     inventaire = [(f,b) for f,b in inventaire if not protegees.intersection(f.resolve().parents)]
             trouves = recuperation.depuis_mac(racines, a["cle"], a.get("nom", a["cle"]),
-                                              m["titre"], inventaire=inventaire, cache=cache)
+                                              m["titre"], inventaire=inventaire, cache=cache,
+                                              isrc=m.get("isrc") or (c.get("isrc") if single else ""))
             bons = [x for x in trouves if not x["alertes"] and not recuperation.extrait(x["info"], None)]
             if bons:
                 nb += 1

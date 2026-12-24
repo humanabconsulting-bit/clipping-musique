@@ -14,7 +14,7 @@ const L2 = 'https://www.tiktok.com/@comptetest/video/7000000000000000002';
 const L3 = 'https://www.tiktok.com/@autrecompte/video/7000000000000000003';
 const regl = { actif: true, max: 10, comptes: ['comptetest'] };
 const camps = { fauxoffre00000001: { statut: 'REJOINTE', autorisation_participation: { par: 'proprietaire', le: 'x' } },
-  fauxoffre00000002: { statut: 'REJOINTE' } };
+  fauxoffre00000002: { statut: 'ELIGIBLE' } };
 
 test('file : doublons, déjà soumis, compte inconnu et campagne sans accord écartés', () => {
   const l = auto.file({

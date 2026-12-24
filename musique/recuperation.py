@@ -113,6 +113,29 @@ def sonder(f: Path) -> dict:
             "son": bool(a), "son_codec": (a or {}).get("codec_name"), "son_kbps": int((a or {}).get("bit_rate") or 0) // 1000}
 
 
+def tags_media(f: Path) -> dict:
+    """Tags du fichier (titre, artiste, ISRC), lecture seule, fichiers locaux uniquement (idée du propriétaire, 24/12)."""
+    r = subprocess.run(["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-show_entries", "format_tags",
+                        "-of", "json", str(f)], capture_output=True, text=True, timeout=25)
+    if r.returncode:
+        return {}
+    t = {k.lower(): str(v) for k, v in (json.loads(r.stdout or "{}").get("format", {}).get("tags") or {}).items()}
+    return {"titre": t.get("title", ""), "artiste": t.get("artist", "") or t.get("album_artist", ""),
+            "isrc": t.get("isrc") or t.get("tsrc") or ""}
+
+
+def par_tags(tags: dict, artiste: str, titre: str, isrc: str = "") -> tuple[int, str]:
+    """(score, preuve). ISRC identique → 100 ; ISRC différent → 0 (autre enregistrement) ; sinon titre + artiste des tags."""
+    code = re.sub(r"[^A-Z0-9]", "", (tags.get("isrc") or "").upper())
+    if isrc and code:
+        return (100, "ISRC") if code == re.sub(r"[^A-Z0-9]", "", isrc.upper()) else (0, "")
+    t = sans_invites(titre).replace(" ", "")
+    a = norm(re.split(r" ft | feat | x | & ", artiste or "", flags=re.I)[0]).replace(" ", "")
+    if t and a and t in norm(tags.get("titre", "")).replace(" ", "") and a in norm(tags.get("artiste", "")).replace(" ", ""):
+        return 80, "tags"
+    return 0, ""
+
+
 def vraie_hd(f: Path, info: dict) -> dict:
     """Une vidéo « 1080p » agrandie depuis 480p est floue : on mesure la netteté (énergie des contours) à la taille
     native et après un aller-retour 50 %. Une vraie HD perd beaucoup de détails à l'aller-retour ; une vidéo
@@ -216,7 +239,7 @@ def index_mac(dossiers, profondeur=4):
 
 
 def depuis_mac(dossiers, cle: str, artiste: str, titre: str, sonde=sonder, profondeur: int = 4,
-               *, inventaire=None, cache=None) -> list[dict]:
+               isrc="", lire_tags=None, max_tags=3000, *, inventaire=None, cache=None) -> list[dict]:
     """Recherche par nom et, dans la banque d'import seulement, par tags audio."""
     out, vus = [], set()
     if cache is None:
@@ -229,9 +252,16 @@ def depuis_mac(dossiers, cle: str, artiste: str, titre: str, sonde=sonder, profo
     def principal(n):
         return norm(re.split(r" (?:ft[.]?|feat[.]?|featuring|x|&) ", n, flags=re.I)[0]).replace(" ", "")
     artistes = {principal(artiste), principal(cle)} - {""}
-    for f, banque in inventaire:
+    attendu = re.sub("[^A-Z0-9]", "", (isrc or "").upper())
+    for i, (f, banque) in enumerate(inventaire):
         score = correspond(f.stem, artiste, titre)
-        if not score and not banque:
+        supplement = {}
+        if lire_tags and i < max_tags and (attendu or not score):
+            try:
+                supplement = lire_tags(f) or {}
+            except (OSError, ValueError, subprocess.SubprocessError):
+                continue
+        if not score and not banque and not supplement:
             continue
         if f not in cache:
             try:
@@ -242,16 +272,22 @@ def depuis_mac(dossiers, cle: str, artiste: str, titre: str, sonde=sonder, profo
         if not info.get("lisible") or not info.get("son"):
             continue
         tags = info.get("tags") or {}
-        auteur, morceau = tags.get("artist", ""), tags.get("title", "")
+        auteur = tags.get("artist") or tags.get("album_artist") or supplement.get("artiste", "")
+        morceau = tags.get("title") or supplement.get("titre", "")
+        codes = {re.sub("[^A-Z0-9]", "", v.upper()) for v in
+                 (tags.get("isrc"), tags.get("tsrc"), supplement.get("isrc")) if v}
+        if attendu and codes and codes != {attendu}:
+            continue
+        exact = bool(attendu and codes == {attendu})
         if auteur and principal(auteur) not in artistes:
             continue
         if morceau and sans_invites(morceau) != cible:
             continue
         tags_ok = bool(auteur and morceau)
-        if not score and not tags_ok:
+        if not score and not tags_ok and not exact:
             continue
         alertes = alertes_version(f"{f.stem} {morceau}", titre)
-        if not tags_ok:
+        if not tags_ok and not exact:
             nom = norm(f.stem)
             cle_ok = any(nom.startswith(a + " ") or nom.endswith(" " + a)
                          for a in artistes | {norm(artiste)} if a)
@@ -267,7 +303,8 @@ def depuis_mac(dossiers, cle: str, artiste: str, titre: str, sonde=sonder, profo
         hd = min(info.get("hauteur") or 0, info.get("largeur") or 0) >= 1080
         out.append({"methode": "local", "chemin": str(f),
                     "nature": "son" if f.suffix.lower() in EXT_AUDIO else "video",
-                    "score": (100 if tags_ok else score) + (5 if hd else 0),
+                    "preuve": "ISRC" if exact else ("nom" if score else "tags"),
+                    "score": (100 if tags_ok or exact else score) + (5 if hd else 0),
                     "info": info, "alertes": alertes})
     return sorted(out, key=lambda x: (bool(x["alertes"]), -x["score"], -(x["info"].get("taille") or 0)))
 
@@ -434,9 +471,10 @@ def rechercher(artiste: str, titre: str, cle: str, *, liens: list[str] = (), ass
         if POLITIQUE[type_lien(u)] == "identifier":
             journal.append({"methode": type_lien(u), "ok": True, "note": "lien gardé pour identifier le morceau "
                             "(pas de téléchargement : conditions de la plateforme)"})
-    if dossiers:
-        candidats += essai("local", lambda: depuis_mac(dossiers, cle, artiste, titre, sonde))
     idt = essai("identite", lambda: (ident or identite)(artiste, titre))
+    if dossiers:
+        isrc = (idt or {}).get("isrc", "") if isinstance(idt, dict) else ""
+        candidats += essai("local", lambda: depuis_mac(dossiers, cle, artiste, titre, sonde, isrc=isrc))
     publics = essai("public", lambda: (chercher_public or (lambda a, t: []))(artiste, titre))
 
     def rang(c):

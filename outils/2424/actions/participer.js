@@ -35,7 +35,7 @@ async function participer(id, { opts, journal, simulation, env, chromium }) {
     return { simulation: true, campagne: id };
   }
   const s = await A.ouvrir({ lectureSeule: false, journal, env, chromium,
-    chemins: [`/clipper/offres/${id}`, `/clipper/campaigns/${id}/*`] });
+    chemins: [`/clipper/offres/${id}`, `/clipper/campaigns/${id}`, `/clipper/campaigns/${id}/*`] });
   try {
     await A.verifierSession(s);
     await A.allerA(s, `/clipper/offres/${id}`);
@@ -47,9 +47,17 @@ async function participer(id, { opts, journal, simulation, env, chromium }) {
     // est un LIEN (pas un onglet) : on attend la redirection, puis on cherche onglet, bouton ou lien.
     await s.page.waitForURL(new RegExp(`/clipper/campaigns/${id}`), { timeout: 20000 }).catch(() => {});
     await s.page.waitForLoadState('networkidle').catch(() => {});
-    const ok = await s.page.getByRole('tab', { name: 'Soumettre', exact: true })
+    const rejointe = async () => (await s.page.getByRole('tab', { name: 'Soumettre', exact: true })
       .or(s.page.getByRole('button', { name: 'Soumettre', exact: true }))
-      .or(s.page.getByRole('link', { name: 'Soumettre', exact: true })).count();
+      .or(s.page.getByRole('link', { name: 'Soumettre', exact: true })).count()) > 0
+      || /Mes vid[ée]os[\s\S]*Mes gains/i.test(await N.texte(s.page));
+    let ok = await rejointe();
+    if (!ok) {
+      // 24/12 (2e essai réel) : la redirection n'arrive pas toujours ; on ouvre nous-mêmes la page de la campagne
+      await A.allerA(s, `/clipper/campaigns/${id}`).catch(() => {});
+      await s.page.waitForLoadState('networkidle').catch(() => {});
+      ok = await rejointe();
+    }
     if (!ok) throw new C.PageChangee('participation non confirmée par la page (onglet « Soumettre » absent)');
     changerStatut(fiche, 'REJOINTE', 'participation faite avec l\'autorisation du propriétaire');
     C.ecrireJSON(C.FICHIERS.campagnes(), fichier);

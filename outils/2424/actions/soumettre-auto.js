@@ -9,7 +9,7 @@
 //   2. ANTI-DOUBLON : lien absent de publications_2424.json, et pas deux fois dans la file ;
 //   3. PUBLICATION EFFECTIVE : la vidéo est publique (oEmbed officiel de TikTok, lecture seule) et le compte
 //      du lien est bien le nôtre (un compte actif de config/reglages.json → chaines) ;
-//   4. la campagne a été rejointe avec l'accord du propriétaire (autorisation_participation.par = "proprietaire") ;
+//   4. la campagne est rejointe sur le site (à la main par le propriétaire, ou seule avec son autorisation) ;
 //   5. puis soumettre() exactement comme à la main : mêmes verrous (auto_2424.dry_run = false ET DRY_RUN=false,
 //      sinon simple simulation), --confirmer = le lien lui-même.
 // Une vidéo en échec n'arrête pas les autres ; session expirée → tout s'arrête. Aucun nouvel essai.
@@ -19,6 +19,8 @@ const C = require('../commun');
 const { vide } = require('../donnees');
 const { executer } = require('../lancer');
 const { RE_TIKTOK, soumettre } = require('./soumettre-video');
+const STATUTS_REJOINTS = new Set(['REJOINTE', 'CONTENUS_DISPONIBLES', 'MONTAGE_EN_COURS', 'EN_ATTENTE_VALIDATION',
+  'APPROUVEE', 'PROGRAMMEE', 'PUBLIEE', 'SOUMISE', 'SUIVIE']);
 
 const path = require('path');
 const fichierDecisions = () => path.join(path.dirname(C.FICHIERS.campagnes()), 'decisions.json');
@@ -37,7 +39,7 @@ function file(decisions, campagnes, pubs, regl) {
   const out = [];
   for (const [cid, d] of Object.entries(decisions)) {
     if (d.soumission_2424 !== 'A_SOUMETTRE') continue;
-    const lien = String(d.lien_tiktok || '');
+    const lien = String(d.lien_tiktok || '').split(/[?#]/)[0];  // sans paramètres de suivi
     const motifs = [];
     if (!RE_TIKTOK.test(lien)) motifs.push('lien TikTok invalide');
     if (d.doublon) motifs.push(`doublon (${d.doublon})`);
@@ -46,7 +48,7 @@ function file(decisions, campagnes, pubs, regl) {
     if (!regl.comptes.includes(compteDuLien(lien))) motifs.push('compte du lien inconnu');
     const camp = campagnes[d.campagne || ''];
     if (!camp) motifs.push('campagne inconnue');
-    else if ((camp.autorisation_participation || {}).par !== 'proprietaire') motifs.push('campagne rejointe sans accord écrit');
+    else if (!STATUTS_REJOINTS.has(camp.statut)) motifs.push(`campagne pas rejointe (${camp.statut})`);
     vus.add(lien);
     out.push({ cid, code: d.code || cid, campagne: d.campagne, lien, motifs });
   }

@@ -301,6 +301,11 @@ def etat_clip(c: dict, decisions: dict) -> str:
         return "refusee"
     if d.get("buffer") or d.get("statut") == "publie":
         return "publiee"
+    if d.get("statut") == "manuel":            # postée à la main par le propriétaire
+        return "publiee"
+    v = c.get("video") or {}
+    if c.get("fichier") and (not v or v.get("type") == "supprime") and not d.get("prevu_le"):
+        return "sans_fichier"                  # fichier perdu (montage d'une ancienne session) : ne compte pas en stock
     if d.get("prevu_le"):
         return "programmee"
     return "prete"
@@ -309,8 +314,9 @@ def etat_clip(c: dict, decisions: dict) -> str:
 TYPES_BASE = {"tiktok", "teaser", "autre", "clip_officiel", "exclusif"}
 
 
-def video_de_campagne(medias: dict, cid: str, cle: str, titre: str = "", assets=None) -> str:
+def video_de_campagne(medias: dict, cid: str, cle: str, titre: str = "", assets=None, deja=None) -> str:
     """Vérifier le lien campagne, la piste audio, la banque et la version avant le mode base."""
+    candidats = []
     for f in (medias.get("medias") or {}).values():
         if cid not in (f.get("campagnes") or []) or f.get("artiste") != cle or f.get("type") not in TYPES_BASE:
             continue
@@ -334,8 +340,8 @@ def video_de_campagne(medias: dict, cid: str, cle: str, titre: str = "", assets=
             if assets is not None and any(nom in assets.get(t, []) for t in ("sons", "entrees") if t != tag):
                 continue
             if not recuperation.alertes_version(nom, titre):
-                return nom
-    return ""
+                candidats.append(((deja or {}).get(nom, 0), -(f.get("duree") or 0), nom))
+    return min(candidats)[2] if candidats else ""
 
 
 def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en_cours: dict, a: dict,
@@ -368,7 +374,22 @@ def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en
             ev["morceaux"] = [m["titre"] for m in pl["morceaux"]]
             if not pl["morceaux"]:
                 ev["bloque"] = "liste des morceaux indisponible et aucun titre explicite"
-            for m in pl["attentes"] + pl["a_faire"]:
+            a_faire = list(pl["a_faire"])
+            if not a_faire:
+                # volume initial atteint : on ENTRETIENT un stock de vidéos prêtes (comme pour un single), sur le
+                # morceau prêt le moins travaillé (le brief d'abord) — production continue tant que la campagne vit
+                pretes = sum(1 for x in clips if x.get("artiste") == cle and etat_clip(x, decisions) == "prete")
+                manque_stock = a["stock_min"] - pretes
+                prets = [m for m in pl["morceaux"]
+                         if strategie.matiere(cle, m["titre"], sons, banque or {}, source_album)["pret"]]
+                if manque_stock > 0 and prets:
+                    m = min(prets, key=lambda m: ((m.get("priorite") or 0) < 90,
+                                                  faits.get(strategie.norm(m["titre"]), 0)))
+                    a_faire = [{**m, "nb": min(4, manque_stock),
+                                "matiere": strategie.matiere(cle, m["titre"], sons, banque or {}, source_album)}]
+                elif manque_stock <= 0:
+                    ev.setdefault("motifs", []).append(f"{pretes} vidéo(s) prête(s) en attente de validation")
+            for m in pl["attentes"] + a_faire:
                 if not m["matiere"]["pret"]:
                     ev.setdefault("motifs", []).append(f"« {m['titre']} » : {' et '.join(m['matiere']['manque'])} manquant(s)")
                     continue
@@ -383,7 +404,11 @@ def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en
         if not source:
             # pas de son seul, mais une VIDÉO fournie par la campagne avec son propre son (ex. TikTok d'annonce) :
             # montage en mode « base » (la vidéo reste le fil, extraits de la banque autour)
-            base = video_de_campagne(medias or {}, cid, cle, assets=assets)
+            utilisees = {}
+            for x in clips:
+                if x.get("artiste") == cle and x.get("source"):
+                    utilisees[x["source"]] = utilisees.get(x["source"], 0) + 1
+            base = video_de_campagne(medias or {}, cid, cle, assets=assets, deja=utilisees)
             if base:
                 source, mode = base, "base"
         if not source and typ["type"] in ("interview", "promo", "streamer"):
