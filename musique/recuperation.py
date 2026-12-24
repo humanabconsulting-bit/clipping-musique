@@ -96,8 +96,8 @@ def alertes_version(nom: str, titre: str = "") -> list[str]:
 # ------------------------------------------------------------------------------------------ analyse fichier
 def sonder(f: Path) -> dict:
     """ffprobe : durée, résolution réelle, image par seconde, son."""
-    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
-                        "format=duration,size:stream=codec_type,codec_name,width,height,r_frame_rate,sample_rate,bit_rate",
+    r = subprocess.run(["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-show_entries",
+                        "format=duration,size:format_tags=artist,title:stream=codec_type,codec_name,width,height,r_frame_rate,sample_rate,bit_rate",
                         "-of", "json", str(f)], capture_output=True, text=True, timeout=120)
     if r.returncode:
         return {"lisible": False}
@@ -105,7 +105,8 @@ def sonder(f: Path) -> dict:
     v = next((s for s in j.get("streams", []) if s.get("codec_type") == "video"), None)
     a = next((s for s in j.get("streams", []) if s.get("codec_type") == "audio"), None)
     num, _, den = (v or {}).get("r_frame_rate", "0/1").partition("/")
-    return {"lisible": True, "duree": float(j.get("format", {}).get("duration") or 0),
+    return {"tags": {k.lower(): v for k, v in j.get("format", {}).get("tags", {}).items()},
+            "lisible": True, "duree": float(j.get("format", {}).get("duration") or 0),
             "taille": int(j.get("format", {}).get("size") or 0),
             "largeur": (v or {}).get("width"), "hauteur": (v or {}).get("height"),
             "ips": round(float(num) / float(den or 1), 2) if v and float(den or 1) else None,
@@ -191,43 +192,83 @@ def depuis_campagne(liens: list[str]) -> list[dict]:
     return [x for x in out if x["action"] in ("recuperer", "verifier_telechargement")]
 
 
-def depuis_mac(dossiers, cle: str, artiste: str, titre: str, sonde=sonder, profondeur: int = 4) -> list[dict]:
-    """Fichiers du Mac dont le nom correspond au morceau (lecture des noms seulement, rien n'est déplacé)."""
-    out = []
+def index_mac(dossiers, profondeur=4):
+    """Un inventaire par cycle. Ne pas suivre les liens ni descendre dans les dossiers exclus."""
+    import os
     vus = set()
-    for d in dossiers:
-        racine = Path(d).expanduser()
-        if not racine.is_dir():
+    for dossier in dossiers:
+        racine = Path(dossier).expanduser()
+        if racine.is_symlink() or not racine.is_dir():
             continue
-        for f in racine.rglob("*"):
+        for parent, dirs, noms in os.walk(racine):
+            base = Path(parent)
+            niveau = len(base.relative_to(racine).parts) + 1
+            dirs[:] = [d for d in dirs if niveau < profondeur and not d.startswith(".")
+                       and d not in ("venv", "node_modules", "Library")]
+            for nom in noms:
+                f = base / nom
+                if nom.startswith(".") or f.suffix.lower() not in EXT_AUDIO | EXT_VIDEO:
+                    continue
+                if f in vus or f.is_symlink() or not f.is_file() or niveau > profondeur:
+                    continue
+                vus.add(f)
+                yield f, racine.name == "a-importer"
+
+
+def depuis_mac(dossiers, cle: str, artiste: str, titre: str, sonde=sonder, profondeur: int = 4,
+               *, inventaire=None, cache=None) -> list[dict]:
+    """Recherche par nom et, dans la banque d'import seulement, par tags audio."""
+    out, vus = [], set()
+    if cache is None:
+        cache = {}
+    if inventaire is None:
+        inventaire = index_mac(dossiers, profondeur)
+    cible = sans_invites(titre)
+    if not cible:
+        return []
+    def principal(n):
+        return norm(re.split(r" (?:ft[.]?|feat[.]?|featuring|x|&) ", n, flags=re.I)[0]).replace(" ", "")
+    artistes = {principal(artiste), principal(cle)} - {""}
+    for f, banque in inventaire:
+        score = correspond(f.stem, artiste, titre)
+        if not score and not banque:
+            continue
+        if f not in cache:
             try:
-                rel = f.relative_to(racine)
-            except ValueError:
-                continue
-            if len(rel.parts) > profondeur or any(p.startswith(".") or p in ("venv", "node_modules", "Library")
-                                                   for p in rel.parts):
-                continue
-            ext = f.suffix.lower()
-            if ext not in EXT_AUDIO | EXT_VIDEO or not f.is_file():
-                continue
-            s = correspond(f.stem, artiste, titre) or (correspond(f.stem.split("_", 1)[-1], "", titre)
-                                                        if f.stem.lower().startswith(cle + "_") else 0)
-            if not s:
-                continue
-            try:
-                cle_f = (f.name, f.stat().st_size)
-            except OSError:
-                continue
-            if cle_f in vus:            # même fichier copié dans deux dossiers
-                continue
-            vus.add(cle_f)
-            info = sonde(f)
-            if not info.get("lisible"):
-                continue
-            hd = (info.get("hauteur") or 0) >= 1080 and (info.get("largeur") or 0) >= 1080 or \
-                (info.get("largeur") or 0) >= 1920
-            out.append({"methode": "local", "chemin": str(f), "nature": "son" if ext in EXT_AUDIO else "video",
-                        "score": s + (5 if hd else 0), "info": info, "alertes": alertes_version(f.stem, titre)})
+                cache[f] = sonde(f)
+            except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+                cache[f] = {}
+        info = cache[f]
+        if not info.get("lisible") or not info.get("son"):
+            continue
+        tags = info.get("tags") or {}
+        auteur, morceau = tags.get("artist", ""), tags.get("title", "")
+        if auteur and principal(auteur) not in artistes:
+            continue
+        if morceau and sans_invites(morceau) != cible:
+            continue
+        tags_ok = bool(auteur and morceau)
+        if not score and not tags_ok:
+            continue
+        alertes = alertes_version(f"{f.stem} {morceau}", titre)
+        if not tags_ok:
+            nom = norm(f.stem)
+            cle_ok = any(nom.startswith(a + " ") or nom.endswith(" " + a)
+                         for a in artistes | {norm(artiste)} if a)
+            if not cle_ok or f" {cible} " not in f" {nom} ":
+                alertes.append("identité à vérifier")
+        try:
+            ident = (f.name, f.stat().st_size)
+        except OSError:
+            continue
+        if (ident, bool(alertes)) in vus:
+            continue
+        vus.add((ident, bool(alertes)))
+        hd = min(info.get("hauteur") or 0, info.get("largeur") or 0) >= 1080
+        out.append({"methode": "local", "chemin": str(f),
+                    "nature": "son" if f.suffix.lower() in EXT_AUDIO else "video",
+                    "score": (100 if tags_ok else score) + (5 if hd else 0),
+                    "info": info, "alertes": alertes})
     return sorted(out, key=lambda x: (bool(x["alertes"]), -x["score"], -(x["info"].get("taille") or 0)))
 
 

@@ -89,8 +89,9 @@ def dropbox_direct(url: str) -> str:
 def chercher_officiel(artiste: str, titre: str, http=None, pause: float = 2.0) -> list[dict]:
     """Clips officiels connus de MusicBrainz (base ouverte et gratuite) pour artiste + titre.
     Retourne [{url, plateforme, source}] ; aucun téléchargement. `http` injectable pour les tests."""
-    import requests
-    http = http or requests
+    if http is None:
+        import requests
+        http = requests
     q = f'recording:"{titre}" AND artist:"{artiste}"'
     r = _get(http, "https://musicbrainz.org/ws/2/recording", {"query": q, "fmt": "json", "limit": 5}, pause=pause)
     if r.status_code == 503:
@@ -118,13 +119,14 @@ def chercher_youtube(artiste: str, titre: str, cle: str = "", http=None) -> list
     Ne garde que les vidéos publiées par la chaîne de l'artiste, un label ou VEVO. Aucun téléchargement."""
     import os
 
-    import requests
     cle = cle or os.environ.get("YOUTUBE_API_KEY", "")
     if not cle:
         raise RuntimeError("CLE_MANQUANTE : recherche YouTube indisponible sans clé gratuite (YOUTUBE_API_KEY)")
-    http = http or requests
+    if http is None:
+        import requests
+        http = requests
     r = http.get("https://www.googleapis.com/youtube/v3/search",
-                 params={"part": "snippet", "type": "video", "maxResults": 5, "q": f"{artiste} {titre} clip officiel",
+                 params={"part": "snippet", "type": "video", "maxResults": 5, "q": f"{artiste} {titre}",
                          "key": cle}, timeout=30)
     if r.status_code == 403:
         raise RuntimeError("ACCES_REFUSE : quota YouTube du jour épuisé ou clé refusée")
@@ -135,7 +137,7 @@ def chercher_youtube(artiste: str, titre: str, cle: str = "", http=None) -> list
         info = {"titre": sn.get("title", ""), "chaine": sn.get("channelTitle", "")}
         if officiel_probable(info, artiste, titre):
             out.append({"url": f"https://www.youtube.com/watch?v={it['id']['videoId']}", "plateforme": "youtube",
-                        "source": "youtube_api", **info})
+                        "source": "youtube_api", "contenu": type_video(info["titre"]), **info})
     return out
 
 
@@ -161,12 +163,32 @@ def verifier_youtube(url: str, http=None) -> dict | None:
     return {"titre": j.get("title", ""), "chaine": j.get("author_name", ""), "url_chaine": j.get("author_url", "")}
 
 
+def type_video(titre: str) -> str:
+    """Indication issue du titre uniquement, jamais une preuve de contenu."""
+    t = norm(titre)
+    if re.search(r"\b(lyrics?|paroles|lyric video)\b", t):
+        return "paroles"
+    if re.search(r"\b(audio|visualizer|visualiser)\b", t):
+        return "audio_ou_visuel"
+    return "a_verifier"
+
+
 def officiel_probable(info: dict, artiste: str, titre: str) -> bool:
-    """La vidéo semble être le clip officiel : la chaîne est celle de l'artiste (ou un label / VEVO) et le titre
-    contient le morceau."""
+    """Candidat à vérifier. Les labels doivent aussi citer l'artiste dans le titre."""
     ch, ti = norm(info.get("chaine", "")), norm(info.get("titre", ""))
-    a = norm(artiste).split(" ft ")[0].split(" feat ")[0]
-    return norm(titre) in ti and (a in ch or "vevo" in ch or "records" in ch or "music" in ch)
+    a = norm(re.split(r"\s+(?:ft[.]?|feat[.]?|&|x)\s+", artiste or "", flags=re.I)[0])
+    t = norm(titre)
+    if not a or not t or not ch or f" {t} " not in f" {ti} ":
+        return False
+    if re.search(r"\b(reaction|cover|remix|sped up|slowed)\b", ti) and not re.search(
+            r"\b(reaction|cover|remix|sped up|slowed)\b", t):
+        return False
+    ident = a.replace(" ", "")
+    if ch.replace(" ", "") in {ident + suffix for suffix in
+                               ("", "officiel", "official", "vevo", "topic", "music", "records")}:
+        return True
+    label = ch.split()[-1] in {"records", "music", "vevo"}
+    return label and (f" {a} " in f" {ti} " or ti.split()[0] == ident)
 
 
 def demande_fichier(artiste: str, titre: str, lien_public: str = "") -> str:

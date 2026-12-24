@@ -309,20 +309,38 @@ def etat_clip(c: dict, decisions: dict) -> str:
 TYPES_BASE = {"tiktok", "teaser", "autre", "clip_officiel", "exclusif"}
 
 
-def video_de_campagne(medias: dict, cid: str, cle: str) -> str:
-    """Nom de la vidéo (avec son) fournie par CETTE campagne et rangée dans une banque, sinon ""."""
+def video_de_campagne(medias: dict, cid: str, cle: str, titre: str = "", assets=None) -> str:
+    """Vérifier le lien campagne, la piste audio, la banque et la version avant le mode base."""
     for f in (medias.get("medias") or {}).values():
-        if cid in (f.get("campagnes") or []) and f.get("artiste") == cle and f.get("type") in TYPES_BASE:
-            for e in f.get("emplacements") or []:
-                nom = e.split("/")[-1]
-                if e.startswith("release:") and nom.lower().endswith((".mp4", ".mov", ".m4v")) and f.get("son", True):
-                    return nom
+        if cid not in (f.get("campagnes") or []) or f.get("artiste") != cle or f.get("type") not in TYPES_BASE:
+            continue
+        qc = f.get("qualite") or {}
+        if f.get("son") is False or not qc.get("audio") or not qc.get("video") or qc.get("ok") is not True:
+            continue
+        if f.get("statut") != "QUALITE_VERIFIEE" or f.get("autorisation", "inconnue") in (None, "", "inconnue"):
+            continue
+        if titre and (not norm(titre) or norm(f.get("titre")) != norm(titre)):
+            continue
+        for e in f.get("emplacements") or []:
+            tag, _, nom = e.removeprefix("release:").partition("/")
+            if not e.startswith("release:") or tag not in ("entrees", "banque-" + cle):
+                continue
+            if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._ -]*[.](?:mp4|mov|m4v|webm)", nom, re.I):
+                continue
+            if tag != "entrees" and not nom.lower().startswith(cle.lower() + "_"):
+                continue
+            if assets is not None and nom not in assets.get(tag, []):
+                continue
+            if assets is not None and any(nom in assets.get(t, []) for t in ("sons", "entrees") if t != tag):
+                continue
+            if not recuperation.alertes_version(nom, titre):
+                return nom
     return ""
 
 
 def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en_cours: dict, a: dict,
             sons: list[str], banque: dict | None = None, stats_titres: dict | None = None,
-            medias: dict | None = None, tracklist=None, resoudre=None) -> list[dict]:
+            medias: dict | None = None, tracklist=None, resoudre=None, assets=None) -> list[dict]:
     """Montages à lancer, par ordre de priorité. Une campagne sans son disponible est signalée et les autres
     continuent. `en_cours` : montages lancés et pas encore arrivés (clé = campagne)."""
     jobs = []
@@ -333,22 +351,30 @@ def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en
         cle, titre = ev["artiste"], titre_morceau(c)
         typ = strategie.type_campagne(c)
         ev["type"] = typ["type"]
-        if typ["type"] in ("album", "ep", "mixtape") and cid not in en_cours:
+        if cid in en_cours:
+            continue
+        if typ["type"] in ("album", "ep", "mixtape"):
             # projet complet : plusieurs morceaux, volume adapté au budget / aux jours / aux performances
             faits = {}
             for x in clips:
                 if x.get("artiste") == cle and etat_clip(x, decisions) != "refusee":   # refusées : non comptées
                     k = strategie.norm(re.split(r"[(\[]| feat| ft", x.get("titre_son") or "", flags=re.I)[0])
                     faits[k] = faits.get(k, 0) + 1
-            pl = strategie.plan(c, cle, sons, banque or {}, faits, date.today(), trouver_son,
+            def source_album(banque_sons, artiste, morceau):
+                return (trouver_son(banque_sons, artiste, morceau)
+                        or video_de_campagne(medias or {}, cid, artiste, morceau, assets))
+            pl = strategie.plan(c, cle, sons, banque or {}, faits, date.today(), source_album,
                                 stats=(stats_titres or {}).get(cle), tracklist=tracklist, resoudre=resoudre)
             ev["morceaux"] = [m["titre"] for m in pl["morceaux"]]
-            for m in pl["a_faire"]:
+            if not pl["morceaux"]:
+                ev["bloque"] = "liste des morceaux indisponible et aucun titre explicite"
+            for m in pl["attentes"] + pl["a_faire"]:
                 if not m["matiere"]["pret"]:
                     ev.setdefault("motifs", []).append(f"« {m['titre']} » : {' et '.join(m['matiere']['manque'])} manquant(s)")
                     continue
                 d = len(clips_campagne(clips, cle, m["titre"]))
                 jobs.append({"campagne": cid, "artiste": cle, "titre": m["titre"], "source": m["matiere"]["son"],
+                             "mode": "son" if m["matiere"]["son"] in sons else "base",
                              "nb": m["nb"], "contraintes": ev.get("contraintes", []), "deja": d,
                              "options": options_variantes(d, ev.get("contraintes", []))})
             continue
@@ -357,7 +383,7 @@ def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en
         if not source:
             # pas de son seul, mais une VIDÉO fournie par la campagne avec son propre son (ex. TikTok d'annonce) :
             # montage en mode « base » (la vidéo reste le fil, extraits de la banque autour)
-            base = video_de_campagne(medias or {}, cid, cle)
+            base = video_de_campagne(medias or {}, cid, cle, assets=assets)
             if base:
                 source, mode = base, "base"
         if not source and typ["type"] in ("interview", "promo", "streamer"):
@@ -400,7 +426,7 @@ def trouver_son(sons: list[str], cle: str, titre: str) -> str:
     """Fichier du morceau dans « sons » (de préférence) ou « entrees » (clip dont on prend le son) :
     <cle>_<titre>.<ext>. Les sons passent avant les vidéos."""
     ok = [s for s in sons if Path(s).stem.lower().startswith(cle + "_")
-          and meme_titre(Path(s).stem.split("_", 1)[1].replace("-", " "), titre)]
+          and norm(titre) and norm(Path(s).stem.split("_", 1)[1]) == norm(titre)]
     ok.sort(key=lambda s: Path(s).suffix.lower() not in (".mp3", ".wav", ".m4a", ".flac", ".aac"))
     return ok[0] if ok else ""
 
@@ -605,7 +631,7 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
     # production
     en_cours = {k: v for k, v in (etat.get("en_cours") or {}).items()
                 if maintenant_utc - datetime.fromisoformat(v["lance_le"]) < timedelta(hours=3)}
-    jobs = besoins(evals, campagnes, clips, decisions, en_cours, a, sons, banque, stats_titres, medias=reg,
+    jobs = besoins(evals, campagnes, clips, decisions, en_cours, a, sons, banque, stats_titres, medias=reg, assets=assets,
                    tracklist=tracklist, resoudre=resoudre)
     res["montages"] = jobs
     for cid, ev in evals.items():          # son manquant : le moteur de récupération cherche partout (rien téléchargé ici)

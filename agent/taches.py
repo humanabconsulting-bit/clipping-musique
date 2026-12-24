@@ -210,6 +210,8 @@ def besoins_locaux(ctx: Contexte, dossiers=None) -> list[dict]:
     crit = agence.regl(cfg)["criteres"]
     maintenant = datetime.now(timezone.utc)
     out, vus = [], set()
+    racines = recuperation.DOSSIERS_MAC if dossiers is None else dossiers
+    inventaire, cache = None, {}
     for c in camp.values():
         if c.get("statut") in ("TERMINEE", "IGNOREE") or (c.get("date_fin") or "9")[:10] < date.today().isoformat():
             continue
@@ -219,14 +221,21 @@ def besoins_locaux(ctx: Contexte, dossiers=None) -> list[dict]:
         a = agence.trouver_artiste(c, artistes)
         if not a or strategie.type_campagne(c)["type"] in ("interview", "promo", "streamer"):
             continue                       # vidéo à monter telle quelle : pas de « son du morceau » à en tirer
-        for m in strategie.morceaux(c, a["cle"], sons)[:6]:
+        nb = 0
+        for m in strategie.pistes_projet(c, a["cle"], sons, tracklist=recuperation.tracklist_deezer,
+                                    resoudre=recuperation.resoudre_titre):
+            if nb >= 6:
+                break
             if agence.trouver_son(sons, a["cle"], m["titre"]) or (a["cle"], m["titre"]) in vus:
                 continue
             vus.add((a["cle"], m["titre"]))
-            trouves = recuperation.depuis_mac(dossiers or recuperation.DOSSIERS_MAC, a["cle"], a.get("nom", a["cle"]),
-                                              m["titre"])
+            if inventaire is None:
+                inventaire = list(recuperation.index_mac(racines))
+            trouves = recuperation.depuis_mac(racines, a["cle"], a.get("nom", a["cle"]),
+                                              m["titre"], inventaire=inventaire, cache=cache)
             bons = [x for x in trouves if not x["alertes"] and not recuperation.extrait(x["info"], None)]
             if bons:
+                nb += 1
                 out.append({"chemin": bons[0]["chemin"], "artiste": a["cle"], "titre": m["titre"],
                             "campagne": c.get("titre", "")})
     return out
