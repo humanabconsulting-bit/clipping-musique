@@ -1,0 +1,39 @@
+name: Diagnostic privé (lecture seule)
+on:
+  push:
+    branches: [codex/diagnostic-github-prive]
+    paths: ['.github/workflows/diagnostic-donnees.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Tests isolés
+        run: python3 -m unittest discover -s tests -p test_acces_donnees.py -v
+      - name: Vérification du dépôt privé
+        env:
+          GH_TOKEN: ${{ secrets.DONNEES_TOKEN }}
+        run: |
+          python3 outils/acces_donnees.py --clone "$RUNNER_TEMP/diagnostic-donnees"
+          python3 - "$RUNNER_TEMP/diagnostic-donnees" <<'PY'
+          import json, sys
+          from pathlib import Path
+          p = Path(sys.argv[1])
+          try:
+              with (p / "data/clips.json").open() as f:
+                  assert isinstance(json.load(f), list)
+              with (p / "data/campagnes.json").open() as f:
+                  assert isinstance(json.load(f), dict)
+          except (OSError, ValueError, AssertionError):
+              raise SystemExit("DONNEES_INVALIDES")
+          print("DONNEES_PRIVEES_LISIBLES")
+          PY
+      - name: Nettoyage local
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/diagnostic-donnees"
