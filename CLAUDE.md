@@ -181,3 +181,9 @@ chaque campagne et chaque publication » :
   encodage CRF 17 preset slow (plus de plafond 16 Mo) ; pas de zoom (tremblements) ; texte néon sans contour sombre.
   Les vidéos WhatsApp et les clips 640×360 de La Fouine sont SOUS ce seuil.
 - Façon de travailler : il annonce l'artiste, donne la matière (vidéos, clips), puis Claude lance le montage.
+
+## Diagnostic d'accès autonome aux données privées
+- En cas d'erreur `could not read Username for github.com` dans une session Claude neuve, lancer `python3 outils/acces_donnees.py` depuis le dépôt de code. Ce test ne publie rien et ne modifie aucun dépôt distant.
+- `GIT_OK` : l'accès Git en lecture fonctionne déjà. `GH_HELPER_OK` : l'accès GitHub CLI fonctionne et peut fournir les identifiants à Git sans les afficher. Pour récupérer une copie de travail de lecture absente, relancer avec `--clone <nouveau-dossier-local>` (ne jamais écraser un dossier existant). Le helper n'est pas persisté dans la configuration Git.
+- `ACCES_NON_VERIFIE` ou `API_OK_GIT_ECHEC` : signaler le résultat, ne pas demander de jeton dans le chat, ne pas répéter en boucle. Faire effectuer les opérations distantes par les workflows existants qui utilisent DONNEES_TOKEN. Le diagnostic ne prouve pas les droits d'écriture de la session Claude.
+- Le workflow `Diagnostic privé (lecture seule)` peut être lancé manuellement pour contrôler le secret existant dans GitHub Actions, sans montage, publication, participation ni soumission. Ne pas dupliquer les tâches de production. Aucun contenu privé n'est affiché dans les journaux.
