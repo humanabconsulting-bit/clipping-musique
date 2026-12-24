@@ -301,6 +301,11 @@ def etat_clip(c: dict, decisions: dict) -> str:
         return "refusee"
     if d.get("buffer") or d.get("statut") == "publie":
         return "publiee"
+    if d.get("statut") == "manuel":            # postée à la main par le propriétaire
+        return "publiee"
+    v = c.get("video") or {}
+    if c.get("fichier") and (not v or v.get("type") == "supprime") and not d.get("prevu_le"):
+        return "sans_fichier"                  # fichier perdu (montage d'une ancienne session) : ne compte pas en stock
     if d.get("prevu_le"):
         return "programmee"
     return "prete"

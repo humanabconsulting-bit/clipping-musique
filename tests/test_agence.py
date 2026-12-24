@@ -269,5 +269,14 @@ class VideoDeBase(unittest.TestCase):
         self.assertEqual(ag.video_de_campagne(med, "c", "x", {"x_long.mp4": 1}), "x_court.mp4")
 
 
+class SansFichier(unittest.TestCase):
+    def test_pretes_sans_fichier_ne_comptent_pas(self):
+        from musique import agence as ag
+        self.assertEqual(ag.etat_clip({"id": "a", "fichier": "a.mp4", "video": None}, {}), "sans_fichier")
+        self.assertEqual(ag.etat_clip({"id": "a", "video": {"type": "release"}}, {}), "prete")
+        self.assertEqual(ag.etat_clip({"id": "a", "fichier": "a.mp4"}, {"a": {"statut": "manuel"}}), "publiee")
+        self.assertEqual(ag.etat_clip({"id": "a"}, {}), "prete")       # anciens tests sans champ video
+
+
 if __name__ == "__main__":
     unittest.main()
