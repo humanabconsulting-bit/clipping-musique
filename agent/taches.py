@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .base import Base
+from . import suivi_montage
 
 # fichiers du registre que l'agent peut écrire dans le dépôt de données (rien d'autre)
 FICHIERS_DONNEES = ("data/medias.json", "data/acquisitions.json", "data/commandes.json")
@@ -133,16 +134,7 @@ class Contexte:
         return f"indexation de {banque} lancée (workflow Banque)"
 
     def _monter(self, p: dict) -> dict:
-        cmd = [sys.executable, str(self.code / "outils" / "produire.py"), "monter", "--mode", p.get("mode", "son"),
-               "--source", p["source"], "--artiste", p["artiste"], "--titre", p.get("titre", ""),
-               "--duree", p.get("duree", "30-45")]
-        if p.get("passage"):
-            cmd += ["--passage", p["passage"]]
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=7200, env=os.environ | {"DONNEES": str(self.donnees)})
-        if r.returncode != 0:
-            raise RuntimeError(f"montage raté ({(r.stderr or r.stdout).strip()[-200:]})")
-        codes = sorted(set(re.findall(r"\bM\d{4}\b", r.stdout)))
-        return {"codes": codes, "resume": r.stdout.strip().splitlines()[-8:]}
+        return suivi_montage.suivre(self, p)
 
 
 def blob_sha(contenu: bytes) -> str:
@@ -169,7 +161,10 @@ def synchroniser(ctx: Contexte, p: dict) -> dict:
                 if ctx.mettre_a_jour(d, depot):
                     res[d.name] = "mis à jour"
             except (subprocess.CalledProcessError, OSError, tarfile.TarError, RuntimeError) as e:
-                ctx.base.noter(f"synchro : {d.name} non mis à jour ({str(e)[:120] or type(e).__name__})", "alerte")
+                # Sans données fraîches, la campagne ou une pause peuvent manquer.
+                if depot == ctx.cfg["github_donnees"]:
+                    raise RuntimeError("DONNEES_INDISPONIBLES : synchronisation reportée") from None
+                ctx.base.noter("Mise à jour du code indisponible", "alerte")
     # Résoudre la campagne avant d'enregistrer un import générique sous le nom brut.
     candidats = {}
     if ctx.cfg.get("chercher_sur_mac"):
@@ -177,6 +172,8 @@ def synchroniser(ctx: Contexte, p: dict) -> dict:
             for e in besoins_locaux(ctx):
                 candidats.setdefault(Path(e["chemin"]).resolve(), []).append(e)
         except Exception as exc:
+            if ctx.reel:
+                raise RuntimeError("RECHERCHE_INDISPONIBLE : imports reportés") from None
             ctx.base.noter(f"recherche locale indisponible ({type(exc).__name__})", "alerte")
     if ctx.import_.is_dir() and not ctx.import_.is_symlink():
         for f in sorted(ctx.import_.glob("*/*")):
@@ -203,7 +200,8 @@ def synchroniser(ctx: Contexte, p: dict) -> dict:
             if pistes:
                 params.update(titre=pistes[0]["titre"], campagne_id=pistes[0].get("campagne_id", ""))
             cle = ("import:" if ctx.reel else "simulation:import:") + sha
-            if ctx.base.ajouter("importer", cle, params):
+            if (ctx.base.ajouter("importer", cle, params)
+                    or (ctx.reel and ctx.base.actualiser_source(cle, params, "importer"))):
                 res["import"] += 1
     for fichier, pistes in candidats.items():
         if len(pistes) != 1 or res.setdefault("locaux", 0) >= ctx.cfg.get("max_par_synchro", 5):
@@ -214,7 +212,9 @@ def synchroniser(ctx: Contexte, p: dict) -> dict:
         except OSError:
             continue
         cle = f"local:{e['artiste']}:{e['titre']}:{sha}"
-        if ctx.base.ajouter("local", cle if ctx.reel else "simulation:" + cle, dict(e, sha256=sha)):
+        params = dict(e, sha256=sha)
+        if (ctx.base.ajouter("local", cle if ctx.reel else "simulation:" + cle, params)
+                or (ctx.reel and ctx.base.actualiser_source(cle, params))):
             res["locaux"] += 1
     if ctx.cfg.get("recuperer_ressources"):
         from musique import medias, ressources
@@ -238,10 +238,11 @@ def besoins_locaux(ctx: Contexte, dossiers=None) -> list[dict]:
     (clip ou son téléchargé avant) : on le copie (l'original ne bouge pas), le moteur en tire le son."""
     from datetime import date
 
-    from musique import agence, recuperation, strategie
+    from musique import agence, medias, recuperation, strategie
     camp = json.loads((ctx.donnees / "data" / "campagnes.json").read_text(encoding="utf-8"))["campagnes"]
     cfg = json.loads((ctx.donnees / "config" / "reglages.json").read_text(encoding="utf-8"))
     artistes = {a["cle"]: a for a in cfg.get("artistes", []) if a.get("accord") is True}
+    registre = medias.charger(ctx.donnees / "data" / "medias.json")
     assets = agence.releases_assets()
     sons = [n for t in ("sons", "entrees") for n in assets.get(t, [])]
     crit = agence.regl(cfg)["criteres"]
@@ -270,7 +271,11 @@ def besoins_locaux(ctx: Contexte, dossiers=None) -> list[dict]:
                                     resoudre=recuperation.resoudre_titre):
             if nb >= 6:
                 break
-            if agence.trouver_son(sons, a["cle"], m["titre"]) or (a["cle"], m["titre"]) in vus:
+            # Les masters importés portent une empreinte et non le titre du morceau.
+            # Une fiche seule ne suffit pas si le fichier a disparu de la Release.
+            if (agence.audio_campagne(registre, cid, a["cle"], m["titre"], assets.get("sons", []))
+                    or agence.trouver_son(sons, a["cle"], m["titre"])
+                    or (a["cle"], m["titre"]) in vus):
                 continue
             vus.add((a["cle"], m["titre"]))
             single = strategie.type_campagne(c)["type"] in ("single", "featuring", "freestyle")
@@ -451,6 +456,16 @@ def ressource(ctx: Contexte, p: dict) -> dict:
     from musique import medias, ressources
     from . import navigateur
     reg, suivi = medias.charger(ctx.medias), ressources.charger_suivi()
+    # La file SQLite peut être plus ancienne que la dernière synchronisation.
+    campagnes = json.loads((ctx.donnees / "data" / "campagnes.json").read_text(encoding="utf-8"))["campagnes"]
+    candidats = [e for e in ressources.file_attente(campagnes, reg, suivi)
+                  if e["campagne"] == p["campagne"] and e["cle"] == p["cle"]
+                  and e["artiste"] == p["artiste"] and e["type"] == p["type"]]
+    if not candidats:
+        return {"statuts": ["RESSOURCE_RETIREE"]}
+    p = candidats[0]
+    if p["action"] != "A_RECUPERER":
+        return {"statuts": [p["action"]]}
     tel = navigateur.telecharger if p.get("connecteur") == "page_partage" else None
     faits = ressources.traiter([p], reg, suivi, 1, telecharger=tel, ranger=ctx.ranger or ctx.ranger_release)
     medias.sauver(reg, ctx.medias)
@@ -486,14 +501,19 @@ def salle(ctx: Contexte, p: dict) -> dict:
 
 GESTIONNAIRES = {"synchroniser": synchroniser, "importer": importer, "local": local, "ressource": ressource,
                  "indexer": indexer, "monter": monter, "salle": salle}
-DEFINITIFS = ("LIEN_EXPIRE", "SOURCE_MANQUANTE")
+DEFINITIFS = ("LIEN_EXPIRE", "SOURCE_MANQUANTE", "ENVOI_INCERTAIN", "MONTAGE_ECHOUE", "PASSAGE_INCOHERENT")
 
 
 def executer(ctx: Contexte, tache: dict) -> str:
     """Exécute UNE tâche ; ne lève jamais. Retourne le nouveau statut."""
     p = json.loads(tache["params"])
     try:
+        if tache["type"] == "monter":
+            p["_tache"] = tache["id"]
         resultat = GESTIONNAIRES[tache["type"]](ctx, p)
+    except suivi_montage.EnCours:
+        suivi_montage.reporter(ctx.base, tache["id"])
+        return "attente"
     except Exception as e:  # noqa: BLE001 — une tâche ratée ne bloque pas les autres
         msg = re.sub(r"https?://\S+", "<lien>", f"{e}")[:300] or type(e).__name__
         statut = ctx.base.echouer(tache["id"], msg, ctx.cfg.get("essais_max", 3),

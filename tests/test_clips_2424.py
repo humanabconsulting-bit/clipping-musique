@@ -15,6 +15,36 @@ from agent.base import Base
 
 
 class Bibliotheque(unittest.TestCase):
+    def test_arrivee_version_sans_sous_titres(self):
+        avec, sans = [self.rep/n for n in ("Avec sous-titres", "Sans sous-titres")]
+        avec.mkdir()
+        sans.mkdir()
+        self.source()
+        self.f.rename(avec/"plan_001.mp4")
+        b.synchroniser(self.ctx)
+        self.assertEqual(len(self.etat()["clips"]), 1)
+        self.source(texte=True)
+        self.f.rename(sans/"plan_001.mp4")
+        b.synchroniser(self.ctx)
+        clips = self.etat()["clips"]
+        self.assertEqual([x["sha"] for x in clips], [b.empreinte(sans/"plan_001.mp4")])
+        self.assertEqual(clips[0]["style"], "original à examiner")
+        b.synchroniser(self.ctx)
+        self.assertEqual(self.etat()["clips"], clips)
+
+    def test_onglet_externe_ignore(self):
+        (self.rep/"Sans sous-titres").symlink_to(self.r)
+        (self.r/"plan.mp4").write_bytes(b"fictif")
+        self.assertNotIn(self.r/"plan.mp4", [f.resolve() for f in b.candidats(self.rep)])
+
+    def test_variante_vide_ne_masque_pas_original(self):
+        for nom in ("Avec sous-titres", "Sans sous-titres"):
+            (self.rep/nom).mkdir()
+        f = self.rep/"Avec sous-titres"/"plan.mp4"
+        f.write_bytes(b"fictif")
+        (self.rep/"Sans sous-titres"/"plan.mp4").touch()
+        self.assertIn(f, b.candidats(self.rep))
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -150,3 +180,77 @@ class Bibliotheque(unittest.TestCase):
         for requete in (video+"x", url+"projection/../test.db", Request(video, headers={"Host":"site.invalid"})):
             with self.assertRaises(HTTPError):
                 urlopen(requete)
+
+    def test_double_campagne_et_reprise(self):
+        self.source()
+        autre = "fauxrejointe00002"
+        dossier = self.rep.parent/autre
+        dossier.mkdir()
+        shutil.copyfile(self.f, dossier/"autre.mp4")
+        shutil.copyfile(self.f, self.rep/"double.mp4")
+        (self.r/"data"/"campagnes.json").write_text(json.dumps({"campagnes": {
+            self.cid: self.camp, autre: {**self.camp, "titre": "Autre campagne"}}}))
+        self.cfg["max_par_synchro"] = 1
+        with patch.object(b, "ocr", return_value="texte probable"):
+            b.synchroniser(self.ctx)
+            self.assertEqual(self.etat()["attente"], 1)
+            b.synchroniser(self.ctx)
+        self.assertEqual(self.etat()["attente"], 0)
+        clips = self.etat()["clips"]
+        self.assertEqual({x["campagne"] for x in clips}, {self.cid, autre})
+        self.assertEqual(len(clips), 2)
+        self.assertEqual(len({x["sha"] for x in clips}), 1)
+        self.assertEqual(len({x["id"] for x in clips}), 2)
+        self.assertIn("Source commune", b.section(self.base, self.cfg))
+        self.assertIn("Autre campagne", b.section(self.base, self.cfg))
+        with patch.object(b, "rendu", side_effect=AssertionError):
+            b.synchroniser(self.ctx)
+        self.assertEqual(self.etat()["clips"], clips)
+        self.assertFalse(self.base.liste())
+
+    def test_interruption_avant_fin_de_lot(self):
+        self.source()
+        shutil.copyfile(self.f, self.rep/"suite.mp4")
+        with (self.rep/"suite.mp4").open("ab") as flux:
+            flux.write(b"fixture")
+        with patch.object(b, "ocr", side_effect=["texte probable", KeyboardInterrupt()]):
+            with self.assertRaises(KeyboardInterrupt):
+                b.synchroniser(self.ctx)
+        self.assertFalse(self.etat())
+        self.base.c.close()
+        self.base = Base(self.r/"test.db")
+        self.ctx.base = self.base
+        self.addCleanup(self.base.c.close)
+        self.cfg["max_par_synchro"] = 1
+        with patch.object(b, "ocr", return_value="texte probable") as detect:
+            b.synchroniser(self.ctx)
+        self.assertEqual(len(self.etat()["clips"]), 2)
+        self.assertEqual(detect.call_count, 1)
+        self.assertEqual(self.etat()["attente"], 0)
+
+    def test_reprise_ocr_apres_panne(self):
+        self.source()
+        self.f.with_suffix(".json").write_text(json.dumps(self.doc))
+        with patch.object(b.shutil, "which", return_value="/outil"), patch.object(
+                b, "ocr", side_effect=["indisponible", "indisponible", "aucun texte repéré"]) as lecture:
+            b.synchroniser(self.ctx)
+            avant = self.etat()["clips"][0]
+            self.assertEqual(avant["style"], "original à examiner")
+            with patch.object(b, "rendu", side_effect=AssertionError):
+                b.synchroniser(self.ctx)
+            self.assertEqual(self.etat()["clips"][0]["id"], avant["id"])
+            b.synchroniser(self.ctx)
+            b.synchroniser(self.ctx)
+            self.assertEqual(lecture.call_count, 3)
+            self.assertEqual(self.etat()["clips"][0]["style"], "calligraphie rose")
+            self.assertFalse(self.base.liste())
+
+    def test_plafond_ocr(self):
+        self.source()
+        self.f.with_suffix(".json").write_text(json.dumps(self.doc))
+        with patch.object(b.shutil, "which", return_value="/outil"), patch.object(
+                b, "ocr", return_value="indisponible") as lecture:
+            for _ in range(6):
+                b.synchroniser(self.ctx)
+            self.assertEqual(lecture.call_count, 4)
+            self.assertEqual(self.etat()["clips"][0]["style"], "original à examiner")

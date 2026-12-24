@@ -256,7 +256,8 @@ def _visuels_pour(c: dict, params: dict, cfg: dict, fiche: dict, log) -> list[di
     if c.get("demo"):  # plans de synthèse (couleurs et mouvements différents), rien n'est téléchargé
         plans = []
         for k, src in enumerate(["testsrc2", "smptehdbars", "rgbtestsrc", "yuvtestsrc"]):
-            f = montage.demo_video(TRAVAIL / f"plan_demo_{k}.mp4", 12, src)
+            # 30 s par plan : la règle « jamais deux fois le même moment » (plans stricts) doit pouvoir remplir 45 s
+            f = montage.demo_video(TRAVAIL / f"plan_demo_{k}.mp4", 30, src)
             plans.append(dict(visuels.bq.analyser(f), nom=f.name, chemin=str(f), origine="demo"))
         return plans
     choix_v = params.get("visuels") or ("banque" if mode == "lifestyle" else cfg.get("visuels_defaut", "banque"))

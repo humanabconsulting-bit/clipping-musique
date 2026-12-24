@@ -73,9 +73,27 @@ def raison_sure(message: str) -> str:
     return re.sub(r"https?://\S+|host='[^']+'", "<lien>", message)[:200]
 
 
+def a_reprendre(reg, source, artiste, campagne):
+    """Dépôts audio V18 interrompus, liés à la même ressource de campagne."""
+    url = medias.normaliser_url(source)
+    attentes = {}
+    for m in reg["medias"].values():
+        cible = m.get("a_deposer")
+        if (not cible or not campagne or campagne not in m.get("campagnes", [])
+                or m.get("artiste") != artiste or url not in m.get("urls", [])
+                or m.get("emplacements") or m.get("statut") != "QUALITE_VERIFIEE"
+                or m.get("type") not in ("audio", "master_audio")):
+            continue
+        ext = Path(m["nom_fichier"]).suffix
+        nom = nom_propre(f"source-{m['sha256']}{ext}", artiste, "sons")
+        if ext.lower() in medias.EXT_AUDIO and cible == {"release": "sons", "nom": nom}:
+            attentes[m["sha256"]] = m
+    return attentes
+
+
 def acquerir(source: str, *, artiste: str, titre: str = "", type_media: str = "autre", campagne: str = "",
              origine: str = "", autorisation: str = "", reg: dict | None = None,
-             telecharger=None, ranger=None, apres=None) -> list[dict]:
+             telecharger=None, ranger=None, apres=None, identifier_fichier=None) -> list[dict]:
     """Retourne une liste de résultats {statut, fiche?, nouveau?, message}. Ne lève jamais : un échec ne
     bloque pas les autres ressources.
 
@@ -84,7 +102,8 @@ def acquerir(source: str, *, artiste: str, titre: str = "", type_media: str = "a
     registre qu'une fois l'envoi réussi. Sans `ranger` (ou s'il échoue), la fiche garde `a_deposer`."""
     reg = reg if reg is not None else medias.charger()
     deja = medias.deja_la(reg, url=source)
-    if deja:
+    attentes = a_reprendre(reg, source, artiste, campagne) if deja and ranger and identifier_fichier else {}
+    if deja and not attentes:
         medias._ajouter_unique(deja.setdefault("campagnes", []), campagne)
         return [{"statut": "DEJA_LA", "fiche": deja, "message": f"déjà au registre ({deja['id']}) : rien téléchargé"}]
     dossier = Path(tempfile.mkdtemp(prefix="acq-"))
@@ -102,21 +121,61 @@ def acquerir(source: str, *, artiste: str, titre: str = "", type_media: str = "a
         for f in fichiers:
             if f.suffix.lower() not in medias.EXT_VIDEO | medias.EXT_AUDIO:
                 continue  # fiches .txt, images… : gardées hors registre
-            tag = release_cible(type_media, artiste)
+            if attentes:
+                # Ne jamais envoyer une piste de remplacement sous l'identité de la précédente.
+                fiche = attentes.pop(medias.empreinte(f), None)
+                if not fiche:
+                    continue
+                try:
+                    with tempfile.TemporaryDirectory(dir=dossier, prefix="reprise-") as tmp:
+                        envoi = Path(tmp) / fiche["a_deposer"]["nom"]
+                        shutil.copyfile(f, envoi)
+                        emplacement = ranger(envoi, "sons", artiste)
+                        if not emplacement:
+                            raise ValueError("dépôt non confirmé")
+                    medias._ajouter_unique(fiche.setdefault("emplacements", []), emplacement)
+                    fiche.pop("a_deposer")
+                    sortie.append({"statut": fiche["statut"], "fiche": fiche, "nouveau": False,
+                                   "message": "dépôt repris"})
+                except Exception:
+                    sortie.append({"statut": "DEPOT_INCOMPLET", "message": "dépôt non confirmé"})
+                if not attentes:
+                    break
+                continue
+            # La ressource peut être un dossier d'album : son libellé n'est pas le titre de chaque fichier.
+            titre_fichier, type_fichier = titre, type_media
+            if identifier_fichier:
+                try:
+                    titre_fichier, type_fichier = identifier_fichier(f, titre, type_media)
+                except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+                    titre_fichier, type_fichier = titre, type_media
+            tag = release_cible(type_fichier, artiste)
             nom = nom_propre(f.name, artiste, tag)
             try:
                 fiche, nouveau = medias.enregistrer(
-                    reg, f, artiste=artiste, titre=titre, type_media=type_media, origine=origine, url=source,
+                    reg, f, artiste=artiste, titre=titre_fichier, type_media=type_fichier, origine=origine, url=source,
                     campagne=campagne, autorisation=autorisation)
             except medias.MediaInvalide as e:
                 sortie.append({"statut": "VALIDATION_NECESSAIRE", "message": f"{f.name} : {e}"})
                 continue
             message = f"{fiche['id']} {f.name} → release {tag}/{nom} (à déposer)"
             if nouveau and fiche["statut"] == "QUALITE_VERIFIEE":
+                # Deux labels peuvent livrer « master.flac » pour deux morceaux différents.
+                # Le nom d'envoi contient l'empreinte complète, sans renommer le fichier original.
+                alias_audio = (identifier_fichier is not None and type_fichier in ("audio", "master_audio")
+                               and f.suffix.lower() in medias.EXT_AUDIO)
+                if alias_audio:
+                    nom = nom_propre(f"source-{fiche['sha256']}{f.suffix}", artiste, tag)
                 fiche["a_deposer"] = {"release": tag, "nom": nom}
                 if ranger:
                     try:
-                        emplacement = ranger(f, tag, artiste)
+                        if alias_audio:
+                            with tempfile.TemporaryDirectory(dir=dossier, prefix="nom-") as tmp:
+                                envoi = Path(tmp) / nom
+                                shutil.copyfile(f, envoi)
+                                emplacement = ranger(envoi, tag, artiste)
+                        else:
+                            emplacement = ranger(f, tag, artiste)
                         medias._ajouter_unique(fiche.setdefault("emplacements", []), emplacement)
                         fiche.pop("a_deposer", None)
                         message = f"{fiche['id']} {f.name} → {emplacement}"

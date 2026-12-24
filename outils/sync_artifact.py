@@ -65,18 +65,30 @@ def rapatrier(dossier: Path) -> None:
     print(f"{n} décision(s) reportée(s) vers le dépôt de données")
 
 
+def a_preparer(clips, assets, decisions):
+    """Ne pas confondre une affiche déjà envoyée avec une vidéo visible."""
+    vus = set()
+    for c in clips:
+        cid = c["id"]
+        decision = decisions.get(cid) or {}
+        if cid in vus or (assets.get(cid) or {}).get("video") or c.get("remplacee_par"):
+            continue
+        if (c.get("video") or {}).get("type") != "release":
+            continue
+        if decision.get("opposition") or decision.get("statut") in ("approuve", "rejete", "publie", "manuel"):
+            continue
+        vus.add(cid)
+        yield c
+
+
 def apercus(dossier: Path) -> None:
     """Aperçus 720p (et affiches) des vidéos encore sur GitHub et pas encore dans la page."""
     assets = lire(DONNEES / "data/assets_artifact.json", {})
     decisions = lire(DONNEES / "data/decisions.json", {})
     sortie = dossier / "apercus"
     sortie.mkdir(parents=True, exist_ok=True)
-    for c in lire(DONNEES / "data/clips.json", []):
-        v = c.get("video") or {}
-        if c["id"] in assets or v.get("type") != "release" or c.get("remplacee_par"):
-            continue
-        if (decisions.get(c["id"]) or {}).get("statut") in ("approuve", "rejete", "publie", "manuel"):
-            continue          # déjà décidée : inutile de l'envoyer dans la salle
+    for c in a_preparer(lire(DONNEES / "data/clips.json", []), assets, decisions):
+        v = c["video"]
         hd = dossier / "hd" / v["nom"]
         hd.parent.mkdir(parents=True, exist_ok=True)
         # API REST (marche aussi là où « gh release download » n'est pas permis)
@@ -147,6 +159,8 @@ def ecritures(dossier: Path) -> None:
             continue
         d = {k: c[k] for k in CHAMPS_CLIP if k in c}
         a = assets.get(c["id"], {})
+        if not a.get("video") and (c.get("video") or {}).get("type") == "release":
+            continue  # L'envoi incomplet reste à reprendre, sans fiche vide.
         if a.get("video"):
             d["video_asset"] = a["video"]
         if a.get("affiche"):

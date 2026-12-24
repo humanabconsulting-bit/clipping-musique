@@ -206,3 +206,9 @@ chaque campagne et chaque publication » :
   sensibles, la miniature et les droits. Le contrôle automatique ne certifie pas ces points.
   Aucun aperçu local n'est une validation. Ne jamais l'envoyer directement à Buffer ou à 2424.
   Voir agent/BIBLIOTHEQUE.md pour les formats et les tests.
+
+## Reprise locale et identification
+- Vérifier les fichiers disponibles dans les bibliothèques autorisées avant de demander une nouvelle copie.
+- Une égalité entre plusieurs candidats ISRC se résout automatiquement uniquement si leurs contenus sont identiques.
+- À la synchronisation, réutiliser la tâche locale de la même campagne si une source disparue revient avec la même empreinte. Préserver les autres erreurs et les validations.
+- Garder les aperçus locaux distincts des masters. Vérifier le brief de chaque campagne même pour une source partagée.

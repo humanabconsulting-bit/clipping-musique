@@ -1,7 +1,5 @@
 # Réception de fichiers fournis par un artiste ou un label
-Le correctif complet se base sur la branche codex/acquisition-autonome au commit e270323.
-Sur une copie de travail, vérifier avec git apply --check avant application. Aucune activation automatique.
-La correction isolée depot-audio-v7.patch porte uniquement sur la conservation de la vidéo après dépôt.
+Correctif intégré sur la base de main e177a99. Appliquer le lot complet une seule fois sur une copie de travail propre. Ne pas superposer les anciennes versions.
 
 Sur le Mac, dans la configuration privée de l’agent (agent.json), ajouter une entrée par artiste avec le chemin absolu de son dossier synchronisé autorisé. Exemple fictif :
     "bibliotheques_autorisees": {"azur": ["/Users/exemple/Label/Azur"]}

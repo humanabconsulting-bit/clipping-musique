@@ -81,7 +81,12 @@ jobs:
         with:
           jeton: ${{ secrets.DONNEES_TOKEN }}
 
+      - name: Vérifier les montages récents
+        id: controle
+        run: python -m musique.controle_montage verifier
+
       - name: "🔎 1. Analyse du morceau + choix des passages"
+        if: steps.controle.outputs.monter == 'oui'
         run: |
           VIS=""; case "$I_MODE" in son|lifestyle|react|base) VIS="$I_VISUELS";; esac
           python -m musique.run recherche --mode "$I_MODE" --source "$I_SOURCE" --artiste "$I_ARTISTE" \
@@ -89,12 +94,15 @@ jobs:
             $( [ "$MODE_DEMO" = "true" ] && echo --demo )
 
       - name: "🎬 2. Montage vertical + texte"
+        if: steps.controle.outputs.monter == 'oui'
         run: python -m musique.run montage
 
       - name: "📤 3. Envoi des vidéos (Release privée)"
+        if: steps.controle.outputs.monter == 'oui'
         run: python -m musique.run envoi
 
       - name: "📊 4. Sauvegarde des données"
+        if: steps.controle.outputs.monter == 'oui'
         run: |
           cd donnees
           git config user.name "clipping-musique-bot"
@@ -102,6 +110,7 @@ jobs:
           for i in 1 2 3 4 5; do
             git fetch -q origin main && git reset -q --hard origin/main
             (cd .. && python -m musique.run sauvegarde)
+            python -m musique.controle_montage noter || exit 1
             git add data/
             git diff --cached --quiet && exit 0
             git commit -q -m "Clips musique : passage ${{ github.run_id }}"

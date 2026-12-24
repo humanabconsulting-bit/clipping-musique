@@ -36,6 +36,19 @@ def synchro_due(base: Base, cfg: dict) -> bool:
 
 def tour(ctx: taches.Contexte, force_synchro: bool = False) -> int:
     """Une synchro si due, puis toutes les tâches prêtes. Retourne le nombre de tâches traitées."""
+    import fcntl
+    with ctx.base.verrou.open("a") as verrou:
+        try:
+            fcntl.flock(verrou, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if force_synchro:
+                ctx.base.ecrire_etat("synchro_demandee", "1")
+            return 0
+        ctx.base.reprendre_interrompues()
+        return _traiter_tour(ctx, force_synchro)
+
+
+def _traiter_tour(ctx, force_synchro):
     base, cfg = ctx.base, ctx.cfg
     if force_synchro or synchro_due(base, cfg):
         base.ajouter("synchroniser", f"synchroniser:{datetime.now(timezone.utc):%Y%m%d%H%M%S}", {})
@@ -51,7 +64,7 @@ def tour(ctx: taches.Contexte, force_synchro: bool = False) -> int:
 
 
 def demarrer(cfg, base, ctx) -> None:
-    base.reprendre_interrompues()
+
     base.noter(f"agent démarré (mode {cfg['mode']})")
     srv = None
     try:
@@ -91,7 +104,7 @@ def main(argv=None) -> int:
     if a.cmd == "demarrer":
         demarrer(cfg, base, ctx)
     elif a.cmd == "une-fois":
-        base.reprendre_interrompues()
+
         print(f"{tour(ctx, force_synchro=True)} tâche(s) traitée(s) — {base.compte()}")
     elif a.cmd == "pause":
         base.ecrire_etat("pause", "1")

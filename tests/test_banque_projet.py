@@ -54,3 +54,28 @@ class BanqueProjet(unittest.TestCase):
     def test_autorisation_inconnue(self):
         self.f["autorisation"] = "inconnue"
         self.assertFalse(self.jobs(["Horizon"]))
+
+class MasterAlbum(unittest.TestCase):
+    jobs = BanqueProjet.jobs
+    def setUp(self):
+        BanqueProjet.setUp(self)
+        self.f.update(type="master_audio", qualite=dict(audio={"codec":"pcm"}, ok=True),
+                      emplacements=["release:sons/azur_07.wav"])
+        self.assets["sons"] = ["azur_07.wav"]
+
+    def test_arrivee(self):
+        self.assertFalse(self.jobs(["Horizon"]))
+        jobs = self.jobs(["Horizon","Autre"], ["azur_07.wav"])
+        self.assertEqual([(j["titre"],j["mode"],j["source"]) for j in jobs],
+                         [("Horizon","son","azur_07.wav")])
+
+    def test_priorite(self):
+        self.assertEqual(self.jobs(["Horizon"], ["azur_Horizon.wav","azur_07.wav"])[0]["source"],"azur_07.wav")
+
+    def test_hors_campagne(self):
+        self.f["campagnes"] = ["autre"]
+        self.assertFalse(self.jobs(["Horizon"], ["azur_07.wav"]))
+
+    def test_conflit(self):
+        self.f["emplacements"].append("release:sons/azur_08.wav")
+        self.assertFalse(self.jobs(["Horizon"], ["azur_07.wav","azur_08.wav"]))

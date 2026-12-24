@@ -134,7 +134,20 @@ def chercher(cfg, cle, artiste, titre, campagne, piste, cache, *, single, sonder
     if not trouves:
         return []
     premier=trouves[0]
-    if any(t["chemin"]!=premier["chemin"] and t["preuve"]==premier["preuve"] and t["audio"]==premier["audio"]
-           for t in trouves[1:]):
-        return []
+    exaequo = {Path(t["chemin"]) for t in trouves
+               if (t["preuve"], t["audio"]) == (premier["preuve"], premier["audio"])}
+    if len(exaequo) > 1:
+        if premier["preuve"] != "ISRC":
+            return []
+        empreintes = set()
+        try:
+            for chemin in sorted(exaequo):
+                if chemin.is_symlink() or not chemin.is_file() or not chemin.stat().st_size:
+                    return []
+                with chemin.open("rb") as flux:
+                    empreintes.add(hashlib.file_digest(flux, "sha256").digest())
+                if len(empreintes) > 1:
+                    return []
+        except OSError:
+            return []
     return [premier]

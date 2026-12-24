@@ -137,9 +137,15 @@ def traiter(f, cid, cible, anciens, limite, vus):
     dest = cible/(cle+".mp4")
     if dest.is_symlink():
         raise ValueError("sortie")
+    precedent = None
     if cle in anciens and dest.is_file() and dest.stat().st_size == anciens[cle].get("octets"):
-        return anciens[cle], 0
+        precedent = anciens[cle]
+        if (not limite or signature != b"v2-ocr" or precedent.get("ocr") != "indisponible"
+                or not precedent.get("hd") or not paroles(doc, precedent["duree"] + .05)
+                or precedent.get("relances_ocr", 0) >= 3):
+            return precedent, 0
     if not limite:
+        vus.add(sha)
         return None, 0
     with tempfile.TemporaryDirectory(dir=cible) as nom:
         tmp = Path(nom)
@@ -155,10 +161,48 @@ def traiter(f, cid, cible, anciens, limite, vus):
         flux = dimensions["streams"][0]
         hd = flux["width"] >= 1080 and flux["height"] >= 1920
         mots = paroles(doc, d) if hd and detection == "aucun texte repéré" else []
+        if precedent and not mots:
+            # L'aperçu original reste valable. Ne pas le réencoder, ni consommer un rendu.
+            return dict(precedent, ocr=detection, relances_ocr=precedent.get("relances_ocr", 0)+1), 0
         resultat = rendu(copie, tmp, d, mots)
         os.replace(resultat, dest)
     return {"hd": hd, "id": cle, "octets": dest.stat().st_size, "campagne": cid, "sha": sha, "duree": round(d, 1),
             "ocr": detection, "style": "calligraphie rose" if mots else "original à examiner"}, 1
+
+
+def _plans(dossier, profondeur=2):
+    """Deux niveaux facultatifs (album puis piste), sans suivre les liens."""
+    try:
+        enfants = sorted(dossier.iterdir())
+    except OSError:
+        return
+    for f in enfants:
+        try:
+            if f.name.startswith(".") or f.is_symlink():
+                continue
+            if profondeur and f.is_dir():
+                yield from _plans(f, profondeur - 1)
+            elif (f.suffix.lower() in (".mp4", ".mov", ".m4v") and f.is_file()
+                  and 0 < f.stat().st_size <= MAX):
+                yield f
+        except OSError:
+            continue  # Un fichier déplacé pendant le scan ne bloque pas les suivants.
+
+
+def candidats(rep, secours=None):
+    """Seules les variantes de même chemin relatif dans les deux onglets se remplacent."""
+    choix = {}
+    sans, avec = rep/"Sans sous-titres", rep/"Avec sous-titres"
+    for dossier in (sans, avec):
+        if dossier.is_symlink() or not dossier.is_dir():
+            continue
+        for f in _plans(dossier):
+            prioritaire = choix.setdefault(f.relative_to(dossier).as_posix().casefold(), f)
+            if secours is not None and dossier == avec and sans in prioritaire.parents:
+                secours.setdefault(prioritaire, f)
+    return sorted([*choix.values(), *rep.iterdir()],
+                  key=lambda p: (not p.with_suffix(".json").exists(),
+                                 avec in p.parents, p.relative_to(rep).as_posix()))
 
 
 def synchroniser(ctx):
@@ -180,7 +224,11 @@ def synchroniser(ctx):
     cible.mkdir(exist_ok=True, mode=0o700)
     vieux = json.loads(ctx.base.lire_etat(ETAT, "{}"))
     anciens = {x["id"]: x for x in vieux.get("clips", [])}
-    clips, vus = [], set()
+    # Séparer les rendus achevés de la vue visible, publiée seulement en fin de lot.
+    reprise = ETAT + "_reprise"
+    termines = json.loads(ctx.base.lire_etat(reprise, "{}"))
+    anciens.update(termines)
+    clips = []
     erreurs = attente = 0
     limite = min(max(int(ctx.cfg.get("max_par_synchro", 5)), 0), 5)
     jour = datetime.now(centre.PARIS).date().isoformat()
@@ -201,15 +249,28 @@ def synchroniser(ctx):
             rep.mkdir(mode=0o700, exist_ok=True)
         if rep.is_symlink() or not rep.is_dir():
             continue
-        for f in sorted(rep.iterdir(), key=lambda p: (not p.with_suffix(".json").exists(), p.name)):
+        # Le même fichier peut servir de référence à deux briefs distincts.
+        vus = set()
+        secours = {}
+        for f in candidats(rep, secours):
             if ctx.base.en_pause:
                 return
             if f.name.startswith(".") or f.is_symlink() or not f.is_file() or f.suffix.lower() not in (".mp4", ".mov", ".m4v"):
                 continue
             try:
-                clip, cout = traiter(f, cid, cible, anciens, limite, vus)
+                try:
+                    clip, cout = traiter(f, cid, cible, anciens, limite, vus)
+                except (OSError, ValueError, TypeError, KeyError, OverflowError, subprocess.SubprocessError):
+                    if f not in secours:
+                        raise
+                    erreurs += 1
+                    # La variante de secours garde son propre contrôle et sa propre annexe.
+                    clip, cout = traiter(secours[f], cid, cible, anciens, limite, vus)
                 if cout < 0:
                     continue
+                if cout and clip:
+                    termines[clip["id"]] = clip
+                    ctx.base.ecrire_etat(reprise, json.dumps(termines))
                 limite -= cout
                 if not clip:
                     attente += 1
@@ -219,6 +280,8 @@ def synchroniser(ctx):
             except (OSError, ValueError, TypeError, KeyError, OverflowError, subprocess.SubprocessError):
                 erreurs += 1
     ctx.base.ecrire_etat(ETAT, json.dumps({"clips": clips, "attente": attente, "erreurs": erreurs}))
+    if termines:
+        ctx.base.ecrire_etat(reprise, "{}")
 
 
 def section(base, cfg):
@@ -230,6 +293,8 @@ def section(base, cfg):
               f"<p>{doc['attente']} en attente · {doc['erreurs']} à vérifier · aucune publication depuis cette salle</p>"]
     if not shutil.which("tesseract"):
         lignes.append("<p>OCR indisponible sur ce Mac. Seuls les aperçus sans ajout de texte sont actifs.</p>")
+    from collections import Counter
+    occurrences = Counter(x["sha"] for x in doc["clips"])
     for clip in doc["clips"]:
         titre = campagnes.get(clip["campagne"], {}).get("titre") or "Campagne"
         brief = campagnes.get(clip["campagne"], {}).get("brief") or ""
@@ -238,6 +303,8 @@ def section(base, cfg):
         qualite = "1080p ou plus" if clip.get("hd") else "source sous 1080p"
         lignes.append(f'<p><b>{html.escape(titre)}</b> · {qualite} · {clip["duree"]} s · {html.escape(clip["ocr"])} · '
                       f'<a target="_blank" rel="noopener" href="/projection/{clip["id"]}">{html.escape(clip["style"])}</a></p>')
+        if occurrences[clip["sha"]] > 1:
+            lignes.append("<p>Source commune à plusieurs campagnes · vérifier le brief et éviter toute double publication.</p>")
         if consignes:
             lignes.append("<ul>" + "".join("<li>"+html.escape(t[:350])+"</li>" for t in consignes[:8]) + "</ul>")
         lignes.append("<p>À contrôler avant validation · morceau, voix, brief et autorisation de réutilisation.</p>")

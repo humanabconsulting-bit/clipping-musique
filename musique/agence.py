@@ -314,6 +314,30 @@ def etat_clip(c: dict, decisions: dict) -> str:
 TYPES_BASE = {"tiktok", "teaser", "autre", "clip_officiel", "exclusif"}
 
 
+def audio_campagne(medias, cid, cle, titre, sons):
+    """Master déjà fourni et indexé, même si son nom ne contient pas le titre."""
+    choix = set()
+    if not norm(titre):
+        return ""
+    for f in (medias.get("medias") or {}).values():
+        qc = f.get("qualite") or {}
+        if (cid not in (f.get("campagnes") or []) or f.get("artiste") != cle
+                or f.get("type") not in ("master_audio", "audio")
+                or norm(f.get("titre") or "") != norm(titre)
+                or f.get("statut") != "QUALITE_VERIFIEE" or qc.get("ok") is not True
+                or not qc.get("audio") or qc.get("video") or f.get("son") is False
+                or f.get("autorisation") in (None, "", "inconnue")):
+            continue
+        for e in f.get("emplacements") or []:
+            nom = e.removeprefix("release:sons/")
+            if (nom != e and nom in sons and nom.startswith(cle + "_")
+                    and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._ -]*[.](?:wav|mp3|m4a|flac)", nom, re.I)
+                    and not recuperation.alertes_version(nom, titre)):
+                choix.add((f["type"] != "master_audio", nom))
+    meilleurs = [n for rang, n in choix if rang == min(choix)[0]]
+    return meilleurs[0] if len(meilleurs) == 1 else ""
+
+
 def video_de_campagne(medias: dict, cid: str, cle: str, titre: str = "", assets=None, deja=None, exclues=None) -> str:
     """Vérifier le lien campagne, la piste audio, la banque et la version avant le mode base.
     `exclues` : sources dont une vidéo a déjà été bloquée (nudité) — jamais reprises comme base."""
@@ -347,6 +371,31 @@ def video_de_campagne(medias: dict, cid: str, cle: str, titre: str = "", assets=
     return min(candidats)[2] if candidats else ""
 
 
+def noter_lancement(actifs, job, instant):
+    cid = job["campagne"]
+    entree = {"lance_le": instant.isoformat(timespec="seconds"), "nb": job["nb"]}
+    if job.get("projet"):
+        pistes = actifs.get(cid, {}).get("pistes", {}).copy()
+        pistes[strategie.norm(job["titre"])] = entree.copy()
+        entree.update(pistes=pistes, nb=sum(x["nb"] for x in pistes.values()))
+    actifs[cid] = entree
+
+
+def montages_actifs(etat, instant):
+    def recent(x):
+        return instant - datetime.fromisoformat(x["lance_le"]) < timedelta(hours=3)
+    actifs = {}
+    for cid, v in etat.items():
+        if not v.get("pistes"):
+            if recent(v):
+                actifs[cid] = v
+            continue
+        pistes = {k: x for k, x in v["pistes"].items() if recent(x)}
+        if pistes:
+            actifs[cid] = {**v, "pistes": pistes, "nb": sum(x["nb"] for x in pistes.values())}
+    return actifs
+
+
 def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en_cours: dict, a: dict,
             sons: list[str], banque: dict | None = None, stats_titres: dict | None = None,
             medias: dict | None = None, tracklist=None, resoudre=None, assets=None) -> list[dict]:
@@ -360,9 +409,11 @@ def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en
         cle, titre = ev["artiste"], titre_morceau(c)
         typ = strategie.type_campagne(c)
         ev["type"] = typ["type"]
-        if cid in en_cours:
+        projet = typ["type"] in ("album", "ep", "mixtape")
+        if cid in en_cours and not (projet and (en_cours[cid] or {}).get("pistes")):
             continue
-        if typ["type"] in ("album", "ep", "mixtape"):
+        if projet:
+            reserves = set(en_cours.get(cid, {}).get("pistes", {}))
             # projet complet : plusieurs morceaux, volume adapté au budget / aux jours / aux performances
             faits = {}
             for x in clips:
@@ -370,7 +421,8 @@ def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en
                     k = strategie.norm(re.split(r"[(\[]| feat| ft", x.get("titre_son") or "", flags=re.I)[0])
                     faits[k] = faits.get(k, 0) + 1
             def source_album(banque_sons, artiste, morceau):
-                return (trouver_son(banque_sons, artiste, morceau)
+                return (audio_campagne(medias or {}, cid, artiste, morceau, banque_sons)
+                        or trouver_son(banque_sons, artiste, morceau)
                         or video_de_campagne(medias or {}, cid, artiste, morceau, assets))
             pl = strategie.plan(c, cle, sons, banque or {}, faits, date.today(), source_album,
                                 stats=(stats_titres or {}).get(cle), tracklist=tracklist, resoudre=resoudre)
@@ -396,13 +448,18 @@ def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en
                 if not m["matiere"]["pret"]:
                     ev.setdefault("motifs", []).append(f"« {m['titre']} » : {' et '.join(m['matiere']['manque'])} manquant(s)")
                     continue
+                piste = strategie.norm(m["titre"])
+                if piste in reserves:
+                    continue
+                reserves.add(piste)
                 d = len(clips_campagne(clips, cle, m["titre"]))
-                jobs.append({"campagne": cid, "artiste": cle, "titre": m["titre"], "source": m["matiere"]["son"],
+                jobs.append({"projet": True, "campagne": cid, "artiste": cle, "titre": m["titre"], "source": m["matiere"]["son"],
                              "mode": "son" if m["matiere"]["son"] in sons else "base",
                              "nb": m["nb"], "contraintes": ev.get("contraintes", []), "deja": d,
                              "options": options_variantes(d, ev.get("contraintes", []))})
             continue
-        source = trouver_son(sons, cle, titre)
+        source = (audio_campagne(medias or {}, cid, cle, titre, sons)
+                  or trouver_son(sons, cle, titre))
         mode = "son"
         if not source:
             # pas de son seul, mais une VIDÉO fournie par la campagne avec son propre son (ex. TikTok d'annonce) :
@@ -659,8 +716,7 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
                                                        "le": maintenant_utc.isoformat(timespec="seconds")})
                 c["statut"] = "EN_ATTENTE_PARTICIPATION"
     # production
-    en_cours = {k: v for k, v in (etat.get("en_cours") or {}).items()
-                if maintenant_utc - datetime.fromisoformat(v["lance_le"]) < timedelta(hours=3)}
+    en_cours = montages_actifs(etat.get("en_cours") or {}, maintenant_utc)
     jobs = besoins(evals, campagnes, clips, decisions, en_cours, a, sons, banque, stats_titres, medias=reg, assets=assets,
                    tracklist=tracklist, resoudre=resoudre)
     res["montages"] = jobs
@@ -693,7 +749,7 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
         for j in jobs:
             try:
                 lancer_montage(j)
-                en_cours[j["campagne"]] = {"lance_le": maintenant_utc.isoformat(timespec="seconds"), "nb": j["nb"]}
+                noter_lancement(en_cours, j, maintenant_utc)
             except Exception as e:  # noqa: BLE001 — un montage raté n'empêche pas les autres
                 res["erreurs"].append(f"montage {j['campagne']} : {type(e).__name__}")
     # rattacher les vidéos à leur campagne et leur choisir un compte

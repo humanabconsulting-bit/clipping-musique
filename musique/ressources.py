@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import subprocess
 import json
 import os
 import re
@@ -26,7 +27,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import acquisition, sources, medias
+from . import acquisition, sources, medias, recuperation, strategie
 
 OUVERTES = ("offre", "en_cours")
 ESSAIS_MAX = 3
@@ -104,10 +105,13 @@ def file_attente(campagnes: dict, reg: dict, suivi: dict, maintenant: datetime |
             e = {"cle": cle, "campagne": c["id"], "artiste": artiste_cle(c), "ressource": i + 1,
                  "nom": r.get("nom", ""), "url": url, "hote": urlparse(url).netloc.lower(),
                  "connecteur": conn, "urgence": urgence, "type": type_media(r.get("nom", "")),
-                 "date_fin": c.get("date_fin") or "9999"}
+                 "date_fin": c.get("date_fin") or "9999",
+                 "titre_campagne": c.get("titre") or "",
+                 "artiste_campagne": c.get("artiste_ou_streamer") or "",
+                 "type_campagne": strategie.type_campagne(c)["type"]}
             deja = medias.deja_la(reg, url=url)
             essai = suivi["liens"].get(cle, {})
-            if deja:
+            if deja and not acquisition.a_reprendre(reg, url, e["artiste"], e["campagne"]):
                 e["action"], e["detail"] = "DEJA_LA", deja["id"]
             elif conn is None:
                 e["action"], e["detail"] = "SOURCE_MANQUANTE", "pas de méthode de téléchargement autorisée (identifié seulement)"
@@ -149,20 +153,67 @@ def ranger_release(fichier: Path, release: str, artiste: str) -> str:
     return f"release:{release}/{noms[0]}"
 
 
+def identificateur_audio(e: dict, lire_tags=None):
+    """Associe les fichiers audio déjà reçus dans un partage autorisé à leur titre réel.
+    Aucun accès à un service musical, aucune identification à partir du seul libellé MASTER AUDIO.
+    Pour un projet, le chef d'agence vérifie ensuite l'appartenance à la tracklist.
+    """
+    if e.get("connecteur") not in {"drive", "wetransfer", "page_partage", "dropbox", "direct"}:
+        return None
+    typ = e.get("type_campagne")
+    if typ not in ("single", "featuring", "freestyle", "album", "ep", "mixtape"):
+        return None
+    _, cible = strategie.titre_campagne({"titre": e.get("titre_campagne", "")})
+    if not cible:
+        return None
+    def principal(valeur):
+        return recuperation.norm(re.split(r"\s+(?:ft[.]?|feat[.]?|featuring|x|&)\s+", valeur or "", flags=re.I)[0]).replace(" ", "")
+    artistes = {principal(e.get("artiste")), principal(e.get("artiste_campagne"))} - {""}
+    def identifier(f, titre, nature):
+        if f.suffix.lower() not in medias.EXT_AUDIO:
+            return titre, nature
+        try:
+            tags = (lire_tags or recuperation.tags_media)(f)
+        except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
+            return titre, "autre"
+        morceau = tags.get("titre") or ""
+        auteur = principal(tags.get("artiste"))
+        # Les tags contradictoires ou absents ne sont pas une preuve d'identité.
+        if (not recuperation.norm(morceau) or auteur not in artistes
+                or recuperation.alertes_version(f.stem + " " + morceau, cible if typ in ("single", "featuring", "freestyle") else "")):
+            return titre, "autre"
+        if typ in ("single", "featuring", "freestyle"):
+            if recuperation.norm(morceau) != recuperation.norm(cible):
+                return titre, "autre"
+            morceau = cible
+        return morceau, "master_audio" if nature == "master_audio" else "audio"
+    return identifier
+
+
 def traiter(entrees: list[dict], reg: dict, suivi: dict, maximum: int = 5, telecharger=None,
             ranger=None) -> list[dict]:
     """Mode réel : récupère au plus `maximum` ressources A_RECUPERER. Ne lève jamais."""
     faits = []
-    for e in [x for x in entrees if x["action"] == "A_RECUPERER"][:maximum]:
+    vus = set()
+    for e in entrees:
+        if len(faits) >= maximum:
+            break
+        if e["action"] != "A_RECUPERER" or e["cle"] in vus:
+            continue
+        vus.add(e["cle"])
         tel = telecharger or (_telecharger_partage if e["connecteur"] == "page_partage" else None)
         try:
             res = acquisition.acquerir(e["url"], artiste=e["artiste"], titre=e["nom"], type_media=e["type"],
                                        campagne=e["campagne"], origine=f"2424:{e['hote']}",
                                        autorisation="ressource fournie par la campagne 2424", reg=reg, telecharger=tel,
-                                       ranger=ranger, apres=sources.apres(ranger))
+                                       ranger=ranger, apres=sources.apres(ranger),
+                                       identifier_fichier=identificateur_audio(e))
         except Exception as ex:  # noqa: BLE001 — sécurité : une ressource ne bloque jamais les autres
             res = [{"statut": "VALIDATION_NECESSAIRE", "message": type(ex).__name__}]
         ok = any(x["statut"] in ("QUALITE_VERIFIEE", "DEJA_LA") for x in res)
+        if ok and ranger and acquisition.a_reprendre(reg, e["url"], e["artiste"], e["campagne"]):
+            ok = False
+            res.insert(0, {"statut": "DEPOT_INCOMPLET", "message": "transfert audio en attente"})
         essai = suivi["liens"].setdefault(e["cle"], {"essais": 0})
         essai.update(statut=res[0]["statut"] if not ok else "RECUPERE",
                      raison="" if ok else acquisition.raison_sure(res[0].get("message", "")),

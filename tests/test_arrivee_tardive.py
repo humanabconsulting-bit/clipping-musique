@@ -81,7 +81,7 @@ class Arrivee(unittest.TestCase):
 
     def test_doublons(self):
         self.ajouter()
-        self.ajouter("copie.flac")
+        self.ajouter("copie.flac", duree=99)
         self.assertEqual(self.passage(),0)
         self.lookup.assert_called_once()
 
@@ -97,4 +97,30 @@ class Arrivee(unittest.TestCase):
         self.cfg["bibliotheques_autorisees"]["azur"]=[str(self.label)]
         self.ajouter("azur_ciel.flac", code="FRXYZ2600002")
         self.passage()
+        self.assertIsNone(self.ctx.base.prochaine())
+
+    def test_arrivee_deux_copies_identiques(self):
+        import shutil
+        self.assertEqual(self.passage(), 0)
+        self.ajouter()
+        shutil.copyfile(self.label/"piste.flac", self.label/"copie.flac")
+        self.assertEqual(self.passage(), 1)
+        (self.label/"copie.flac").unlink()
+        self.assertEqual(self.passage(), 0)
+        self.assertEqual(len(self.ctx.base.liste()), 1)
+        self.assertEqual(Path(json.loads(self.ctx.base.prochaine()["params"])["chemin"]), self.label/"piste.flac")
+
+    def test_retour_apres_abandon(self):
+        self.ajouter()
+        self.assertEqual(self.passage(), 1)
+        job = self.ctx.base.prochaine()
+        f = self.label/"piste.flac"
+        f.rename(self.label/"retour.flac")
+        self.assertEqual(taches.executer(self.ctx, job), "abandon")
+        self.assertEqual(self.passage(), 1)
+        nouveau = self.ctx.base.prochaine()
+        self.assertEqual(nouveau["id"], job["id"])
+        self.assertEqual(Path(json.loads(nouveau["params"])["chemin"]).name, "retour.flac")
+        self.ctx.base.echouer(job["id"], "SOURCE_MANQUANTE : contenu changé pendant la copie", 1)
+        self.assertEqual(self.passage(), 0)
         self.assertIsNone(self.ctx.base.prochaine())

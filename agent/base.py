@@ -26,6 +26,7 @@ def maintenant() -> str:
 
 class Base:
     def __init__(self, chemin: Path):
+        self.verrou = chemin.with_name(chemin.name + ".lock")
         chemin.parent.mkdir(parents=True, exist_ok=True)
         self.c = sqlite3.connect(str(chemin), check_same_thread=False, isolation_level=None)
         self.c.row_factory = sqlite3.Row
@@ -49,12 +50,44 @@ class Base:
         except sqlite3.IntegrityError:
             return False
 
+    def actualiser_source(self, cle, params, type_source="local"):
+        """Même tâche, même fichier vérifié. Seule une disparition autorise une reprise."""
+        motifs = {"local": "SOURCE_MANQUANTE : fichier déplacé ou supprimé",
+                  "importer": "SOURCE_MANQUANTE : fichier retiré du dossier d'import"}
+        if type_source not in motifs:
+            return False
+        ligne = self.c.execute("SELECT params, statut, erreur FROM taches WHERE type=? AND cle=?",
+                               (type_source, cle)).fetchone()
+        if not ligne or not params.get("sha256"):
+            return False
+        avant = json.loads(ligne["params"])
+        if any(avant.get(k) != params.get(k) for k in ("campagne_id", "artiste", "titre", "sha256")):
+            return False
+        reprise = ligne["statut"] == "abandon" and (ligne["erreur"] or "").startswith(
+            motifs[type_source])
+        if type_source == "importer" and (not reprise or not params.get("campagne_id")):
+            return False
+        if not reprise and (ligne["statut"] != "attente" or avant.get("chemin") == params["chemin"]):
+            return False
+        reset = ", statut='attente', erreur=NULL, prochain=NULL, essais=0" if reprise else ""
+        modif = self.c.execute("UPDATE taches SET params=?, maj=?" + reset +
+            " WHERE cle=? AND statut=? AND params=? AND erreur IS ?",
+            (json.dumps(params, ensure_ascii=False), maintenant(), cle, ligne["statut"], ligne["params"], ligne["erreur"]))
+        return reprise and modif.rowcount == 1
+
     def prochaine(self) -> sqlite3.Row | None:
-        r = self.c.execute("SELECT * FROM taches WHERE statut='attente' AND (prochain IS NULL OR prochain<=?) "
-                           "ORDER BY id LIMIT 1", (maintenant(),)).fetchone()
-        if r:
-            self.c.execute("UPDATE taches SET statut='en_cours', maj=? WHERE id=?", (maintenant(), r["id"]))
-        return r
+        # Entre lecture et réservation, une autre connexion peut prendre la tâche.
+        while True:
+            instant = maintenant()
+            r = self.c.execute("SELECT * FROM taches WHERE statut='attente' AND (prochain IS NULL OR prochain<=?) "
+                               "ORDER BY id LIMIT 1", (instant,)).fetchone()
+            if r is None:
+                return None
+            obtenu = self.c.execute("UPDATE taches SET statut='en_cours', maj=? WHERE id=? "
+                                    "AND statut='attente' AND (prochain IS NULL OR prochain<=?)",
+                                    (instant, r["id"], instant))
+            if obtenu.rowcount == 1:
+                return r
 
     def finir(self, id_: int, resultat: dict) -> None:
         self.c.execute("UPDATE taches SET statut='faite', resultat=?, erreur=NULL, maj=? WHERE id=?",

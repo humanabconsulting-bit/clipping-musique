@@ -13,6 +13,67 @@ from musique import medias
 
 
 class Reprise(unittest.TestCase):
+    def test_retour_import(self):
+        self.synchro()
+        job = self.base.prochaine()
+        copie = self.file.rename(self.file.with_suffix(".part"))
+        self.ctx.cfg["essais_max"] = 1
+        self.assertEqual(taches.executer(self.ctx, job), "abandon")
+        copie.rename(self.file)
+        self.assertEqual(self.synchro()["import"], 1)
+        self.assertEqual(self.synchro()["import"], 0)
+        suite = self.base.prochaine()
+        self.assertEqual(job["id"], suite["id"])
+        self.assertEqual(taches.executer(self.ctx, suite), "faite")
+        self.ranger.assert_called_once()
+
+    def test_import_ne_change_pas_de_campagne(self):
+        self.synchro()
+        job = self.base.prochaine()
+        self.base.echouer(job["id"], "SOURCE_MANQUANTE : fichier retiré du dossier d'import", 1)
+        self.candidat["campagne_id"] = "autre"
+        self.synchro()
+        self.assertIsNone(self.base.prochaine())
+
+    def test_import_abandon_qualite_conserve(self):
+        self.synchro()
+        job = self.base.prochaine()
+        self.base.echouer(job["id"], "QUALITE_INSUFFISANTE", 1)
+        self.synchro()
+        self.assertIsNone(self.base.prochaine())
+
+    def test_panne_privee_et_retour(self):
+        self.ctx.mettre_a_jour.side_effect = [False, RuntimeError("faux-secret"), False, False, False, False]
+        self.base.ajouter("synchroniser", "synchro-test", {})
+        with patch.object(taches, "besoins_locaux", return_value=[self.candidat]) as recherche:
+            self.assertEqual(taches.executer(self.ctx, self.base.prochaine()), "attente")
+            recherche.assert_not_called()
+            self.assertTrue(self.file.exists())
+            self.assertFalse(self.base.lire_etat("derniere_synchro"))
+            self.assertNotIn("faux-secret", str(self.base.journal()))
+            self.assertIsNone(self.base.prochaine())
+            self.base.c.execute("UPDATE taches SET prochain=NULL")
+            self.assertEqual(taches.executer(self.ctx, self.base.prochaine()), "faite")
+            self.synchro()
+            job = self.base.prochaine()
+            self.assertEqual(json.loads(job["params"])["campagne_id"], "faux")
+            self.assertEqual(taches.executer(self.ctx, job), "faite")
+            self.ranger.assert_called_once()
+            self.assertIsNone(self.base.prochaine())
+
+    def test_exception_recherche_pas_import_brut(self):
+        with patch.object(taches, "besoins_locaux", side_effect=OSError("fictif")):
+            with self.assertRaisesRegex(RuntimeError, "RECHERCHE_INDISPONIBLE"):
+                taches.synchroniser(self.ctx, {})
+        self.assertIsNone(self.base.prochaine())
+        self.assertTrue(self.file.exists())
+        self.assertEqual(self.synchro()["import"], 1)
+
+    def test_code_indisponible_donnees_fraiches(self):
+        self.ctx.mettre_a_jour.side_effect = [OSError("faux-secret"), False]
+        self.assertEqual(self.synchro()["import"], 1)
+        self.assertNotIn("faux-secret", str(self.base.journal()))
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
