@@ -285,3 +285,35 @@ test('page d\'une campagne terminée (plus de rémunération ni budget) → stat
   assert.match(d.brief, /Clipping libre/);
   assert.throws(() => An.analyserDetail('Rien\nici', { id: 'x', titreH1: 'X' }), /ni rémunération ni budget/);
 });
+
+test('bibliothèque : seul le signal persiste, même après une nouvelle lecture', () => {
+  const d = require('../donnees');
+  const f = d.vide.campagnes();
+  const carte = { id: 'fauxrejointe00001', titre: 'ARTISTE FICTIF' };
+  d.fusionnerCampagnes(f, [carte]);
+  assert.equal(f.campagnes[carte.id].bibliotheque_proposee, undefined);
+  d.fusionnerCampagnes(f, [{...carte, bibliotheque_proposee: true, code_acces: 'FAUX_SECRET'}]);
+  d.fusionnerCampagnes(f, [carte]);
+  assert.equal(f.campagnes[carte.id].bibliotheque_proposee, true);
+  assert.ok(!JSON.stringify(f).includes('FAUX_SECRET'));
+});
+
+test('carte permanente et lien bibliothèque masqués avant extraction, structure inconnue refusée', async () => {
+  const N = require('../navigation');
+  const carte = { style: {}, querySelector: () => null };
+  const lien = { style: {}, innerText: 'Ouvrir la bibliothèque' };
+  const titre = { innerText: 'Bibliothèque de clips · ton code personnel', parentElement: carte };
+  const precedent = global.document;
+  try {
+    global.document = {
+      querySelectorAll: s => s === 'p' ? [titre] : s === 'a[href]' ? [lien] : [],
+      querySelector: () => null,
+      body: {style: {}, get innerText() { return carte.style.display === 'none' ? 'Brief public' : titre.innerText; }},
+    };
+    const page = { evaluate: async f => f() };
+    await assert.rejects(N.texte(page), /Bloc privé/);
+    assert.ok(await N.masquerFenetreBibliotheque(page));
+    assert.equal(await N.texte(page), 'Brief public');
+    assert.equal(lien.style.display, 'none');
+  } finally { global.document = precedent; }
+});

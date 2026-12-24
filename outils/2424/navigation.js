@@ -22,6 +22,21 @@ async function masquerFenetreBibliotheque(page) {
       const s = getComputedStyle(el);
       if (s.position === 'fixed' && /Biblioth[eè]que de clips/i.test(el.innerText || '')) { el.style.display = 'none'; n++; }
     }
+    // Après acceptation le code apparaît dans une carte, même sans fenêtre.
+    // Ne jamais renvoyer le contenu de cette carte au processus Node.
+    for (const p of document.querySelectorAll('p')) {
+      if (!/biblioth[eè]que de clips.*code personnel/i.test(p.innerText || '')) continue;
+      const bloc = p.parentElement;
+      if (!bloc || bloc.querySelector('h1, section, main')) continue;
+      bloc.style.display = 'none';
+      n++;
+    }
+    for (const lien of document.querySelectorAll('a[href]')) {
+      if (/ouvrir la biblioth[eè]que/i.test(lien.innerText || lien.getAttribute('aria-label') || '')) {
+        lien.style.display = 'none';
+        n++;
+      }
+    }
     document.body.style.pointerEvents = '';
     return n;
   });
@@ -76,7 +91,13 @@ async function developperBrief(s, journal = () => {}) {
 }
 
 async function texte(page) {
-  return page.evaluate(() => (document.querySelector('main') || document.body).innerText || '');
+  return page.evaluate(() => {
+    const visible = (document.querySelector('main') || document.body).innerText || '';
+    if (/biblioth[eè]que de clips.*code personnel|code personnel.*ne le partage/i.test(visible)) {
+      throw new Error('Bloc privé non isolé : lecture interrompue');
+    }
+    return visible;
+  });
 }
 
 /** Cartes de campagnes : pour chaque lien de campagne, le plus grand bloc qui ne contient que CETTE campagne. */
@@ -103,7 +124,7 @@ async function cartesCampagnes(page) {
 
 async function liensExternes(page) {
   return page.$$eval('main a[href^="http"], body a[href^="http"]', (as) =>
-    as.map((a) => ({ texte: (a.innerText || '').trim(), href: a.href })));
+    as.filter((a) => a.getClientRects().length).map((a) => ({ texte: (a.innerText || '').trim(), href: a.href })));
 }
 
 async function boutons(page) {

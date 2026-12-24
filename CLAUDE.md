@@ -181,3 +181,22 @@ chaque campagne et chaque publication » :
   encodage CRF 17 preset slow (plus de plafond 16 Mo) ; pas de zoom (tremblements) ; texte néon sans contour sombre.
   Les vidéos WhatsApp et les clips 640×360 de La Fouine sont SOUS ce seuil.
 - Façon de travailler : il annonce l'artiste, donne la matière (vidéos, clips), puis Claude lance le montage.
+
+## Bibliothèque de clips 2424 — procédure pour les montages déjà fournis
+- Lors de la lecture de la fiche après participation et des campagnes déjà rejointes, conserver uniquement
+  le signal `bibliotheque_proposee` dans les données privées. La carte permanente « Ouvrir la bibliothèque »
+  est aussi un signal. Ne jamais copier le code personnel, les liens privés ou le bloc d'accès dans le brief,
+  les journaux, les captures, les messages, le dépôt ou un service tiers. En lecture, ne répondre à aucune invitation.
+- Le propriétaire ouvre lui-même la bibliothèque avec son code personnel sur le site indiqué dans la campagne.
+  Utiliser les fichiers autorisés déposés localement. Le connecteur de projection ne se connecte pas à la bibliothèque.
+- Le Mac prépare un dossier par campagne active signalée dont le budget restant atteint 100 €.
+  Ne pas envoyer les prêts-à-poster dans la banque Lifestyle ni les traiter comme des masters audio.
+  Priorité à la version sans texte pour l'adaptation. Garder les originaux intacts. Conserver les crédits.
+- Si l'écriture est incrustée, demander une version sans texte si nécessaire. Ne pas recouvrir, effacer ou
+  doubler l'écriture. Si les droits de modification, le son ou les mots restent incertains, laisser en contrôle.
+  La calligraphie rose ne s'applique qu'aux sources Full HD confirmées sans texte, avec adaptation autorisée,
+  paroles vérifiées et minutées et contrôle OCR sans alerte. Ne jamais inventer un mot.
+- Relire le brief intégral, vérifier la musique imposée, les voix, les formats interdits, les doublons, les images
+  sensibles, la miniature et les droits. Le contrôle automatique ne certifie pas ces points.
+  Aucun aperçu local n'est une validation. Ne jamais l'envoyer directement à Buffer ou à 2424.
+  Voir agent/BIBLIOTHEQUE.md pour les formats et les tests.

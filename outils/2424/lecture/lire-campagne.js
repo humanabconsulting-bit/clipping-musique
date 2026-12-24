@@ -29,7 +29,7 @@ async function lireCampagne(id, { journal, env, chromium, reference = new Date()
       }
     }
     if (!trouvee) throw new C.Erreur2424('INCONNUE', `Campagne inconnue sur 2424media : ${id}`);
-    await N.masquerFenetreBibliotheque(s.page);
+    const invitation = await N.masquerFenetreBibliotheque(s.page);
     const voirPlus = await N.developperBrief(s, journal);
     A.verifierArret(s);
     const titreH1 = await s.page.locator('h1').first().innerText().catch(() => '');
@@ -39,6 +39,7 @@ async function lireCampagne(id, { journal, env, chromium, reference = new Date()
     });
     const campagne = corrigerDateFin(detail, reference);
     A.verifierArret(s);
+    if (invitation) campagne.bibliotheque_proposee = true;
     return { campagne, voir_plus: voirPlus, requetes_bloquees: s.bloquees.length, bloquees: s.bloquees,
       cloudflare: s.cloudflare };
   } finally {

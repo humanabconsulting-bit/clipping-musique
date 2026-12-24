@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs
 
-from . import centre
+from . import centre, clips_2424
 from .base import Base
 
 STYLE = """body{font-family:-apple-system,system-ui,sans-serif;margin:24px;color:#1d1d1f;background:#fff}
@@ -57,6 +57,7 @@ def page(base: Base, cfg: dict) -> str:
 <p class=compte><span>En cours : <b>{c.get('en_cours', 0)}</b></span><span>En attente : <b>{c.get('attente', 0)}</b></span>
 <span>Faites : <b>{c.get('faite', 0)}</b></span><span>Abandonnées : <b>{c.get('abandon', 0)}</b></span>
 <span>Dernière synchro : {html.escape(base.lire_etat('derniere_synchro', '—')[:16].replace('T', ' '))} UTC</span></p>
+{clips_2424.section(base, cfg)}
 {_centre(cfg)}
 <h1 style='margin-top:40px'>Agent du Mac</h1>
 <h2>En cours (téléchargements, montages)</h2>{tab(en_cours)}
@@ -89,6 +90,8 @@ def serveur(base: Base, cfg: dict) -> ThreadingHTTPServer:
             self.wfile.write(b)
 
         def do_GET(self):
+            if self.path.startswith("/projection/"):
+                return clips_2424.servir(self, base, cfg)
             if self.path == "/api/etat":
                 self._envoyer(200, json.dumps({"pause": base.en_pause, "compte": base.compte(),
                                                "mode": cfg.get("mode")}), "application/json")

@@ -192,6 +192,12 @@ def synchroniser(ctx: Contexte, p: dict) -> dict:
                     res["locaux"] += 1
         except Exception as e:  # noqa: BLE001 — la recherche locale ne bloque jamais la synchro
             ctx.base.noter(f"synchro : recherche sur le Mac impossible ({type(e).__name__})", "alerte")
+    if ctx.reel and ctx.cfg.get("dossier_import"):
+        try:
+            from . import clips_2424
+            clips_2424.synchroniser(ctx)
+        except Exception as exc:
+            ctx.base.noter(f"Bibliothèque 2424 indisponible ({type(exc).__name__})", "alerte")
     ctx.base.ecrire_etat("derniere_synchro", datetime.now(timezone.utc).isoformat(timespec="seconds"))
     return res
 
