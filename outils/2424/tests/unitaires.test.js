@@ -285,3 +285,15 @@ test('page d\'une campagne terminée (plus de rémunération ni budget) → stat
   assert.match(d.brief, /Clipping libre/);
   assert.throws(() => An.analyserDetail('Rien\nici', { id: 'x', titreH1: 'X' }), /ni rémunération ni budget/);
 });
+
+test('bibliothèque : seul le signal persiste, même après une nouvelle lecture', () => {
+  const d = require('../donnees');
+  const f = d.vide.campagnes();
+  const carte = { id: 'fauxrejointe00001', titre: 'ARTISTE FICTIF' };
+  d.fusionnerCampagnes(f, [carte]);
+  assert.equal(f.campagnes[carte.id].bibliotheque_proposee, undefined);
+  d.fusionnerCampagnes(f, [{...carte, bibliotheque_proposee: true, code_acces: 'FAUX_SECRET'}]);
+  d.fusionnerCampagnes(f, [carte]);
+  assert.equal(f.campagnes[carte.id].bibliotheque_proposee, true);
+  assert.ok(!JSON.stringify(f).includes('FAUX_SECRET'));
+});

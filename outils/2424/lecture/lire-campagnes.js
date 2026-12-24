@@ -32,7 +32,7 @@ async function lireCampagnes({ journal, env, chromium, detail = null, reference 
       const chemin = carte.statut_site === 'offre' ? `/clipper/offres/${detail}` : `/clipper/campaigns/${detail}`;
       A.autoriserChemin(s, chemin); // seule page de campagne ajoutée à la liste blanche
       await A.allerA(s, chemin);
-      await N.masquerFenetreBibliotheque(s.page);
+      const invitation = await N.masquerFenetreBibliotheque(s.page);
       const voirPlus = await N.developperBrief(s, journal);
       A.verifierArret(s);
       const titreH1 = await s.page.locator('h1').first().innerText().catch(() => '');
@@ -40,6 +40,7 @@ async function lireCampagnes({ journal, env, chromium, detail = null, reference 
         liensRessources: await N.liensExternes(s.page), boutons: await N.boutons(s.page), briefDeveloppe: voirPlus.developpe });
       A.verifierArret(s);
       res.detail = fusionnerListeDetail(carte, det, reference);
+      if (invitation) res.detail.bibliotheque_proposee = true;
       res.voir_plus = voirPlus;
     }
     res.requetes_bloquees = s.bloquees.length;

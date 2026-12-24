@@ -51,18 +51,21 @@ async function participer(id, { opts, journal, simulation, env, chromium }) {
       .or(s.page.getByRole('button', { name: 'Soumettre', exact: true }))
       .or(s.page.getByRole('link', { name: 'Soumettre', exact: true })).count()) > 0
       || /Mes vid[ée]os[\s\S]*Mes gains/i.test(await N.texte(s.page));
+    let invitation = await N.masquerFenetreBibliotheque(s.page).catch(() => 0);
     let ok = await rejointe();
     if (!ok) {
       // 24/12 (2e essai réel) : la redirection n'arrive pas toujours ; on ouvre nous-mêmes la page de la campagne
       await A.allerA(s, `/clipper/campaigns/${id}`).catch(() => {});
       await s.page.waitForLoadState('networkidle').catch(() => {});
+      invitation ||= await N.masquerFenetreBibliotheque(s.page).catch(() => 0);
       ok = await rejointe();
     }
     if (!ok) throw new C.PageChangee('participation non confirmée par la page (onglet « Soumettre » absent)');
+    if (invitation) fiche.bibliotheque_proposee = true;
     changerStatut(fiche, 'REJOINTE', 'participation faite avec l\'autorisation du propriétaire');
     C.ecrireJSON(C.FICHIERS.campagnes(), fichier);
     journal('participation_faite', { campagne: id });
-    return { simulation: false, campagne: id };
+    return { simulation: false, campagne: id, bibliotheque_proposee: Boolean(invitation) };
   } finally {
     await A.fermer(s);
   }

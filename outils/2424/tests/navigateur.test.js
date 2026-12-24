@@ -360,3 +360,17 @@ test('dossiers temporaires des tests effacés automatiquement', () => {
   assert.ok(!fs.existsSync(d));
   assert.equal(F.dossiersCrees().length, 0);
 });
+
+test('invitation détectée sans réponse, conservée après relecture de la liste', async () => {
+  await avecSite({}, async (site) => {
+    const dir = F.preparerDonnees(); F.environnement(dir, site.base);
+    const id = 'fauxrejointe00001';
+    const r = await lancer(lireCampagne, [id]);
+    assert.ok(r.ok, JSON.stringify(r.erreur));
+    const f = lire(dir, "campagnes.json");
+    assert.equal(f.campagnes[id].bibliotheque_proposee, true);
+    assert.ok((await lancer(lireCampagnes, [])).ok);
+    assert.equal(lire(dir, "campagnes.json").campagnes[id].bibliotheque_proposee, true);
+    assert.equal(site.ecritures().length, 0);
+  });
+});

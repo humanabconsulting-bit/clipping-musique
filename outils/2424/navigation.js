@@ -103,7 +103,7 @@ async function cartesCampagnes(page) {
 
 async function liensExternes(page) {
   return page.$$eval('main a[href^="http"], body a[href^="http"]', (as) =>
-    as.map((a) => ({ texte: (a.innerText || '').trim(), href: a.href })));
+    as.filter((a) => a.getClientRects().length).map((a) => ({ texte: (a.innerText || '').trim(), href: a.href })));
 }
 
 async function boutons(page) {
