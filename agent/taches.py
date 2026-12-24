@@ -170,13 +170,52 @@ def synchroniser(ctx: Contexte, p: dict) -> dict:
                     res[d.name] = "mis à jour"
             except (subprocess.CalledProcessError, OSError, tarfile.TarError, RuntimeError) as e:
                 ctx.base.noter(f"synchro : {d.name} non mis à jour ({str(e)[:120] or type(e).__name__})", "alerte")
-    # dossier d'import : <dossier_import>/<artiste>/<fichier>
-    if ctx.import_.exists():
+    # Résoudre la campagne avant d'enregistrer un import générique sous le nom brut.
+    candidats = {}
+    if ctx.cfg.get("chercher_sur_mac"):
+        try:
+            for e in besoins_locaux(ctx):
+                candidats.setdefault(Path(e["chemin"]).resolve(), []).append(e)
+        except Exception as exc:
+            ctx.base.noter(f"recherche locale indisponible ({type(exc).__name__})", "alerte")
+    if ctx.import_.is_dir() and not ctx.import_.is_symlink():
         for f in sorted(ctx.import_.glob("*/*")):
-            if f.is_file() and f.suffix.lower() in EXT and not f.name.startswith("."):
-                cle = f"import:{empreinte_fichier(f)}"
-                if ctx.base.ajouter("importer", cle, {"chemin": str(f), "artiste": f.parent.name.lower()}):
-                    res["import"] += 1
+            if (f.is_symlink() or f.parent.is_symlink() or not f.is_file()
+                    or f.suffix.lower() not in EXT or f.name.startswith(".") or f.parent.name.startswith(".")):
+                continue
+            artiste = f.parent.name.lower()
+            pistes = candidats.pop(f.resolve(), [])
+            if not pistes and any(
+                Path(rep).expanduser().resolve() in f.resolve().parents
+                for liste in ctx.cfg.get("bibliotheques_autorisees", {}).values() if isinstance(liste, list)
+                for rep in liste if isinstance(rep, str) and Path(rep).expanduser().is_absolute()
+            ):
+                continue  # Aucun import générique après rejet dans une banque contrôlée.
+            if len(pistes) > 1 or (pistes and pistes[0]["artiste"] != artiste):
+                ctx.base.noter("Import ambigu : vérifier le dossier artiste et le titre", "alerte")
+                continue
+            try:
+                sha = empreinte_fichier(f)
+            except OSError:
+                ctx.base.noter("Import illisible : reprise à la prochaine synchro", "alerte")
+                continue
+            params = {"chemin": str(f), "artiste": artiste, "sha256": sha}
+            if pistes:
+                params.update(titre=pistes[0]["titre"], campagne_id=pistes[0].get("campagne_id", ""))
+            cle = ("import:" if ctx.reel else "simulation:import:") + sha
+            if ctx.base.ajouter("importer", cle, params):
+                res["import"] += 1
+    for fichier, pistes in candidats.items():
+        if len(pistes) != 1 or res.setdefault("locaux", 0) >= ctx.cfg.get("max_par_synchro", 5):
+            continue
+        e = pistes[0]
+        try:
+            sha = empreinte_fichier(fichier)
+        except OSError:
+            continue
+        cle = f"local:{e['artiste']}:{e['titre']}:{sha}"
+        if ctx.base.ajouter("local", cle if ctx.reel else "simulation:" + cle, dict(e, sha256=sha)):
+            res["locaux"] += 1
     if ctx.cfg.get("recuperer_ressources"):
         from musique import medias, ressources
         camp = json.loads((ctx.donnees / "data" / "campagnes.json").read_text(encoding="utf-8"))["campagnes"]
@@ -184,14 +223,6 @@ def synchroniser(ctx: Contexte, p: dict) -> dict:
             if e["action"] == "A_RECUPERER" and res["ressources"] < ctx.cfg.get("max_par_synchro", 5):
                 if ctx.base.ajouter("ressource", f"ressource:{e['cle']}:{datetime.now(timezone.utc):%Y%m%d%H}", e):
                     res["ressources"] += 1
-    if ctx.cfg.get("chercher_sur_mac"):
-        try:
-            for e in besoins_locaux(ctx):
-                if res.setdefault("locaux", 0) < ctx.cfg.get("max_par_synchro", 5) and \
-                        ctx.base.ajouter("local", f"local:{e['artiste']}:{e['titre']}:{empreinte_fichier(Path(e['chemin']))}", e):
-                    res["locaux"] += 1
-        except Exception as e:  # noqa: BLE001 — la recherche locale ne bloque jamais la synchro
-            ctx.base.noter(f"synchro : recherche sur le Mac impossible ({type(e).__name__})", "alerte")
     ctx.base.ecrire_etat("derniere_synchro", datetime.now(timezone.utc).isoformat(timespec="seconds"))
     return res
 
@@ -212,7 +243,14 @@ def besoins_locaux(ctx: Contexte, dossiers=None) -> list[dict]:
     out, vus = [], set()
     racines = recuperation.DOSSIERS_MAC if dossiers is None else dossiers
     inventaire, cache = None, {}
-    for c in camp.values():
+    from . import bibliotheques
+    # Une piste écartée dans une banque contrôlée ne doit pas revenir par le scan général.
+    protegees = {Path(rep).expanduser().resolve()
+                 for liste in getattr(ctx, "cfg", {}).get("bibliotheques_autorisees", {}).values()
+                 if isinstance(liste, list) for rep in liste
+                 if isinstance(rep, str) and Path(rep).expanduser().is_absolute()
+                 and Path(rep).expanduser() != Path("/")}
+    for cid, c in camp.items():
         if c.get("statut") in ("TERMINEE", "IGNOREE") or (c.get("date_fin") or "9")[:10] < date.today().isoformat():
             continue
         # seulement les campagnes rejointes ou qui remplissent TOUS les critères (budget ≥ 100 €, accord…)
@@ -229,16 +267,67 @@ def besoins_locaux(ctx: Contexte, dossiers=None) -> list[dict]:
             if agence.trouver_son(sons, a["cle"], m["titre"]) or (a["cle"], m["titre"]) in vus:
                 continue
             vus.add((a["cle"], m["titre"]))
+            single = strategie.type_campagne(c)["type"] in ("single", "featuring", "freestyle")
+            pistes = bibliotheques.chercher(getattr(ctx, "cfg", {}), a["cle"], a.get("nom", a["cle"]),
+                                            m["titre"], c, m, cache, single=single,
+                                            base_locale=getattr(ctx, "base", None))
+            if pistes:
+                nb += 1
+                out.append({**pistes[0], "artiste": a["cle"], "titre": m["titre"],
+                            "campagne": c.get("titre", ""), "campagne_id": cid})
+                continue
             if inventaire is None:
-                inventaire = list(recuperation.index_mac(racines))
+                dossier = getattr(ctx, "import_", None)
+                inventaire = ([(f, True) for f, _ in recuperation.index_mac([dossier])]
+                              if dossier and dossiers is None else [])
+                existants = {f for f, _ in inventaire}
+                inventaire.extend((f, b) for f, b in recuperation.index_mac(racines) if f not in existants)
+                if protegees:
+                    inventaire = [(f,b) for f,b in inventaire if not protegees.intersection(f.resolve().parents)]
             trouves = recuperation.depuis_mac(racines, a["cle"], a.get("nom", a["cle"]),
                                               m["titre"], inventaire=inventaire, cache=cache)
             bons = [x for x in trouves if not x["alertes"] and not recuperation.extrait(x["info"], None)]
             if bons:
                 nb += 1
                 out.append({"chemin": bons[0]["chemin"], "artiste": a["cle"], "titre": m["titre"],
-                            "campagne": c.get("titre", "")})
+                            "campagne": c.get("titre", ""), "campagne_id": cid})
     return out
+
+
+def _source_locale(f, p, reg, ranger):
+    """Refuse une substitution entre l'inventaire et le traitement. Reprend les dépôts incomplets."""
+    from musique import medias
+    if f.is_symlink() or not f.is_file():
+        raise RuntimeError("SOURCE_MANQUANTE : fichier local indisponible")
+    sha = empreinte_fichier(f)
+    if p.get("sha256", sha) != sha:
+        raise RuntimeError("SOURCE_MANQUANTE : contenu changé, nouvelle détection requise")
+    fiche = medias.deja_la(reg, sha256=sha)
+    if fiche and fiche.get("artiste") != p["artiste"]:
+        raise RuntimeError("VALIDATION_NECESSAIRE : fichier déjà attribué à un autre artiste")
+    if fiche and fiche.get("statut") == "VALIDATION_NECESSAIRE":
+        raise RuntimeError("VALIDATION_NECESSAIRE : contrôle qualité en attente")
+    if fiche and fiche.get("a_deposer"):
+        attente = fiche["a_deposer"]
+        if (fiche.get("statut") != "QUALITE_VERIFIEE" or not fiche.get("qualite", {}).get("ok")
+                or attente.get("release") not in ("sons", "entrees", "banque-" + p["artiste"])):
+            raise RuntimeError("VALIDATION_NECESSAIRE : dépôt non vérifié")
+        nom = attente["nom"]
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_.-]*", nom) or Path(nom).suffix.lower() != f.suffix.lower():
+            raise RuntimeError("VALIDATION_NECESSAIRE : nom de dépôt invalide")
+        with tempfile.TemporaryDirectory() as d:
+            copie = Path(d) / nom
+            shutil.copy2(f, copie)
+            if empreinte_fichier(copie) != sha:
+                raise RuntimeError("SOURCE_MANQUANTE : copie modifiée")
+            emplacement = ranger(copie, attente["release"], p["artiste"])
+            if not emplacement or not emplacement.startswith("release:"):
+                raise RuntimeError("Envoi non confirmé")
+        medias._ajouter_unique(fiche.setdefault("emplacements", []), emplacement)
+        medias._ajouter_unique(fiche.setdefault("campagnes", []), p.get("campagne_id"))
+        fiche.pop("a_deposer")
+        return [{"statut": fiche["statut"], "fiche": fiche, "nouveau": False, "repris": True}]
+    return None
 
 
 def local(ctx: Contexte, p: dict) -> dict:
@@ -254,10 +343,15 @@ def local(ctx: Contexte, p: dict) -> dict:
 
     def copier(_source, dossier: Path) -> list[Path]:
         cible = dossier / nom
-        shutil.copy2(f, cible)                                 # l'original reste où il est
+        shutil.copy2(f, cible)
+        if p.get("sha256") and empreinte_fichier(cible) != p["sha256"]:
+            raise RuntimeError("SOURCE_MANQUANTE : contenu changé pendant la copie")
         return [cible]
 
-    res = acquisition.acquerir(f"local:{p['artiste']}/{f.name}", artiste=p["artiste"], titre=p["titre"],
+    res = _source_locale(f, p, reg, ctx.ranger or ctx.ranger_release)
+    if res is None:
+        res = acquisition.acquerir(f"local:{p['artiste']}/{p.get('sha256') or empreinte_fichier(f)}",
+                               campagne=p.get("campagne_id", ""), artiste=p["artiste"], titre=p["titre"],
                                type_media="audio" if f.suffix.lower() in medias.EXT_AUDIO else "clip_officiel",
                                origine="mac-local",
                                autorisation="fichier déjà présent sur le Mac du propriétaire (artiste avec accord)",
@@ -266,6 +360,8 @@ def local(ctx: Contexte, p: dict) -> dict:
     medias.sauver(reg, ctx.medias)
     if not any(x["statut"] in ("QUALITE_VERIFIEE", "DEJA_LA") for x in res):
         raise RuntimeError(f"{res[0]['statut']} : {res[0].get('message', '')[:150]}")
+    if any(x.get("fiche", {}).get("a_deposer") or not x.get("fiche", {}).get("emplacements") for x in res):
+        raise RuntimeError("Envoi non confirmé : reprise nécessaire")
     return _apres_acquisition(ctx, res, f"fichier du Mac {p['artiste']} {p['titre']}")
 
 
@@ -275,7 +371,7 @@ def strategie_norm(t: str) -> str:
 
 
 def _apres_acquisition(ctx: Contexte, res: list[dict], message: str) -> dict:
-    nouveaux = [x for x in res if x.get("nouveau") and x.get("fiche")]
+    nouveaux = [x for x in res if (x.get("nouveau") or x.get("repris")) and x.get("fiche")]
     banques = sorted({e.split(":", 1)[1].split("/")[0] for x in nouveaux for e in x["fiche"].get("emplacements", [])})
     for b in banques:
         if b.startswith("banque-"):
@@ -307,23 +403,39 @@ def importer(ctx: Contexte, p: dict) -> dict:
 
     def copier(_source, dossier: Path) -> list[Path]:
         cible = dossier / f.name
+        if p.get("titre"):
+            slug = re.sub(r"[^a-z0-9]+", "-", strategie_norm(p["titre"])).strip("-")
+            if not slug or not re.fullmatch(r"[a-z0-9_-]+", p["artiste"]):
+                raise RuntimeError("Titre ou artiste invalide")
+            cible = dossier / f"{p['artiste']}_{slug}{f.suffix.lower()}"
         shutil.copy2(f, cible)
+        if p.get("sha256") and empreinte_fichier(cible) != p["sha256"]:
+            raise RuntimeError("SOURCE_MANQUANTE : contenu changé pendant la copie")
         return [cible]
 
-    res = acquisition.acquerir(f"import:{p['artiste']}/{f.name}", artiste=p["artiste"], titre=f.stem,
-                               type_media=p.get("type", "autre"), origine="import-mac",
+    res = _source_locale(f, p, reg, ctx.ranger or ctx.ranger_release)
+    if res is None:
+        res = acquisition.acquerir(f"import:{p['artiste']}/{p.get('sha256') or empreinte_fichier(f)}",
+                               campagne=p.get("campagne_id", ""), artiste=p["artiste"], titre=p.get("titre") or f.stem,
+                               type_media=p.get("type") or ("audio" if f.suffix.lower() in medias.EXT_AUDIO else "autre"), origine="import-mac",
                                autorisation="fichier fourni par l'artiste / le label (dossier d'import)",
                                reg=reg, telecharger=copier, ranger=ctx.ranger or ctx.ranger_release,
                                apres=ctx.apres(ctx.ranger or ctx.ranger_release))
     medias.sauver(reg, ctx.medias)
     if not any(x["statut"] in ("QUALITE_VERIFIEE", "DEJA_LA") for x in res):
         raise RuntimeError(f"{res[0]['statut']} : {res[0].get('message', '')[:150]}")
-    if any(x.get("fiche", {}).get("a_deposer") for x in res):
+    if any(x.get("fiche", {}).get("a_deposer") or not x.get("fiche", {}).get("emplacements") for x in res):
         raise RuntimeError("ACCES_REFUSE : envoi dans les Releases raté, réessai plus tard")
+    resultat = _apres_acquisition(ctx, res, f"import {p['artiste']}")
     fait = ctx.import_.parent / "importes" / p["artiste"]
     fait.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(f), fait / f.name)                       # rangé : ne sera plus jamais réimporté
-    return _apres_acquisition(ctx, res, f"import {p['artiste']}")
+    destination = fait / f.name
+    if destination.exists():
+        destination = fait / (f.stem + "-" + empreinte_fichier(f)[:12] + f.suffix)
+    if destination.exists() or (p.get("sha256") and empreinte_fichier(f) != p["sha256"]):
+        raise RuntimeError("Archivage en attente : conflit de fichier")
+    shutil.move(str(f), destination)                       # rangé : ne sera plus jamais réimporté
+    return resultat
 
 
 def ressource(ctx: Contexte, p: dict) -> dict:

@@ -280,7 +280,19 @@ def traiter(f: Path, fiche: dict, reg: dict, *, master=None, ranger=None, lire_m
     master = master or next(iter(sorted(sons, key=lambda m: m.get("type") != "master_audio")), None)  # master d'abord
     if master and lire_master:
         try:
-            res["identification"] = identifier(f, lire_master(master))
+            from . import empreintes
+            reference = lire_master(master)
+            empreinte = empreintes.comparer(empreintes.lire(f), empreintes.lire(reference))
+            try:
+                diagnostic = identifier(f, reference)
+            except (ImportError, OSError, ValueError, subprocess.SubprocessError) as exc:
+                diagnostic = {"identifie": None, "erreur": type(exc).__name__}
+            diagnostic["empreinte"] = empreinte
+            avis = {"CORRESPONDANCE_PROBABLE": True, "NON_RECONNU": False}.get(empreinte["etat"])
+            if avis is not None and diagnostic.get("identifie") != avis:
+                diagnostic["avis_chroma"] = diagnostic.get("identifie")
+                diagnostic.update(identifie=None, a_verifier=True)
+            res["identification"] = diagnostic
             res["identification"]["master"] = master["id"]
         except Exception as e:  # noqa: BLE001
             res["identification"] = {"identifie": None, "erreur": type(e).__name__}

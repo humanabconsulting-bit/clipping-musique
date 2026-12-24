@@ -19,6 +19,8 @@ Usage : python -m musique.deposer --dossier banque-lafouine --artiste lafouine -
 from __future__ import annotations
 
 import argparse
+import os
+import tempfile
 import re
 import shutil
 import subprocess
@@ -228,14 +230,23 @@ def deposer(fichiers: list[Path], release: str, artiste: str) -> list[str]:
             print(f"✘ {f.name} : trop gros pour GitHub (plus de 2 Go)")
             continue
         propre = f.with_name(nom_propre(f.name, artiste, release))
-        if propre != f:
-            f.rename(propre)
-        r = subprocess.run(["gh", "release", "upload", release, str(propre), "--clobber"], capture_output=True, text=True)
+        # L'analyse audio relit f après ce dépôt. Ne jamais renommer l'original
+        # ni écraser un autre fichier local ayant le même nom normalisé.
+        with tempfile.TemporaryDirectory(prefix="depot-") as tmp:
+            envoi = f
+            if propre != f:
+                envoi = Path(tmp) / propre.name
+                try:
+                    os.link(f, envoi)
+                except OSError:
+                    shutil.copyfile(f, envoi)
+            r = subprocess.run(["gh", "release", "upload", release, str(envoi), "--clobber"],
+                               capture_output=True, text=True)
         if r.returncode != 0:
             print(f"✘ {propre.name} : {r.stderr.strip()[-200:]}")
             continue
         deposes.append(propre.name)
-        print(f"✔ {propre.name} ({propre.stat().st_size / 1e6:.1f} Mo) → {release}")
+        print(f"✔ {propre.name} ({f.stat().st_size / 1e6:.1f} Mo) → {release}")
     return deposes
 
 

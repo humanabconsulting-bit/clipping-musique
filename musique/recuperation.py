@@ -97,7 +97,7 @@ def alertes_version(nom: str, titre: str = "") -> list[str]:
 def sonder(f: Path) -> dict:
     """ffprobe : durée, résolution réelle, image par seconde, son."""
     r = subprocess.run(["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-show_entries",
-                        "format=duration,size:format_tags=artist,title:stream=codec_type,codec_name,width,height,r_frame_rate,sample_rate,bit_rate",
+                        "format=duration,size:format_tags=artist,title,isrc,tsrc,purl,comment,url:stream=codec_type,codec_name,width,height,r_frame_rate,sample_rate,bit_rate",
                         "-of", "json", str(f)], capture_output=True, text=True, timeout=120)
     if r.returncode:
         return {"lisible": False}

@@ -217,6 +217,14 @@ def choisir_plans(plans: list[dict], coupes: list[tuple[float, float, float]], g
     """
     if not plans:
         raise VisuelsRefuses("aucun plan disponible")
+    try:
+        return _placer(plans, coupes, graine, paroles, themes, recents, ouvertures_interdites, False)
+    except VisuelsRefuses:
+        # Deuxième essai borné : remplir depuis le début et réserver les sources longues.
+        return _placer(plans, coupes, graine, paroles, themes, recents, ouvertures_interdites, True)
+
+
+def _placer(plans, coupes, graine, paroles, themes, recents, ouvertures_interdites, compact):
     rng = random.Random(graine)
     sources = {p.get("origine") for p in plans}
     from . import variantes
@@ -225,13 +233,15 @@ def choisir_plans(plans: list[dict], coupes: list[tuple[float, float, float]], g
     for (a, b, energie) in coupes:
         d = b - a
         voulus = tags_des_paroles(paroles, a, b, themes) if paroles else set()
-        possibles = [p for p in plans if p["duree"] >= d + 0.2] or plans
+        d = round(d, 3)
+        possibles = [p for p in plans if (choix or p["nom"] not in interdites)
+                     and variantes.depart_libre(p["duree"], d, fenetres.get(p["nom"], []), 0) is not None]
+        if not possibles:
+            motif = "ouverture inédite indisponible" if not choix else "aucun extrait libre assez long"
+            raise VisuelsRefuses(f"{motif} au segment {len(choix) + 1} ({d:.3f} s)")
+
         def note(p):
             s = 1 - abs(p.get("mouvement", 0.5) - energie)
-            if not choix and p["nom"] in interdites:
-                s -= 50  # déjà utilisée en ouverture pour ce son : jamais la même miniature
-            if p["nom"] in fenetres and variantes.depart_libre(p["duree"], d, fenetres[p["nom"]], 0) is None:
-                s -= 20  # plus aucun moment inutilisé dans cette vidéo source
             if ref is not None:
                 s += 0.6 * bq.proximite_couleurs(ref, p)
             # DIVERSITÉ (demande du 09/12) : une vidéo différente à chaque extrait tant qu'il en reste,
@@ -252,7 +262,10 @@ def choisir_plans(plans: list[dict], coupes: list[tuple[float, float, float]], g
             if choix and len(sources) > 1:
                 s += 0.8 if p.get("origine") != choix[-1]["origine"] else 0.0
             return s + rng.random() * 0.3
-        p = max(possibles, key=note)
+        if compact:
+            p = min(possibles, key=lambda x: (x["duree"], -note(x)))
+        else:
+            p = max(possibles, key=note)
         ref = ref or p
         n = utilises.get(p["nom"], 0)
         marge = max(p["duree"] - d, 0)
@@ -262,7 +275,11 @@ def choisir_plans(plans: list[dict], coupes: list[tuple[float, float, float]], g
         cible = moment_voulu(p, voulus, d, fenetres.get(p["nom"], [])) if voulus else None
         depart = cible if cible is not None else depart
         libre = variantes.depart_libre(p["duree"], d, fenetres.get(p["nom"], []), depart)
-        depart = libre if libre is not None else depart
+        if compact:
+            libre = variantes.depart_libre(p["duree"], d, fenetres.get(p["nom"], []), 0)
+        if libre is None:
+            raise VisuelsRefuses("aucun départ libre")
+        depart = libre
         fenetres.setdefault(p["nom"], []).append((depart, depart + d))
         utilises[p["nom"]] = n + 1
         choix.append({"nom": p["nom"], "plan": p, "depart": round(depart, 2), "duree": round(d, 3),
