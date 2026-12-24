@@ -110,7 +110,7 @@ jobs:
           for i in 1 2 3 4 5; do
             git fetch -q origin main && git reset -q --hard origin/main
             (cd .. && python -m musique.run sauvegarde)
-            python -m musique.controle_montage noter || exit 1
+            (cd .. && python -m musique.controle_montage noter) || exit 1
             git add data/
             git diff --cached --quiet && exit 0
             git commit -q -m "Clips musique : passage ${{ github.run_id }}"
