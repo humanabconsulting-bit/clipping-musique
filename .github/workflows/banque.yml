@@ -5,9 +5,9 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: "indexer (nouvelles vidéos) ou nettoyer (supprime les vidéos sous la qualité minimale)"
+        description: "indexer (nouvelles vidéos), nettoyer (supprime les vidéos sous la qualité minimale) ou decouper (vidéos longues déjà indexées → plans)"
         type: choice
-        options: [indexer, nettoyer]
+        options: [indexer, nettoyer, decouper]
         default: indexer
       banque:
         description: "Dossier (ex. banque-lafouine) ; vide = toutes les banques pour indexer"
@@ -32,7 +32,7 @@ env:
 jobs:
   indexer:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/preparer
@@ -44,7 +44,8 @@ jobs:
           I_BANQUE: ${{ inputs.banque }}
           I_SOUS: ${{ inputs.sous || '720' }}
         run: |
-          if [ "$I_ACTION" = "nettoyer" ]; then python -m musique.banque nettoyer --banque "$I_BANQUE" --sous "$I_SOUS"
+          if [ "$I_ACTION" = "decouper" ]; then python -m musique.banque decouper ${I_BANQUE:+--banque "$I_BANQUE"}
+          elif [ "$I_ACTION" = "nettoyer" ]; then python -m musique.banque nettoyer --banque "$I_BANQUE" --sous "$I_SOUS"
           else python -m musique.banque indexer ${I_BANQUE:+--banque "$I_BANQUE"}; fi
       - name: "📊 Sauvegarde"
         env:
