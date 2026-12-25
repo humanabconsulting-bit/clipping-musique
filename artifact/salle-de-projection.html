@@ -121,6 +121,12 @@ h2 { font: 900 18px var(--f-titre); text-transform: uppercase; letter-spacing: .
 .creneau .t { font-size: 13px; overflow-wrap: anywhere; }
 .creneau.libre { grid-template-columns: 52px 1fr; color: var(--texte-2); font-size: 13px; }
 .creneau.libre .h { color: var(--texte-2); }
+.creneau.propose { outline: 1px dashed var(--neon); }
+.comptes { display: grid; gap: 22px; }
+.compte-tiktok { display: grid; gap: 10px; }
+.compte-tete { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.compte-tete h3 { margin: 0; font: 900 17px var(--f-titre); }
+.sous-compte { color: var(--texte-2); font-size: 13px; }
 .table { overflow-x: auto; border: 1px solid var(--trait); border-radius: var(--r); }
 table { border-collapse: collapse; width: 100%; font-size: 14px; }
 th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--trait); vertical-align: top; }
@@ -173,7 +179,7 @@ td.num { font-family: var(--f-chiffre); font-variant-numeric: tabular-nums; }
   <section id="vue-planning" data-vue="planning" hidden>
     <div class="section">
       <h2>Planning des publications</h2>
-      <p class="sous">Les vidéos validées sont placées sur les créneaux de la chaîne TikTok (heure de France), la meilleure d'abord, jamais deux fois le même son dans une journée. Ce planning se met à jour dès que tu valides ou refuses une vidéo.</p>
+      <p class="sous">Un planning par compte TikTok connecté (heure de France) : les vidéos validées sont placées sur les créneaux de leur compte, la meilleure d'abord, jamais deux fois le même son dans une journée sur un compte. Ce planning se met à jour dès que tu valides ou refuses une vidéo.</p>
       <div class="alerte-bloc" id="alerte-planning" hidden></div>
       <div class="jours" id="jours"></div>
     </div>
@@ -246,7 +252,7 @@ td.num { font-family: var(--f-chiffre); font-variant-numeric: tabular-nums; }
     etat.clips.forEach(c => { n[statutDe(c)] = (n[statutDe(c)] || 0) + 1; });
     $("#b-attente").textContent = n.attente; $("#b-ok").textContent = n.approuve; $("#b-refus").textContent = n.rejete;
     $("#n-attente").textContent = n.attente;
-    $("#b-prevu").textContent = planifier().places.length;
+    $("#b-prevu").textContent = planifier().plans.reduce((t, x) => t + x.places.length, 0);
   }
 
   function cabine(c) {
@@ -406,70 +412,101 @@ td.num { font-family: var(--f-chiffre); font-variant-numeric: tabular-nums; }
     rendreVideos();
   }));
 
-  // ---------- Planning (mêmes règles que le programme : créneaux de la chaîne, 1 fois le même son par jour)
+  // ---------- Planning PAR COMPTE TikTok (25/12) : chaque compte a ses créneaux, 1 fois le même son par jour
+  const minutes = h => { const m = String(h).match(/^(\d{1,2})(?::(\d{2}))?$/); return m ? Number(m[1]) * 60 + Number(m[2] || 0) : 0; };
+  const hm = h => { const t = minutes(h); return `${String(Math.floor(t / 60)).padStart(2, "0")}h${String(t % 60).padStart(2, "0")}`; };
+  function comptes() {
+    const r = etat.resume || {};
+    const liste = (r.chaines || []).filter(c => !c.plateforme || /tiktok/i.test(c.plateforme));
+    return liste.length ? liste : [{ nom: "TikTok musique", heures: ["15:30", "18:30", "21:00"], par_jour: 3 }];
+  }
   function planifier() {
     const r = etat.resume || {};
-    const ch = (r.chaines || [])[0] || { heures: [12, 18, 21], par_jour: 3, nom: "TikTok musique" };
-    const heures = [...(ch.heures || [12, 18, 21])].sort((a, b) => a - b);
-    const parJour = ch.par_jour || heures.length;
-    const valides = etat.clips.filter(c => statutDe(c) === "approuve").sort((a, b) => (b.score || 0) - (a.score || 0));
-    const places = [], bloquees = [];
-    const pris = {}, sons = {};
+    const liste = comptes();
+    const parDefaut = (liste.find(c => c.actif) || liste[0]).nom;
     const deja = r.planifies || {};
-    // jours en heure de France
     const jours = [];
     const auj = new Date();
     for (let k = 0; k < 14; k++) {
       const d = new Date(auj.getTime() + k * 86400000);
-      const iso = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(d);
-      jours.push({ iso, date: d });
+      jours.push({ iso: new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(d), date: d });
     }
-    const heureParis = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Paris", hour: "2-digit", hour12: false }).format(auj));
+    const p = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Paris", hour: "2-digit", minute: "2-digit", hour12: false }).format(auj);
+    const maintenantMin = minutes(p);
+    const plans = {}, bloquees = [];
+    liste.forEach(ch => plans[ch.nom] = { ch, heures: [...(ch.heures || [])].sort((a, b) => minutes(a) - minutes(b)), places: [], pris: {}, sons: {} });
+    // 1) ce qui est déjà programmé ou proposé, sur SON compte
+    for (const c of etat.clips) {
+      const x = deja[c.id];
+      if (!x) continue;
+      const compte = plans[x.chaine || (etat.decisions[c.id] || {}).chaine_prevue || c.chaine_prevue || parDefaut] || plans[parDefaut];
+      const h = x.hm || `${x.heure}:00`;
+      compte.places.push({ c, jour: x.jour, heure: h, fixe: true, propose: x.etat === "propose" });
+      (compte.pris[x.jour] = compte.pris[x.jour] || []).push(minutes(h));
+      (compte.sons[x.jour] = compte.sons[x.jour] || new Set()).add(c.artiste + "/" + (c.titre_son || ""));
+    }
+    // 2) les vidéos validées sans créneau : sur le compte prévu (sinon le compte actif), 1er créneau libre
+    const valides = etat.clips.filter(c => statutDe(c) === "approuve" && !deja[c.id]).sort((a, b) => (b.score || 0) - (a.score || 0));
     for (const c of valides) {
       const f = fiche(c.artiste);
       if (!f.accord) { bloquees.push({ c, raison: `Pas d'accord noté pour ${f.nom || c.artiste}` }); continue; }
-      if (deja[c.id]) { places.push({ c, jour: deja[c.id].jour, heure: deja[c.id].heure, fixe: true }); continue; }
+      const compte = plans[(etat.decisions[c.id] || {}).chaine_prevue || c.chaine_prevue || parDefaut] || plans[parDefaut];
+      const parJour = compte.ch.par_jour || compte.heures.length;
       const son = c.artiste + "/" + (c.titre_son || "");
       let place = null;
       for (const j of jours) {
-        const n = (pris[j.iso] || []).length;
-        if (n >= parJour || (sons[j.iso] || new Set()).has(son)) continue;
-        for (const h of heures) {
-          if ((pris[j.iso] || []).includes(h)) continue;
-          if (j.iso === jours[0].iso && h <= heureParis) continue;
+        const pris = compte.pris[j.iso] || [];
+        if (pris.length >= parJour || (compte.sons[j.iso] || new Set()).has(son)) continue;
+        for (const h of compte.heures) {
+          if (pris.includes(minutes(h)) || (j.iso === jours[0].iso && minutes(h) <= maintenantMin)) continue;
           place = { jour: j.iso, heure: h }; break;
         }
         if (place) break;
       }
-      if (!place) { bloquees.push({ c, raison: "Plus de créneau libre sur 14 jours" }); continue; }
-      (pris[place.jour] = pris[place.jour] || []).push(place.heure);
-      (sons[place.jour] = sons[place.jour] || new Set()).add(son);
-      places.push({ c, ...place });
+      if (!place) { bloquees.push({ c, raison: `Plus de créneau libre sur 14 jours (${compte.ch.nom})` }); continue; }
+      (compte.pris[place.jour] = compte.pris[place.jour] || []).push(minutes(place.heure));
+      (compte.sons[place.jour] = compte.sons[place.jour] || new Set()).add(son);
+      compte.places.push({ c, ...place });
     }
-    return { places, bloquees, ch, heures, jours };
+    return { plans: Object.values(plans), bloquees, jours };
   }
 
   function rendrePlanning() {
-    const { places, bloquees, ch, heures, jours } = planifier();
+    const { plans, bloquees, jours } = planifier();
     const alerte = $("#alerte-planning");
-    const msgs = [];
-    if (!ch.actif || !ch.buffer_id) msgs.push("La chaîne TikTok n'est pas encore branchée à Buffer : ce planning est une prévision, rien ne part pour l'instant.");
-    if (!places.length) msgs.push("Aucune vidéo validée et publiable : valide des vidéos d'un artiste qui a donné son accord.");
-    alerte.hidden = !msgs.length; alerte.textContent = msgs.join(" ");
+    const total = plans.reduce((n, x) => n + x.places.length, 0);
+    alerte.hidden = !!total;
+    alerte.textContent = total ? "" : "Aucune vidéo validée et publiable : valide des vidéos d'un artiste qui a donné son accord.";
     const box = $("#jours"); box.replaceChildren();
-    jours.slice(0, 7).forEach(j => {
-      const carte = el("div", { class: "jour" }, el("h4", { text: fr.format(j.date) }));
-      heures.forEach(h => {
-        const p = places.find(x => x.jour === j.iso && x.heure === h);
-        if (p) {
-          const img = p.c.affiche_asset ? el("img", { src: "/_blob/" + p.c.affiche_asset, alt: "" }) : el("img", { alt: "" });
-          carte.append(el("div", { class: "creneau" }, img, el("div", {}, el("div", { class: "h", text: `${String(h).padStart(2, "0")}h00` }),
-            el("div", { class: "t", text: `${p.c.code} · ${fiche(p.c.artiste).nom}${p.c.titre_son ? " — " + p.c.titre_son : ""}` }))));
-        } else {
-          carte.append(el("div", { class: "creneau libre" }, el("div", { class: "h", text: `${String(h).padStart(2, "0")}h` }), el("div", { text: "Libre" })));
-        }
+    box.className = "comptes";
+    plans.forEach(({ ch, heures, places }) => {
+      const etatCompte = !ch.buffer_id ? ["alerte", "Pas encore branché à Buffer"]
+        : ch.actif ? ["neon", "Connecté à Buffer · publication automatique"]
+        : ["", "Connecté à Buffer · publication à la demande"];
+      const tete = el("div", { class: "compte-tete" },
+        el("h3", { text: ch.nom }),
+        el("span", { class: "tag " + etatCompte[0], text: etatCompte[1] }),
+        el("span", { class: "sous-compte", text: `${ch.par_jour || heures.length} par jour · ${heures.map(hm).join(" / ")} · ${places.length} vidéo(s) sur 14 jours` }));
+      const grille = el("div", { class: "jours" });
+      jours.slice(0, 7).forEach(j => {
+        const carte = el("div", { class: "jour" }, el("h4", { text: fr.format(j.date) }));
+        const duJour = places.filter(x => x.jour === j.iso);
+        const lignes = [...new Set([...heures.map(minutes), ...duJour.map(x => minutes(x.heure))])].sort((a, b) => a - b);
+        lignes.forEach(m => {
+          const p = duJour.find(x => minutes(x.heure) === m);
+          const h = `${String(Math.floor(m / 60)).padStart(2, "0")}h${String(m % 60).padStart(2, "0")}`;
+          if (p) {
+            const img = p.c.affiche_asset ? el("img", { src: "/_blob/" + p.c.affiche_asset, alt: "" }) : el("img", { alt: "" });
+            carte.append(el("div", { class: "creneau" + (p.propose ? " propose" : "") }, img, el("div", {},
+              el("div", { class: "h", text: h + (p.propose ? " · proposé" : p.fixe ? " · programmé" : "") }),
+              el("div", { class: "t", text: `${p.c.code} · ${fiche(p.c.artiste).nom}${p.c.titre_son ? " — " + p.c.titre_son : ""}` }))));
+          } else {
+            carte.append(el("div", { class: "creneau libre" }, el("div", { class: "h", text: h }), el("div", { text: "Libre" })));
+          }
+        });
+        grille.append(carte);
       });
-      box.append(carte);
+      box.append(el("div", { class: "compte-tiktok" }, tete, ch.note ? el("p", { class: "sous", text: ch.note }) : el("span"), grille));
     });
     const tb = $("#bloquees"); tb.replaceChildren();
     if (!bloquees.length) tb.append(el("tr", {}, el("td", { colspan: "4", text: "Aucune." })));

@@ -172,6 +172,8 @@ def ecritures(dossier: Path) -> None:
             d["legende_tiktok"] = dec["legende"]
         if dec.get("son_tiktok"):
             d["son_tiktok"] = dec["son_tiktok"]
+        if dec.get("chaine_prevue"):          # compte TikTok prévu (planning par compte dans la salle)
+            d["chaine_prevue"] = dec["chaine_prevue"]
         f = docs / f"clips__{c['id']}.json"
         ecrire(f, d)
         writes.append({"op": "set", "collection": "clips", "doc_id": c["id"], "file_path": str(f)})
@@ -181,14 +183,24 @@ def ecritures(dossier: Path) -> None:
             t = datetime.fromisoformat(d["prevu_le"])
             from zoneinfo import ZoneInfo
             p = t.astimezone(ZoneInfo(cfg.get("fuseau", "Europe/Paris")))
-            planifies[cid] = {"jour": p.date().isoformat(), "heure": p.hour}
+            planifies[cid] = {"jour": p.date().isoformat(), "heure": p.hour, "hm": p.strftime("%H:%M"),
+                              "chaine": d.get("chaine_prevue", ""), "etat": "programme"}
+        elif d.get("horaire_propose"):        # horaire proposé, pas encore programmé dans Buffer
+            from zoneinfo import ZoneInfo
+            p = datetime.fromisoformat(d["horaire_propose"]).astimezone(ZoneInfo(cfg.get("fuseau", "Europe/Paris")))
+            planifies[cid] = {"jour": p.date().isoformat(), "heure": p.hour, "hm": p.strftime("%H:%M"),
+                              "chaine": d.get("chaine_prevue", ""), "etat": "propose"}
     resume = {
         "synchro": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "artistes": [{"cle": a["cle"], "nom": a["nom"], "accord": a.get("accord") is True,
                       "accord_note": a.get("accord_note", "") if a.get("accord") is True else ""}
                      for a in cfg.get("artistes", [])],
-        "chaines": [{"nom": ch.get("nom"), "actif": bool(ch.get("actif")), "buffer_id": bool(ch.get("buffer_id")),
-                     "heures": ch.get("heures", []), "par_jour": ch.get("par_jour", 3)} for ch in cfg.get("chaines", [])],
+        # comptes TikTok : « branchée » = une clé Buffer est configurée pour le compte (jamais la clé elle-même)
+        "chaines": [{"nom": ch.get("nom"), "actif": bool(ch.get("actif")),
+                     "buffer_id": bool(ch.get("buffer_id") or ch.get("buffer_cle")),
+                     "plateforme": ch.get("plateforme", ""), "url": ch.get("url", ""), "note": ch.get("note", ""),
+                     "heures": ch.get("heures") or ["15:30", "18:30", "21:00"], "par_jour": ch.get("par_jour", 3)}
+                    for ch in cfg.get("chaines", [])],
         "banques": _banques(cfg),
         "planifies": planifies,
         "regles": REGLES,
