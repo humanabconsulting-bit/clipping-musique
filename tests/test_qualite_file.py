@@ -286,6 +286,20 @@ class Regles2512(unittest.TestCase):
         self.assertEqual(agence.buffer_fin_campagne(clips, dec, {"c": {"statut_site": "terminee",
                                                                       "derniere_verification": T.isoformat()}}, T), [])
 
+    def test_studio_refaire_et_approuver(self):
+        clips = [{"id": "a", "code": "M0108"}, {"id": "b", "code": "M0109"}, {"id": "c", "code": "M0110"}]
+        dec = {"c": {"buffer": {"x": {"post": "p"}}}}
+        cmds = [{"id": "s1", "action": "refaire", "cible": "M0108", "le": "t", "raison": "paroles trop petites"},
+                {"id": "s2", "action": "approuver", "cible": "M0109", "le": "t"},
+                {"id": "s3", "action": "refuser", "cible": "M0110", "le": "t", "raison": "non"}]
+        deja = set()
+        self.assertEqual(agence.appliquer_sans_buffer(cmds, clips, dec, deja), 2)
+        self.assertEqual(dec["a"]["statut"], "rejete")
+        self.assertEqual(agence.a_refaire(clips, dec), [{"code": "M0108", "consignes": "paroles trop petites"}])
+        self.assertEqual(dec["b"]["statut"], "approuve")
+        self.assertNotIn("s3", deja)           # vidéo programmée dans Buffer : laissée à la publication
+        self.assertEqual(agence.appliquer_sans_buffer(cmds, clips, dec, deja), 0)   # jamais deux fois
+
     def test_album_titres_prioritaires(self):
         from musique import production
         camp = {"titre": "G - LDDB", "brief": "Mettez en avant le single Ratata et Visionnaire.", "ressources": []}

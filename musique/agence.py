@@ -122,7 +122,7 @@ def appliquer_commandes(commandes: list, clips: list[dict], decisions: dict, dej
     par_code = {c["code"]: c for c in clips}
     a_annuler = []
     for cmd in commandes:
-        if cmd.get("id") in deja or cmd.get("action") not in ("refuser", "approuver", "annuler_publication"):
+        if cmd.get("id") in deja or cmd.get("action") not in ("refuser", "approuver", "annuler_publication", "refaire"):
             continue
         deja.add(cmd.get("id"))
         c = par_code.get(cmd.get("cible", ""))
@@ -134,12 +134,35 @@ def appliquer_commandes(commandes: list, clips: list[dict], decisions: dict, dej
                      maj=cmd.get("le"))
             if d.get("buffer"):
                 a_annuler.append(c["code"])
+        elif cmd["action"] == "refaire":
+            # 26/12 : refus AVEC demande de nouvelle version (Clipping Studio) → l'originale est gardée, une nouvelle
+            # version (nouveau numéro M) est montée en suivant les consignes du propriétaire.
+            d.update(statut="rejete", opposition=True, raison_texte=cmd.get("raison", ""), maj=cmd.get("le"),
+                     a_refaire={"consignes": cmd.get("raison", ""), "demande_le": cmd.get("le"), "fait": False})
+            if d.get("buffer"):
+                a_annuler.append(c["code"])
         elif cmd["action"] == "approuver" and d.get("statut") != "rejete":
             d.update(statut="approuve", approuve_par="proprietaire", approuve_le=cmd.get("le"))
         elif cmd["action"] == "annuler_publication":
             d["opposition"] = True
             a_annuler.append(c["code"])
     return a_annuler
+
+
+def appliquer_sans_buffer(commandes: list, clips: list[dict], decisions: dict, deja: set) -> int:
+    """Applique tout de suite (synchronisation) les décisions qui ne touchent pas Buffer : approuver, refuser, refaire
+    une vidéo pas encore programmée. Celles qui demandent d'annuler un post Buffer restent pour la publication."""
+    par_code = {c["code"]: c for c in clips}
+    sures = [x for x in commandes if x.get("action") in ("approuver", "refuser", "refaire")
+             and not (decisions.get((par_code.get(x.get("cible", "")) or {}).get("id", "")) or {}).get("buffer")]
+    avant = len(deja)
+    appliquer_commandes(sures, clips, decisions, deja)
+    return len(deja) - avant
+
+
+def a_refaire(clips: list[dict], decisions: dict) -> list[dict]:
+    return [{"code": c["code"], "consignes": d["a_refaire"].get("consignes", "")} for c in clips
+            if (d := decisions.get(c["id"]) or {}).get("a_refaire") and not d["a_refaire"].get("fait")]
 
 
 def charger_commandes() -> list:
@@ -1364,7 +1387,7 @@ def main(argv=None) -> int:
     from .commun import CLIPS, DATA, DECISIONS, ecrire, lire, maintenant, reglages
     p = argparse.ArgumentParser(prog="python -m musique.agence")
     p.add_argument("commande", nargs="?", default="cycle",
-                   choices=["cycle", "notification", "notifiee", "demandes", "demandes-notifiees"])
+                   choices=["cycle", "notification", "notifiee", "demandes", "demandes-notifiees", "commandes", "refaite"])
     p.add_argument("codes", nargs="?", default="")
     p.add_argument("--ecrire", action="store_true")
     p.add_argument("--discret", action="store_true", help="journal public : compteurs seulement, aucun nom")
@@ -1398,6 +1421,32 @@ def main(argv=None) -> int:
         ecrire(DATA / "agence.json", etat)
         print(f"{len(envoyees)} demande(s) notée(s) comme envoyées")
         return 0
+    if a.commande == "commandes":
+        # décisions envoyées depuis Clipping Studio (data/commandes.json) : appliquées une seule fois
+        deja = set(etat.get("commandes_appliquees", []))
+        n = appliquer_sans_buffer(charger_commandes(), clips, decisions, deja)
+        etat["commandes_appliquees"] = sorted(deja)[-2000:]
+        ecrire(DATA / "agence.json", etat)
+        ecrire(DECISIONS, decisions)
+        print(f"{n} décision(s) du Studio appliquée(s)")
+        for x in a_refaire(clips, decisions):
+            print(f"A_REFAIRE {x['code']} | {x['consignes']}")
+        return 0
+    if a.commande == "refaite":
+        # python -m musique.agence refaite M0108=M0118 : la nouvelle version est faite
+        ancien, _, nouveau = a.codes.partition("=")
+        for c in clips:
+            d = decisions.get(c["id"]) or {}
+            if c["code"] == ancien and d.get("a_refaire"):
+                d["a_refaire"].update(fait=True, nouvelle_version=nouveau, fait_le=maintenant())
+                for c2 in clips:
+                    if c2["code"] == nouveau:
+                        decisions.setdefault(c2["id"], {})["refait_depuis"] = ancien
+                ecrire(DECISIONS, decisions)
+                print(f"{ancien} : nouvelle version {nouveau} notée")
+                return 0
+        print(f"{ancien} : aucune demande de nouvelle version")
+        return 1
     if a.commande == "notifiee":
         n = noter_notifiees([x for x in a.codes.split(",") if x], clips, decisions, maintenant())
         ecrire(DECISIONS, decisions)
