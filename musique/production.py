@@ -226,7 +226,7 @@ def bilan_lancements(en_cours: dict, clips: list[dict]) -> dict:
         for piste, x in pistes.items():
             titre = x.get("titre") or v.get("titre") or piste
             faits = sorted({c["code"] for c in clips
-                            if (c.get("traite_le") or "") >= x.get("lance_le", "9")
+                            if (c.get("traite_le") or "") >= x.get("lance_le", "9") and not c.get("ecartee")
                             and c.get("artiste") == (x.get("artiste") or v.get("artiste"))
                             and norm(c.get("titre_son", "")) == norm(titre)})
             b = out.setdefault(cid, {"demande": 0, "produit": 0, "restant": 0, "codes": []})

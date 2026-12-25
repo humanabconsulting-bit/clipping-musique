@@ -68,7 +68,7 @@ def analyser(video: Path) -> dict:
     info = montage.infos_video(video)
     cap = cv2.VideoCapture(str(video))
     n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-    lum, mouv, pixels, visages = [], [], [], []
+    lum, mouv, pixels, visages, nets = [], [], [], [], []
     detecteur = None
     try:
         from .cadrage import _Detecteur
@@ -86,6 +86,12 @@ def analyser(video: Path) -> dict:
             vs = detecteur.visages(petite)
             if vs:
                 visages.append(max(vs, key=lambda v: v[2] * v[3])[0] / 640)
+        # netteté comparable d'une vidéo à l'autre : variance du laplacien, image ramenée à 480 px de côté court
+        g = cv2.cvtColor(a, cv2.COLOR_BGR2GRAY)
+        r = 480 / max(min(g.shape), 1)
+        g = cv2.resize(g, (max(int(g.shape[1] * r), 1), max(int(g.shape[0] * r), 1)),
+                       interpolation=cv2.INTER_AREA if r < 1 else cv2.INTER_CUBIC)
+        nets.append(float(cv2.Laplacian(g, cv2.CV_64F).var()))
         a = cv2.resize(a, (160, 90))
         lum.append(float(cv2.cvtColor(a, cv2.COLOR_BGR2GRAY).mean()) / 255)
         if ok2:
@@ -115,6 +121,7 @@ def analyser(video: Path) -> dict:
         # position horizontale habituelle du visage (0 = gauche, 1 = droite), pour recadrer dessus
         "centre_visage": round(float(np.median(visages)), 3) if len(visages) >= 3 else None,
         "son": info["son"],
+        "nettete": round(float(np.median(nets)), 1) if nets else None,
     }
 
 

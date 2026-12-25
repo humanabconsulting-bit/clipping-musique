@@ -71,7 +71,7 @@ def a_preparer(clips, assets, decisions):
     for c in clips:
         cid = c["id"]
         decision = decisions.get(cid) or {}
-        if cid in vus or (assets.get(cid) or {}).get("video") or c.get("remplacee_par"):
+        if cid in vus or (assets.get(cid) or {}).get("video") or c.get("remplacee_par") or c.get("ecartee"):
             continue
         if (c.get("video") or {}).get("type") != "release":
             continue
@@ -154,6 +154,8 @@ def ecritures(dossier: Path) -> None:
     for c in lire(DONNEES / "data/clips.json", []):
         if (c.get("video") or {}).get("type") == "supprime" and c["id"] not in assets:
             continue
+        if c.get("ecartee") and c["id"] not in assets:
+            continue                    # écartée par le contrôle qualité : n'entre jamais dans la salle
         if c.get("remplacee_par"):  # ancienne version : retirée de la salle
             writes.append({"op": "delete", "collection": "clips", "doc_id": c["id"]})
             continue

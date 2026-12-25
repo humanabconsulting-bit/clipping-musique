@@ -89,6 +89,14 @@ def duree_bornes(texte_duree: str | None, cfg: dict) -> tuple[float, float]:
 
 
 # ---------------------------------------------------------------- étape 1 : recherche des passages
+def regles_qualite(params: dict, cfg: dict):
+    """Paliers de qualité des extraits (réglage `qualite_lifestyle`, configurable) ; `--qualite-min` impose l'ancien
+    seuil strict pour un montage précis."""
+    if params.get("qualite_min") not in (None, ""):
+        return None
+    return cfg.get("qualite_lifestyle") or visuels.QUALITE_DEFAUT
+
+
 def bornes_duree(duree_source: float, dmin: float, dmax: float, libre: bool = False):
     """RÈGLE (25/12) : nos montages font dmin–dmax s (30–45) de son CONTINU. Source trop courte → None (on ne boucle
     ni ne ralentit jamais le son) ; seule exception : vidéo déjà montée (`libre`), gardée à sa durée d'origine."""
@@ -353,7 +361,7 @@ def _choix_base(c: dict, source: Path, segs: list, params: dict, cfg: dict, fich
             plans = _visuels_pour(dict(c, mode="son"), dict(params, visuels=params.get("visuels") or "banque"),
                                   cfg, fiche, log)
             plans = [p for p in plans if p["nom"] != source.name]
-            plans = visuels.filtrer_qualite(plans, qmin, log)
+            plans = visuels.filtrer_qualite(plans, qmin, log, regles_qualite(params, cfg))
             inserts.sort(key=lambda k: k != 0)  # l'ouverture éventuelle en premier (règle de la miniature)
             for k, x in zip(inserts, visuels.choisir_plans(plans, [segs[k] for k in inserts], c["id"],
                                                                        mots, cfg.get("themes_paroles"),
@@ -509,7 +517,7 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
                                 lire(CLIPS, []) + etat.get("prets", []))
         else:
             plans = _visuels_pour(c, params, cfg, fiche, log)
-            plans = visuels.filtrer_qualite(plans, qmin, log)
+            plans = visuels.filtrer_qualite(plans, qmin, log, regles_qualite(params, cfg))
             deja = variantes.ouvertures(variantes.meme_son(lire(CLIPS, []) + etat.get("prets", []), c["artiste"],
                                                            c.get("titre_son", ""), c["code"]))
             choix = visuels.choisir_plans(plans, segs, c["id"], mots, cfg.get("themes_paroles"),
@@ -579,6 +587,13 @@ def etape_montage() -> None:
                      taille_mo=round(fini.stat().st_size / 1e6, 2), format="1080x1920")
             # vidéos vraiment différentes (étape 2, 23/12) : empreinte + comparaison avec le même son
             c.update(variantes.controler(fini, c["duree"], c, lire(CLIPS, []) + etat["prets"], log))
+            c["duree_libre"] = bool(params.get("duree_libre"))
+            qc = controles.avant_salle(c, cfg)
+            c["controle_qualite"] = qc
+            if not qc["ok"]:
+                # ÉCARTÉE : gardée (numéro jamais réutilisé) mais jamais montrée ni programmée ; une autre sera relancée
+                c["ecartee"] = True
+                log(f"   ✘ écartée par le contrôle qualité : {' ; '.join(qc['motifs'])}", "alerte")
             etat["prets"].append(c)
             log(f"   ✔ prêt : {fini.name} ({c['taille_mo']} Mo) — légende : {c['legende']}")
         except Exception as e:

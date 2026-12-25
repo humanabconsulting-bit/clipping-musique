@@ -49,9 +49,9 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: musique-donnees
-  cancel-in-progress: false
+# 25/12 : PAS de file commune avec les tâches planifiées — GitHub n'y garde qu'UN passage en attente et annulait
+# les montages. Les montages tournent en parallèle : chaque passage réserve ses numéros (étape 1 bis) et la
+# sauvegarde se rejoue sur les données à jour (étape 4).
 
 env:
   DEPOT_DONNEES: humanabconsulting-bit/clipping-musique-donnees
@@ -92,6 +92,13 @@ jobs:
           python -m musique.run recherche --mode "$I_MODE" --source "$I_SOURCE" --artiste "$I_ARTISTE" \
             --titre "$I_TITRE" --nb "$I_NB" --duree "$I_DUREE" --texte "$I_TEXTE" ${VIS:+--visuels "$VIS"} \
             $( [ "$MODE_DEMO" = "true" ] && echo --demo )
+
+      - name: "🔢 1 bis. Réservation des numéros (montages en parallèle)"
+        if: steps.controle.outputs.monter == 'oui' && !inputs.demo
+        run: |
+          git -C donnees config user.name "clipping-musique-bot"
+          git -C donnees config user.email "clipping-musique-bot@users.noreply.github.com"
+          python -m musique.controle_montage reserver
 
       - name: "🎬 2. Montage vertical + texte"
         if: steps.controle.outputs.monter == 'oui'

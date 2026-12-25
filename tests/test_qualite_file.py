@@ -1,0 +1,153 @@
+"""25/12 : contrôle qualité avant la salle, paliers de qualité lifestyle, file GitHub sans annulation."""
+import json
+import subprocess
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+
+from musique import agence, controle_montage, controles, visuels
+
+T = datetime(2026, 12, 25, 12, tzinfo=timezone.utc)
+
+
+class AvantSalle(unittest.TestCase):
+    def test_conforme(self):
+        self.assertTrue(controles.avant_salle({"duree": 38, "format": "1080x1920"})["ok"])
+
+    def test_trop_court_et_doublons(self):
+        r = controles.avant_salle({"duree": 22, "format": "1080x1920", "meme_debut": "M0101",
+                                   "quasi_doublon": "M0103", "ressemblance": 1.0})
+        self.assertFalse(r["ok"])
+        self.assertEqual(len(r["motifs"]), 3)
+
+    def test_base_sans_extrait(self):
+        c = {"duree": 35, "mode": "base", "plans": [{"origine": "base"}, {"origine": "base"}]}
+        self.assertIn("aucun extrait ajouté (vidéo de base seule)", controles.avant_salle(c)["motifs"])
+        c["plans"].append({"origine": "banque"})
+        self.assertTrue(controles.avant_salle(c)["ok"])
+
+    def test_duree_libre(self):
+        self.assertTrue(controles.avant_salle({"duree": 16, "duree_libre": True})["ok"])
+
+    def test_ecartee_non_comptee_et_non_programmee(self):
+        self.assertEqual(agence.etat_clip({"id": "M1", "ecartee": True}, {}), "refusee")
+
+
+class Paliers(unittest.TestCase):
+    def test_paliers(self):
+        r = visuels.QUALITE_DEFAUT
+        self.assertEqual(visuels.palier({"largeur": 2160, "hauteur": 3840}, r), "hd")
+        self.assertEqual(visuels.palier({"largeur": 720, "hauteur": 1280}, r), "normal")
+        self.assertEqual(visuels.palier({"largeur": 576, "hauteur": 1024, "nettete": 60}, r), "reduit")
+        self.assertEqual(visuels.palier({"largeur": 576, "hauteur": 1024, "nettete": 3}, r), "refuse")
+        self.assertEqual(visuels.palier({"nom": "a", "largeur": 360, "hauteur": 640}, r), "refuse")
+        self.assertEqual(visuels.palier({"nom": "a", "largeur": 360, "hauteur": 640}, dict(r, manuels=["a"])), "manuel")
+
+    def test_seuil_configurable(self):
+        plans = [{"nom": "a", "largeur": 576, "hauteur": 1024, "nettete": 50},
+                 {"nom": "b", "largeur": 1080, "hauteur": 1920}]
+        bons = visuels.filtrer_qualite(plans, 720, lambda *a: None, {"hd_px": 720, "min_px": 720})
+        self.assertEqual([p["nom"] for p in bons], ["b"])
+        bons = visuels.filtrer_qualite(plans, 720, lambda *a: None, visuels.QUALITE_DEFAUT)
+        self.assertEqual(len(bons), 2)
+
+    def test_ancien_seuil_strict(self):
+        plans = [{"nom": "a", "largeur": 576, "hauteur": 1024}, {"nom": "b", "largeur": 1080, "hauteur": 1920}]
+        self.assertEqual(len(visuels.filtrer_qualite(plans, 720, lambda *a: None)), 1)
+
+
+class Interrompus(unittest.TestCase):
+    def test_annule_relance(self):
+        actifs = {"c1": {"lance_le": "2026-12-25T10:00:00+00:00", "nb": 3, "run_id": 5, "artiste": "a", "titre": "t"},
+                  "c2": {"lance_le": "2026-12-25T10:00:00+00:00", "nb": 3, "run_id": 6, "artiste": "a", "titre": "u"}}
+        st = {5: ("completed", "cancelled"), 6: ("in_progress", "")}
+        out = agence.interrompus(actifs, lambda r: st[r], [])
+        self.assertEqual(out, ["c1:cancelled"])
+        self.assertEqual(list(actifs), ["c2"])
+
+    def test_succes_incomplet(self):
+        actifs = {"c1": {"lance_le": "2026-12-25T10:00:00+00:00", "nb": 3, "run_id": 5, "artiste": "a", "titre": "t"}}
+        clips = [{"code": f"M{i}", "artiste": "a", "titre_son": "t", "traite_le": "2026-12-25T11:00:00+00:00"}
+                 for i in range(3)]
+        clips[2]["ecartee"] = True
+        out = agence.interrompus(actifs, lambda r: ("completed", "success"), clips)
+        self.assertEqual(out, ["c1:success (incomplet)"])
+
+    def test_succes_complet_garde(self):
+        actifs = {"c1": {"lance_le": "2026-12-25T10:00:00+00:00", "nb": 1, "run_id": 5, "artiste": "a", "titre": "t"}}
+        clips = [{"code": "M1", "artiste": "a", "titre_son": "t", "traite_le": "2026-12-25T11:00:00+00:00"}]
+        self.assertEqual(agence.interrompus(actifs, lambda r: ("completed", "success"), clips), [])
+        self.assertIn("c1", actifs)
+
+    def test_github_injoignable(self):
+        actifs = {"c1": {"lance_le": "x", "nb": 1, "run_id": 5}}
+        def boom(r):
+            raise OSError
+        self.assertEqual(agence.interrompus(actifs, boom, []), [])
+
+
+class Reservation(unittest.TestCase):
+    def test_deux_montages_jamais_le_meme_numero(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            distant = d / "distant.git"
+            subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(distant)], check=True)
+            src = d / "src"
+            subprocess.run(["git", "clone", "-q", str(distant), str(src)], check=True, capture_output=True)
+            (src / "data").mkdir()
+            (src / "data/clips.json").write_text(json.dumps([{"code": "M0100"}]))
+            for a in (["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "i"],
+                      ["push", "-q", "origin", "HEAD:main"]):
+                subprocess.run(["git", "-C", str(src), *a], check=True, capture_output=True)
+            codes = []
+            for n in ("A", "B"):
+                dep = d / n
+                subprocess.run(["git", "clone", "-q", str(distant), str(dep)], check=True, capture_output=True)
+                for k, v in (("user.name", "t"), ("user.email", "t@t")):
+                    subprocess.run(["git", "-C", str(dep), "config", k, v], check=True)
+                etat = d / f"etat{n}.json"
+                etat.write_text(json.dumps({"candidats": [{"id": "M0101", "code": "M0101"},
+                                                          {"id": "M0102", "code": "M0102"}]}))
+                codes += controle_montage.reserver({"DONNEES": str(dep), "ETAT_MONTAGE": str(etat),
+                                                    "GITHUB_RUN_ID": n}, T)
+            self.assertEqual(codes, ["M0101", "M0102", "M0103", "M0104"])
+            self.assertEqual([c["code"] for c in json.loads((d / "etatB.json").read_text())["candidats"]],
+                             ["M0103", "M0104"])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class Tracklist(unittest.TestCase):
+    def test_reessaie_puis_garde_la_liste(self):
+        appels = []
+        def src(a, p):
+            appels.append(1)
+            if len(appels) < 3:
+                raise OSError("injoignable")
+            return ["A", "B"]
+        mem = {}
+        t = agence.TracklistFiable(src, mem, T, pause=lambda s: None)
+        t.cid = "c"
+        self.assertEqual(t("x", "y"), ["A", "B"])
+        self.assertEqual(len(appels), 3)
+        t2 = agence.TracklistFiable(lambda a, p: (_ for _ in ()).throw(OSError("panne")), mem, T, pause=lambda s: None)
+        t2.cid = "c"
+        self.assertEqual(t2("x", "y"), ["A", "B"])        # dernière liste connue
+        self.assertFalse(t2.attendre("c"))
+
+    def test_pas_de_demande_avant_trois_passages(self):
+        mem = {}
+        def panne(a, p):
+            raise OSError("panne")
+        from datetime import timedelta
+        for k in range(3):
+            t = agence.TracklistFiable(panne, mem, T + timedelta(hours=3 * k), pause=lambda s: None)
+            t.cid = "c"
+            with self.assertRaises(LookupError):
+                t("x", "y")
+            t("x", "y") if False else None
+            self.assertEqual(t.attendre("c"), k < 2)
+        self.assertEqual(mem["c"]["echecs"], 3)

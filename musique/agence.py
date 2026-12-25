@@ -297,8 +297,8 @@ def clips_campagne(clips: list[dict], cle: str, titre: str) -> list[dict]:
 
 def etat_clip(c: dict, decisions: dict) -> str:
     d = decisions.get(c["id"], {})
-    if d.get("statut") == "rejete" or d.get("opposition"):
-        return "refusee"
+    if d.get("statut") == "rejete" or d.get("opposition") or c.get("ecartee"):
+        return "refusee"                        # écartée par le contrôle qualité : ne compte pas, on en refait une
     if d.get("buffer") or d.get("statut") == "publie":
         return "publiee"
     if d.get("statut") == "manuel":            # postée à la main par le propriétaire
@@ -395,10 +395,46 @@ def videos_campagne(medias: dict, cid: str, cle: str, exclues=()) -> list[str]:
     return sorted(set(out))
 
 
-def noter_lancement(actifs, job, instant):
+FINS_RATEES = {"cancelled", "failure", "timed_out", "startup_failure"}
+
+
+def interrompus(actifs: dict, statut_run, clips: list[dict] | None = None) -> list[str]:
+    """Montages lancés dont le passage GitHub s'est arrêté (annulé, en échec) ou terminé avec moins de vidéos
+    conformes que demandé : retirés des « en cours » pour que les variantes MANQUANTES soient relancées tout de suite
+    (les vidéos déjà faites sont comptées : pas de doublon). `statut_run(run_id)` → (status, conclusion)."""
+    out = []
+    for cid, v in list(actifs.items()):
+        pistes = v.get("pistes")
+        for piste, x in list((pistes or {"": v}).items()):
+            rid = x.get("run_id")
+            if not rid:
+                continue
+            try:
+                status, conclusion = statut_run(rid)
+            except Exception:  # noqa: BLE001 — GitHub injoignable : on garde l'ancien délai (3 h)
+                continue
+            if status != "completed":
+                continue
+            seul = {cid: {**v, "pistes": {piste: x}} if pistes else v}
+            court = conclusion == "success" and production.bilan_lancements(seul, clips or []).get(cid, {}).get("restant", 0) > 0
+            if conclusion in FINS_RATEES or court:
+                if pistes:
+                    pistes.pop(piste)
+                    v["nb"] = sum(int(y.get("nb") or 0) for y in pistes.values())
+                    if not pistes:
+                        actifs.pop(cid)
+                else:
+                    actifs.pop(cid)
+                out.append(f"{cid}{'/' + piste if piste else ''}:{conclusion}{' (incomplet)' if court else ''}")
+    return out
+
+
+def noter_lancement(actifs, job, instant, run_id=None):
     cid = job["campagne"]
     entree = {"lance_le": instant.isoformat(timespec="seconds"), "nb": job["nb"],
               "artiste": job.get("artiste", ""), "titre": job.get("titre", "")}
+    if run_id:
+        entree["run_id"] = run_id
     if job.get("projet"):
         pistes = actifs.get(cid, {}).get("pistes", {}).copy()
         pistes[strategie.norm(job["titre"])] = entree.copy()
@@ -419,6 +455,46 @@ def montages_actifs(etat, instant):
         if pistes:
             actifs[cid] = {**v, "pistes": pistes, "nb": sum(x["nb"] for x in pistes.values())}
     return actifs
+
+
+class TracklistFiable:
+    """Tracklist officielle d'un album avec RÉESSAIS (25/12) : plusieurs essais espacés à chaque passage, la dernière
+    liste trouvée est gardée et resservie si le site est momentanément injoignable, et tant qu'elle n'a jamais été
+    obtenue on ne demande AUCUN fichier au propriétaire avant `passages_avant_demande` passages en échec."""
+
+    def __init__(self, source, memoire: dict, instant: datetime, essais: int = 3, pause=None,
+                 passages_avant_demande: int = 3):
+        import time
+        self.source, self.memoire, self.instant = source, memoire, instant.isoformat(timespec="seconds")
+        self.essais, self.pause = essais, pause if pause is not None else time.sleep
+        self.seuil, self.cid = passages_avant_demande, None
+
+    def __call__(self, artistes: str, projet: str) -> list[str]:
+        m = self.memoire.setdefault(self.cid or f"{artistes}|{projet}", {"echecs": 0})
+        erreur = None
+        for k in range(self.essais):
+            try:
+                titres = self.source(artistes, projet)
+                if titres:
+                    m.update(titres=titres, le=self.instant, echecs=0, erreur=None)
+                    return titres
+                erreur = "liste vide"
+            except Exception as e:  # noqa: BLE001
+                erreur = str(e)[:200]
+            if k + 1 < self.essais:
+                self.pause(10 * (k + 1))
+        if m.get("passage") != self.instant:          # un échec compté par passage, pas par appel
+            m["echecs"] = m.get("echecs", 0) + 1
+            m["passage"] = self.instant
+        m["erreur"] = erreur
+        if m.get("titres"):
+            return m["titres"]                        # dernière liste connue
+        raise LookupError(erreur or "tracklist indisponible")
+
+    def attendre(self, cid: str) -> bool:
+        """True tant qu'il faut réessayer plus tard au lieu de demander des fichiers."""
+        m = self.memoire.get(cid) or {}
+        return not m.get("titres") and 0 < m.get("echecs", 0) < self.seuil
 
 
 def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en_cours: dict, a: dict,
@@ -450,6 +526,8 @@ def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en
                 return (audio_campagne(medias or {}, cid, artiste, morceau, banque_sons)
                         or trouver_son(banque_sons, artiste, morceau)
                         or video_de_campagne(medias or {}, cid, artiste, morceau, assets))
+            if isinstance(tracklist, TracklistFiable):
+                tracklist.cid = cid
             pl = strategie.plan(c, cle, sons, banque or {}, faits, date.today(), source_album,
                                 stats=(stats_titres or {}).get(cle), tracklist=tracklist, resoudre=resoudre)
             ev["morceaux"] = [m["titre"] for m in pl["morceaux"]]
@@ -606,7 +684,7 @@ def a_presenter(clips: list[dict], decisions: dict, cfg: dict) -> list[dict]:
         d = decisions.get(c["id"], {})
         if d.get("statut") in ("approuve", "rejete", "publie") or d.get("notifie_le") or d.get("opposition"):
             continue
-        if (c.get("video") or {}).get("type") != "release":
+        if (c.get("video") or {}).get("type") != "release" or c.get("ecartee"):
             continue
         out.append(c)
     return out
@@ -711,7 +789,7 @@ def limite_participations(a: dict, cfg: dict, campagnes: dict, evals: dict, clip
 def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: dict, sons: list[str],
           maintenant_utc: datetime, *, ecrire: bool = False, lancer_montage=None, stats=None, reg=None,
           chercher=None, assets=None, banque=None, dossiers=None, ident=None, stats_titres=None,
-          tracklist=None, resoudre=None) -> dict:
+          tracklist=None, resoudre=None, statut_run=None) -> dict:
     """Un passage. Avec ecrire=False : calcule seulement (simulation). Retourne un résumé ; met à jour `etat`,
     `campagnes` (participations autorisées) et `decisions` seulement si ecrire=True et l'agence est active."""
     a = regl(cfg)
@@ -764,6 +842,12 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
                 c["statut"] = "EN_ATTENTE_PARTICIPATION"
     # production
     en_cours = montages_actifs(etat.get("en_cours") or {}, maintenant_utc)
+    if statut_run is not None:                 # montage annulé / en échec / incomplet : repris tout de suite
+        res["interrompus"] = interrompus(en_cours, statut_run, clips)
+    if tracklist is not None and not isinstance(tracklist, TracklistFiable):
+        tracklist = TracklistFiable(tracklist, etat.setdefault("tracklists", {}), maintenant_utc,
+                                    pause=None if ecrire else (lambda s: None),
+                                    passages_avant_demande=int(a.get("passages_avant_demande_tracklist", 3)))
     jobs = besoins(evals, campagnes, clips, decisions, en_cours, a, sons, banque, stats_titres, medias=reg, assets=assets,
                    tracklist=tracklist, resoudre=resoudre)
     res["montages"] = jobs
@@ -795,8 +879,8 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
     if actif and vrai(a["production_auto"]) and not vrai(a["pause"]) and lancer_montage:
         for j in jobs:
             try:
-                lancer_montage(j)
-                noter_lancement(en_cours, j, maintenant_utc)
+                rid = lancer_montage(j)
+                noter_lancement(en_cours, j, maintenant_utc, rid if isinstance(rid, int) else None)
             except Exception as e:  # noqa: BLE001 — un montage raté n'empêche pas les autres
                 res["erreurs"].append(f"montage {j['campagne']} : {type(e).__name__}")
     # rattacher les vidéos à leur campagne et leur choisir un compte
@@ -829,6 +913,9 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
         rec = ev.get("recuperation") or {}
         if rec.get("statut") == "TROUVE":
             continue                          # la recherche automatique a trouvé : rien à demander
+        if isinstance(tracklist, TracklistFiable) and tracklist.attendre(cid):
+            ev["tracklist_en_attente"] = (etat.get("tracklists") or {}).get(cid, {}).get("echecs")
+            continue                          # tracklist momentanément indisponible : on réessaiera, rien à demander
         d = production.demande_ressources({**campagnes[cid], "id": cid}, ev["artiste"], invs,
                                           liens=liens_campagne(campagnes[cid]), identite=rec.get("identite"))
         if d:
@@ -847,14 +934,42 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
     return res
 
 
-def lancer_montage_cloud(job: dict) -> None:
-    """Workflow « Clips musique » (dépôt public : minutes gratuites). Le journal public ne montre que le nom du son."""
+def _gh_env():
+    return os.environ | ({"GH_TOKEN": os.environ["GH_TOKEN_ACTIONS"]} if os.environ.get("GH_TOKEN_ACTIONS") else {})
+
+
+def statut_run_cloud(run_id: int) -> tuple[str, str]:
+    r = subprocess.run(["gh", "api", f"repos/humanabconsulting-bit/clipping-musique/actions/runs/{run_id}",
+                        "--jq", '[.status, (.conclusion // "")] | @tsv'], capture_output=True, text=True,
+                       timeout=60, check=True, env=_gh_env())
+    status, _, conclusion = r.stdout.strip().partition("\t")
+    return status, conclusion
+
+
+def lancer_montage_cloud(job: dict) -> int | None:
+    """Workflow « Clips musique » (dépôt public : minutes gratuites). Le journal public ne montre que le nom du son.
+    Rend le numéro du passage GitHub lancé, pour repérer ensuite une annulation ou un échec."""
+    import time
+    avant = datetime.now(timezone.utc) - timedelta(seconds=5)
     subprocess.run(["gh", "workflow", "run", "musique.yml", "-R", "humanabconsulting-bit/clipping-musique",
                     "--ref", "main", "-f", f"mode={job.get('mode', 'son')}", "-f", f"source={job['source']}", "-f", f"artiste={job['artiste']}",
                     "-f", f"titre={job['titre']}", "-f", f"nb_clips={job['nb']}", "-f", "visuels=banque",
                     "-f", f"duree={job.get('duree') or '30-45'}",
                     "-f", f"options={job['options']}"], check=True, capture_output=True, timeout=120,
-                   env=os.environ | ({"GH_TOKEN": os.environ["GH_TOKEN_ACTIONS"]} if os.environ.get("GH_TOKEN_ACTIONS") else {}))
+                   env=_gh_env())
+    for _ in range(6):                        # le passage apparaît quelques secondes après le lancement
+        time.sleep(5)
+        r = subprocess.run(["gh", "api", "repos/humanabconsulting-bit/clipping-musique/actions/workflows/musique.yml/runs"
+                            "?event=workflow_dispatch&per_page=5", "--jq", ".workflow_runs[] | [.id, .created_at] | @tsv"],
+                           capture_output=True, text=True, timeout=60, env=_gh_env())
+        pris = {}
+        for ligne in r.stdout.split("\n"):
+            rid, _, cree = ligne.partition("\t")
+            if rid and cree and datetime.fromisoformat(cree.replace("Z", "+00:00")) >= avant:
+                pris[int(rid)] = cree
+        if pris:
+            return max(pris)          # lancements faits un par un : le plus récent est le nôtre
+    return None
 
 
 def releases_assets() -> dict[str, list[str]]:
@@ -965,7 +1080,7 @@ def main(argv=None) -> int:
                 lancer_montage=lancer_montage_cloud, reg=reg, chercher=sources.chercher, assets=assets,
                 banque=lire(DATA / "banque.json", {}), ident=recuperation.identite,
                 stats_titres=perf.get("stats_titres"), tracklist=recuperation.tracklist_deezer,
-                resoudre=recuperation.resoudre_titre)
+                resoudre=recuperation.resoudre_titre, statut_run=statut_run_cloud)
     print(("ÉCRITURE" if a.ecrire and vrai(regl(cfg)["actif"]) else "SIMULATION (rien écrit, rien lancé)"))
     if a.discret:
         print({k: len(v) for k, v in res.items() if isinstance(v, (list, dict)) and k != "evaluations"})

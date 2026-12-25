@@ -88,7 +88,7 @@ def rendre_segment(source: Path, depart: float, nb_images: int, sortie: Path, zo
     apres = ",unsharp=5:5:0.7:5:5:0.0" if petite else ""
     fill = (f"{avant}scale={largeur}:{hauteur}:force_original_aspect_ratio=increase:flags=lanczos,"
             f"crop={largeur}:{hauteur}:'{x}':'(ih-{hauteur})/2'{apres},setsar=1,fps={IPS}")
-    if zoom:
+    if zoom and not petite:                     # pas de zoom sur une source en définition réduite
         z = f"1+0.06*on/{max(nb_images, 1)}" if sens > 0 else f"1.06-0.06*on/{max(nb_images, 1)}"
         fill += (f",zoompan=z='{z}':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={largeur}x{hauteur}:fps={IPS}")
     # -stream_loop : si le plan est trop court, il reboucle au lieu de figer

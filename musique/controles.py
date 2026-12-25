@@ -57,3 +57,34 @@ def publiable(c: dict, fiche: dict, decision: dict) -> list[str]:
     if c.get("visuels_autorises") is False:
         pb.append("visuels non autorisés")
     return pb
+
+
+# ------------------------------------------------------------------ contrôle qualité AVANT la salle (25/12)
+def avant_salle(c: dict, cfg: dict | None = None) -> dict:
+    """Une vidéo n'entre dans la salle que si TOUT est bon : durée 30–45 s (sauf vidéo déjà montée), format
+    1080×1920, 1re image et ensemble différents des vidéos du même son, extraits présents quand le mode en
+    prévoit, aucune nudité, contraintes du brief respectées. Sinon elle est ÉCARTÉE (jamais montrée, jamais
+    programmée) et le chef d'agence en relance une autre."""
+    cfg = cfg or {}
+    q = cfg.get("controle_salle") or {}
+    dmin, dmax = q.get("duree_min", 30), q.get("duree_max", 45)
+    motifs = []
+    d = float(c.get("duree") or 0)
+    if not c.get("duree_libre") and not (dmin - 1 <= d <= dmax + 1):
+        motifs.append(f"durée {d:.0f} s hors {dmin}–{dmax} s")
+    if c.get("format") and c["format"] != "1080x1920":
+        motifs.append(f"format {c['format']} (1080x1920 exigé)")
+    if c.get("meme_debut"):
+        motifs.append(f"1re image presque identique à {c['meme_debut']}")
+    if c.get("quasi_doublon"):
+        motifs.append(f"trop proche de {c['quasi_doublon']} ({int((c.get('ressemblance') or 0) * 100)} %)")
+    plans = c.get("plans") or []
+    if c.get("mode") == "base" and plans and not any(p.get("origine") != "base" for p in plans) \
+            and q.get("extraits_obligatoires_base", True):
+        motifs.append("aucun extrait ajouté (vidéo de base seule)")
+    if c.get("nudite"):
+        motifs.append("nudité certaine")
+    for interdit in c.get("contraintes_brief") or []:
+        if interdit == "texte" and c.get("texte") not in ("aucun", None):
+            motifs.append("le brief interdit le texte sur la vidéo")
+    return {"ok": not motifs, "motifs": motifs}

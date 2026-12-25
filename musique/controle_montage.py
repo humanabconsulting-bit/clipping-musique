@@ -36,14 +36,59 @@ def doublon(data, empreinte, maintenant):
             c = clips.get(code, {})
             d = decisions.get(c.get("id")) or {}
             if (not c or c.get("remplacee_par") or (c.get("video") or {}).get("type") != "release"
-                    or d.get("opposition") or d.get("statut") == "rejete"):
+                    or d.get("opposition") or d.get("statut") == "rejete" or c.get("ecartee")):
                 break
         else:
             return True
     return False
 
 
+def reserver(env, maintenant, git=None, essais=5):
+    """Montages en PARALLÈLE (25/12) : chaque passage réserve ses numéros M0xxx dans le dépôt de données (commit
+    poussé, rejeté si un autre passage a poussé avant → on recommence). Deux montages ne prennent jamais le même
+    numéro, sans file d'attente GitHub qui annule les montages en attente."""
+    import subprocess
+    import time
+    racine = Path(env["DONNEES"])
+    etat_f = Path(env.get("ETAT_MONTAGE") or Path(__file__).resolve().parent.parent / "travail" / "etat.json")
+    etat = lire(etat_f, {})
+    if not etat.get("candidats") or etat.get("demo"):
+        return []
+    run = lambda *a: subprocess.run(["git", "-C", str(racine), *a], check=True, capture_output=True)  # noqa: E731
+    git = git or run
+    for i in range(essais):
+        git("fetch", "-q", "origin", "main")
+        git("reset", "-q", "--hard", "origin/main")
+        data = racine / "data"
+        resa_f = data / "reservations_codes.json"
+        resas = [r for r in lire(resa_f, []) if maintenant - datetime.fromisoformat(r["le"]) < timedelta(hours=24)]
+        pris = {c.get("code") for c in lire(data / "clips.json", [])} | {x for r in resas for x in r["codes"]}
+        numero = max([int(str(x)[1:]) for x in pris if x and str(x)[1:].isdigit()] + [0])
+        codes = []
+        for c in etat["candidats"]:
+            if c["code"] in pris or c["code"] in codes:
+                numero += 1
+                c["code"] = c["id"] = f"M{numero:04d}"
+            numero = max(numero, int(c["code"][1:]))
+            codes.append(c["code"])
+        resas.append({"run": env.get("GITHUB_RUN_ID", ""), "codes": codes, "le": maintenant.isoformat(timespec="seconds")})
+        resa_f.write_text(json.dumps(resas, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        git("add", "data/reservations_codes.json")
+        git("commit", "-q", "-m", f"Montage {env.get('GITHUB_RUN_ID', '')} : numéros réservés {', '.join(codes)}")
+        try:
+            git("push", "-q", "origin", "HEAD:main")
+        except subprocess.CalledProcessError:
+            time.sleep(3 * (i + 1))
+            continue
+        etat_f.write_text(json.dumps(etat, ensure_ascii=False, indent=2), encoding="utf-8")
+        return codes
+    raise RuntimeError("numéros non réservés (dépôt de données occupé)")
+
+
 def executer(action, env, maintenant):
+    if action == "reserver":
+        print("Numéros réservés :", ", ".join(reserver(env, maintenant)) or "—")
+        return
     data = Path(env["DONNEES"]) / "data"
     empreinte = cle(env)
     if action == "verifier":

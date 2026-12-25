@@ -65,7 +65,8 @@ def planifier(cfg: dict, clips: list[dict], decisions: dict, maintenant_utc: dat
                     and not decisions.get(c["id"], {}).get("prevu_le")
                     and decisions.get(c["id"], {}).get("chaine_prevue") in (None, "", ch["nom"])
                     and decisions.get(c["id"], {}).get("campagne") not in ag["campagnes_en_pause"]
-                    and (c.get("video") or {}).get("type") == "release"]
+                    and (c.get("video") or {}).get("type") == "release"
+                    and not c.get("ecartee")]          # écartée par le contrôle qualité : jamais programmée
         a_placer.sort(key=lambda c: (-(c.get("score") or 0)))
         for c in a_placer:
             fiche = artiste(cfg, c["artiste"])

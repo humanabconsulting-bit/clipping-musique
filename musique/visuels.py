@@ -164,18 +164,47 @@ def plans_clip(chemin: Path) -> list[dict]:
     return [dict(fiche, nom=chemin.name, chemin=str(chemin), origine="clip_artiste")]
 
 
-def filtrer_qualite(plans: list[dict], minimum: int, log=print) -> list[dict]:
-    """Écarte les vidéos trop petites (côté court < minimum px, ex. 720). « De bonnes vidéos ou rien. »"""
-    if not minimum:
+QUALITE_DEFAUT = {"hd_px": 720, "min_px": 480, "nettete_min": 8.0, "manuels": []}
+
+
+def palier(p: dict, regles: dict | None = None) -> str:
+    """« hd » (≥ 1080 ou 4K), « normal » (720), « reduit » (480–719, si l'image est exploitable), « manuel » (sous
+    480 : seulement si le propriétaire l'a validée à la main), « refuse »."""
+    r = {**QUALITE_DEFAUT, **(regles or {})}
+    cote = min(p.get("largeur", 0), p.get("hauteur", 0))
+    if p.get("origine") == "demo" or cote >= 1080:
+        return "hd"
+    if cote >= r["hd_px"]:
+        return "normal"
+    net = p.get("nettete")
+    if cote >= r["min_px"]:
+        return "reduit" if net is None or net >= r["nettete_min"] else "refuse"
+    return "manuel" if p.get("nom") in (r.get("manuels") or []) else "refuse"
+
+
+def filtrer_qualite(plans: list[dict], minimum: int, log=print, regles: dict | None = None) -> list[dict]:
+    """Qualité des extraits. Avec `regles` (réglage `qualite_lifestyle`, 25/12) : on ne rejette plus une vidéo pour
+    sa seule résolution — 4K/1080p en priorité, 720p normal, 480–719p si l'image est nette (variance du laplacien),
+    sous 480p seulement après validation manuelle. Sans `regles` : ancien seuil strict (`minimum` px)."""
+    if regles is not None:
+        for p in plans:
+            p["palier"] = palier(p, regles)
+        bons = [p for p in plans if p["palier"] != "refuse"]
+        reduits = sum(1 for p in bons if p["palier"] in ("reduit", "manuel"))
+        if reduits:
+            log(f"   {reduits} vidéo(s) en définition réduite acceptée(s) (images nettes) : extraits courts, "
+                "débruitage et netteté appliqués", "info")
+    elif not minimum:
         return plans
-    bons = [p for p in plans if min(p.get("largeur", 0), p.get("hauteur", 0)) >= minimum or p.get("origine") == "demo"]
+    else:
+        bons = [p for p in plans if min(p.get("largeur", 0), p.get("hauteur", 0)) >= minimum or p.get("origine") == "demo"]
     ecartes = [p["nom"] for p in plans if p not in bons]
     if ecartes:
-        log(f"   {len(ecartes)} vidéo(s) écartée(s) car en trop basse qualité (< {minimum}p) : "
+        log(f"   {len(ecartes)} vidéo(s) écartée(s) car en trop basse qualité : "
             + ", ".join(ecartes[:6]) + ("…" if len(ecartes) > 6 else ""), "alerte")
     if not bons:
-        raise VisuelsRefuses(f"aucune vidéo en qualité suffisante ({minimum}p minimum) : envoie des vidéos en HD "
-                             "(fichiers d'origine par WeTransfer, pas par WhatsApp), ou baisse le réglage qualite_min_px")
+        raise VisuelsRefuses("aucune vidéo en qualité suffisante : envoie des vidéos en HD "
+                             "(fichiers d'origine par WeTransfer, pas par WhatsApp)")
     return bons
 
 
@@ -242,6 +271,10 @@ def _placer(plans, coupes, graine, paroles, themes, recents, ouvertures_interdit
 
         def note(p):
             s = 1 - abs(p.get("mouvement", 0.5) - energie)
+            # 4K / 1080p d'abord ; une vidéo en définition réduite sert de préférence aux extraits COURTS
+            s += {"hd": 0.6, "normal": 0.3}.get(p.get("palier"), 0.0)
+            if p.get("palier") in ("reduit", "manuel") and d > 2.0:
+                s -= 0.5
             if ref is not None:
                 s += 0.6 * bq.proximite_couleurs(ref, p)
             # DIVERSITÉ (demande du 09/12) : une vidéo différente à chaque extrait tant qu'il en reste,
