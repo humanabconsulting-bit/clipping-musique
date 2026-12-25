@@ -118,6 +118,20 @@ if __name__ == "__main__":
                         dailyPostingLimits(input: $input) { channelId isAtLimit limit scheduled sent } }""",
                         {"input": {"channelIds": ids}})["dailyPostingLimits"]:
                     print(f"LIMITE {date or 'aujourdhui'} {l}")
+    if sys.argv[1:] == ["connexion"]:
+        # 25/12 : contrôle des comptes SANS afficher d'identifiant (journal public) : service, nom, empreinte courte
+        import hashlib
+        for o in organisations():
+            for c in canaux(o["id"]):
+                etat = ""
+                try:
+                    r = gql("""query D($input: ChannelInput!) { channel(input: $input) { isDisconnected isLocked } }""",
+                            {"input": {"id": c["id"]}})["channel"]
+                    etat = ("DÉCONNECTÉ" if r.get("isDisconnected") else "connecté") + (" (verrouillé)" if r.get("isLocked") else "")
+                except Exception:  # noqa: BLE001 — champ absent de l'API : on n'affiche que la présence
+                    etat = "présent"
+                print(f"COMPTE {CLE[len('BUFFER_API_KEY_'):]} : {c['service']} {c['name']} — {etat} — "
+                      f"empreinte {hashlib.sha256(c['id'].encode()).hexdigest()[:8]}")
     if sys.argv[1:] == ["canaux"]:
         for o in organisations():
             print(f"ORGANISATION {o['name']} — id {o['id']}")

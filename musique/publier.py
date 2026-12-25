@@ -43,6 +43,15 @@ def _minutes(h) -> int:
     return int(h) * 60
 
 
+def campagnes_finies() -> set:
+    """25/12 : une campagne terminée, épuisée ou ignorée → plus aucune vidéo planifiée pour elle."""
+    out = set()
+    for cid, c in ((lire(DATA / "campagnes.json", {}) or {}).get("campagnes") or {}).items():
+        if c.get("statut") in ("TERMINEE", "IGNOREE") or str(c.get("statut_site") or "").lower() in ("terminee", "terminée", "epuisee", "cloturee"):
+            out.add(cid)
+    return out
+
+
 def planifier(cfg: dict, clips: list[dict], decisions: dict, maintenant_utc: datetime) -> int:
     tz = ZoneInfo(cfg.get("fuseau", "Europe/Paris"))
     faits = 0
@@ -50,6 +59,7 @@ def planifier(cfg: dict, clips: list[dict], decisions: dict, maintenant_utc: dat
     if agence.vrai(ag.get("pause")):
         print("Pause générale (agence.pause) : aucune nouvelle vidéo planifiée")
         return 0
+    finies = campagnes_finies()
     for ch in [c for c in cfg.get("chaines", []) if c.get("actif") and c["nom"] not in ag["comptes_en_pause"]]:
         # créneaux : 19 ou "15:30" (heure de France) → minutes depuis minuit
         heures = sorted(_minutes(h) for h in (ch.get("heures") or [18]))
@@ -65,6 +75,8 @@ def planifier(cfg: dict, clips: list[dict], decisions: dict, maintenant_utc: dat
                     and not decisions.get(c["id"], {}).get("prevu_le")
                     and decisions.get(c["id"], {}).get("chaine_prevue") in (None, "", ch["nom"])
                     and decisions.get(c["id"], {}).get("campagne") not in ag["campagnes_en_pause"]
+                    and decisions.get(c["id"], {}).get("campagne") not in finies          # campagne terminée
+                    and not decisions.get(c["id"], {}).get("opposition")
                     and (c.get("video") or {}).get("type") == "release"
                     and not c.get("ecartee")]          # écartée par le contrôle qualité : jamais programmée
         a_placer.sort(key=lambda c: (-(c.get("score") or 0)))
@@ -108,6 +120,7 @@ def programmer(cfg: dict, clips: dict, decisions: dict, maintenant_utc: datetime
     if agence.vrai(ag.get("pause")):
         print("Pause générale (agence.pause) : rien n'est envoyé à Buffer")
         return 0
+    finies = campagnes_finies()
     chaines = {ch["nom"]: ch for ch in cfg.get("chaines", []) if ch.get("actif") and ch.get("buffer_id")
                and ch["nom"] not in ag["comptes_en_pause"]}
     total, pleins = 0, set()
@@ -119,7 +132,8 @@ def programmer(cfg: dict, clips: dict, decisions: dict, maintenant_utc: datetime
         quand = datetime.fromisoformat(d["prevu_le"])
         if quand < maintenant_utc + timedelta(minutes=10) or quand > maintenant_utc + timedelta(hours=cfg.get("fenetre_heures", 6)):
             continue
-        if d.get("campagne") in ag["campagnes_en_pause"] or d.get("opposition") or d.get("statut") == "rejete":
+        if d.get("campagne") in ag["campagnes_en_pause"] or d.get("campagne") in finies \
+                or d.get("opposition") or d.get("statut") == "rejete":
             print(f"• {c.get('code')} : campagne en pause ou vidéo refusée, pas envoyée")
             continue
         fiche = artiste(cfg, c["artiste"])
