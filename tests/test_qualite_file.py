@@ -3,7 +3,7 @@ import json
 import subprocess
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from musique import agence, controle_montage, controles, visuels
@@ -213,6 +213,85 @@ class Regles2512(unittest.TestCase):
         dec = {"M1": {"campagne": "fin", "buffer": {"x": {"post": "p", "prevu": "2026-12-26T14:30:00+00:00", "chaine": "@a"}}},
                "M2": {"campagne": "ok", "buffer": {"x": {"post": "p", "prevu": "2026-12-26T14:30:00+00:00"}}}}
         camps = {"fin": {"titre": "Leto", "statut": "TERMINEE"}, "ok": {"statut": "REJOINTE", "statut_site": "en_cours"}}
-        out = agence.buffer_a_annuler(clips, dec, camps, T)
-        self.assertEqual(len(out), 1)
-        self.assertIn("M1", out[0])
+        out = agence.buffer_fin_campagne(clips, dec, camps, T)
+        self.assertEqual([(x["code"], x["certain"]) for x in out], [("M1", True)])
+        self.assertEqual(agence.buffer_a_annuler(clips, dec, camps, T), [])     # certain → pas de question
+        camps["fin"] = {"titre": "Leto", "statut": "IGNOREE"}
+        self.assertEqual(len(agence.buffer_a_annuler(clips, dec, camps, T)), 1)  # doute → signalé
+
+    def test_annulation_auto_jamais_post_parti(self):
+        from musique import publier
+        clips = [{"id": "M1", "code": "M1"}]
+        dec = {"M1": {"campagne": "fin", "buffer": {
+            "b1": {"post": "p1", "prevu": "2026-12-26T14:30:00+00:00"},
+            "b2": {"post": "p2", "prevu": (T + __import__("datetime").timedelta(minutes=5)).isoformat()}}}}
+        camps = {"fin": {"titre": "Leto", "statut_site": "terminee"}}
+        sup = []
+        cfg = {"annulation_auto_campagnes_finies": True, "chaines": []}
+        faits = publier.annuler_fins_de_campagne(cfg, clips, dec, camps, T, supprimer=sup.append)
+        self.assertEqual(sup, ["p1"])          # le post imminent n'est pas touché
+        self.assertEqual(faits, [])             # donc la vidéo n'est pas déclarée annulée
+        self.assertIn("b2", dec["M1"]["buffer"])
+        self.assertEqual(publier.annuler_fins_de_campagne({"chaines": []}, clips, dec, camps, T, supprimer=sup.append), [])
+
+    def test_album_titres_prioritaires(self):
+        from musique import production
+        camp = {"titre": "G - LDDB", "brief": "Mettez en avant le single Ratata et Visionnaire.", "ressources": []}
+        titres = ["EVERYDAY", "VISIONNAIRE", "RATATA", "OG", "BOBO", "22"]
+        ordre = production.prioriser_titres(camp, titres, {"BOBO": 5000})
+        self.assertEqual(ordre[:3], ["RATATA", "VISIONNAIRE", "BOBO"])
+        invs = [{"titre": t, "demande": 1, "manque": ["audio"]} for t in titres]
+        d = production.demande_ressources(camp, "g", invs, ressources=[], dossier_drive="Clipping Musique/Campagnes/G/LDDB/")
+        self.assertLessEqual(len(d["audio"]), production.TITRES_PRIORITAIRES)
+        self.assertIn("RATATA", d["audio"])
+        self.assertIn("Google Drive", d["texte"])
+        invs[0]["manque"] = []                  # un titre déjà exploitable : 3 demandés au plus
+        d = production.demande_ressources(camp, "g", invs, ressources=[])
+        self.assertLessEqual(len(d["audio"]), 3)
+
+    def test_resume_court(self):
+        txt = agence.resume_demandes([
+            {"campagne": "a", "titre": "DAY-DATE", "audio": ["DAY-DATE"], "images": [], "dossier": "X/", "bloquant": True,
+             "liens": [("Deezer", "https://deezer.com/t")]},
+            {"campagne": "b", "titre": "Gandhi", "audio": [], "images": [], "dossier": "Y/", "bloquant": False}])
+        self.assertIn("DAY-DATE", txt)
+        self.assertNotIn("Gandhi", txt)
+        self.assertLess(len(txt.splitlines()), 5)
+
+
+class Statistiques(unittest.TestCase):
+    def test_ages_et_preferences(self):
+        from musique import performances as pf
+        clips, dec, rel = [], {}, []
+        for i in range(8):
+            code = f"M{i}"
+            h = "21:00" if i % 2 else "15:30"
+            heure_utc = "20:00" if i % 2 else "14:30"
+            clips.append({"id": code, "code": code, "artiste": "a", "titre_son": "T", "duree": 41 if i % 2 else 32,
+                          "tags": "nuit,ville" if i % 2 else "soleil,plage", "mode": "son"})
+            pub = f"2026-12-0{1 + i % 5}T{heure_utc}:00+00:00"
+            dec[code] = {"chaine": "@b4", "publie_le": pub, "lien_tiktok": f"L{i}"}
+            vues = 9000 if i % 2 else 1000
+            t0 = __import__("datetime").datetime.fromisoformat(pub)
+            for hh, f in ((24, .5), (48, .8), (168, 1)):
+                rel.append({"lien": f"L{i}", "le": (t0 + timedelta(hours=hh)).isoformat(), "vues": int(vues * f)})
+        res = pf.calculer(clips, dec, {"releves": rel}, {}, {})
+        v = res["videos"]["M1"]
+        self.assertEqual(v["ages"]["24h"]["vues"], 4500)
+        self.assertEqual(v["ages"]["7j"]["vues"], 9000)
+        self.assertEqual(res["preferences"]["heures"]["@b4"][0], "21:00")
+        self.assertEqual(res["preferences"]["ambiances"][0], "nuit,ville")
+        self.assertEqual(res["preferences"]["duree"], "40-45")
+        # la production en tient compte, sans sortir de 30–45 s
+        agence.PREFS.clear(); agence.PREFS.update(res["preferences"])
+        try:
+            self.assertEqual(agence.duree_cible(), "39-45")
+            self.assertEqual(agence.ambiance(0), "nuit,ville")
+            self.assertNotEqual(agence.ambiance(1), "nuit,ville")
+        finally:
+            agence.PREFS.clear()
+
+    def test_sans_donnees_rien_ne_change(self):
+        from musique import performances as pf
+        self.assertEqual(pf.calculer([], {}, {"releves": []}, {}, {})["preferences"], {})
+        self.assertEqual(agence.duree_cible(), "30-45")

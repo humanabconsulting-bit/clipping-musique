@@ -176,18 +176,64 @@ def etat_ressources(campagne: dict, cid: str, medias: dict | None) -> list[dict]
     return out
 
 
+TITRES_PRIORITAIRES = 4      # albums : on ne demande que les 3–5 titres au meilleur potentiel
+
+
+def prioriser_titres(campagne: dict, titres: list[str], stats: dict | None = None) -> list[str]:
+    """Albums (25/12) : classe les titres par potentiel — cité dans le brief (focus, single, clip), cité dans les
+    ressources, vues moyennes déjà mesurées sur nos vidéos, puis ordre de la tracklist (singles en tête)."""
+    import unicodedata
+
+    def n(t):
+        t = unicodedata.normalize("NFKD", t or "").encode("ascii", "ignore").decode().lower()
+        return " " + re.sub(r"[^a-z0-9]+", " ", t).strip() + " "
+    bc = campagne.get("brief_complet")
+    brut = unicodedata.normalize("NFKD", (bc if isinstance(bc, str) else "") + " " + (campagne.get("brief") or "")
+                                 ).encode("ascii", "ignore").decode().lower()
+    brief = n(brut)
+    res = n(" ".join(r.get("nom", "") for r in campagne.get("ressources") or []))
+    st = {n(k).strip(): v for k, v in (stats or {}).items()}
+    vmax = max(st.values(), default=0) or 1
+
+    def score(i_t):
+        i, t = i_t
+        k = n(t)
+        s = 0.0
+        if len(k.strip()) >= 2 and k in brief:
+            s += 3
+            mot = re.escape(k.strip()).replace(r"\ ", r"\W+")
+            if re.search(r"(focus|single|clip|en avant|priorit)[^.;\n]{0,4}\b" + mot, brut) or \
+               re.search(mot + r"\b[^.;\n]{0,8}(focus|single|clip)", brut):
+                s += 2
+        if len(k.strip()) >= 2 and k in res:
+            s += 2
+        s += 2 * (st.get(k.strip(), 0) / vmax)
+        return (-s, i)
+    return [t for _, t in sorted(enumerate(titres), key=score)]
+
+
 def _lien(r: dict) -> str:
     return f"[{r['nom']}]({r['url']})"
 
 
 def demande_ressources(campagne: dict, cle: str, invs: list[dict], liens: list[str] | None = None,
                        identite: dict | None = None, ressources: list[dict] | None = None,
-                       dossier_mac: str | None = None) -> dict | None:
+                       dossier_mac: str | None = None, dossier_drive: str | None = None,
+                       stats_titres: dict | None = None) -> dict | None:
     """Message unique par campagne. 25/12 : trois parties — INDISPENSABLES pour commencer (seulement si rien ne
     peut démarrer), FACULTATIVES pour diversifier, DÉJÀ DISPONIBLES — avec liens cliquables et chemin exact.
     Une campagne n'attend jamais TOUS les fichiers : dès qu'une ressource suffit, la production démarre.
     None si rien ne manque."""
     manquent = [i for i in invs if {"audio", "images"} & set(i.get("manque") or [])]
+    autres_titres = 0
+    if len(invs) > TITRES_PRIORITAIRES and manquent:
+        # album : seulement les meilleurs titres, et rien d'indispensable si un titre est déjà exploitable
+        ordre = prioriser_titres(campagne, [i["titre"] for i in invs], stats_titres)
+        prets_n = sum(1 for i in invs if i not in manquent)
+        top = set(ordre[:TITRES_PRIORITAIRES])
+        garde = [i for i in manquent if i["titre"] in top][:max(TITRES_PRIORITAIRES - prets_n, 1 if not prets_n else 0)]
+        autres_titres = len(manquent) - len(garde)
+        manquent = garde
     res_l = ressources or []
     absentes = [r for r in res_l if not r["disponible"]]
     if not manquent and not absentes:
@@ -203,8 +249,11 @@ def demande_ressources(campagne: dict, cle: str, invs: list[dict], liens: list[s
     besoin_audio = [i["titre"] for i in manquent if "audio" in i["manque"]]
     besoin_images = [i["titre"] for i in manquent if "images" in i["manque"]]
     prets = [i["titre"] for i in invs if not {"audio", "images"} & set(i.get("manque") or [])]
-    if len(invs) > 1:
+    if len(invs) > 1 and prets:
         l.append(f"✅ {len(prets)} morceau(x) sur {len(invs)} prêt(s) : production lancée sans attendre les autres")
+    if autres_titres:
+        l.append(f"ℹ️ Album : je ne demande que les {len(manquent) or 'meilleurs'} titre(s) au meilleur potentiel ; "
+                 f"{autres_titres} autre(s) titre(s) facultatif(s)")
     for i in invs:
         for n in (i.get("audio_trop_courts") or [])[:1]:
             l.append(f"✅ Vidéo courte disponible ({n}) : servira d'images et de référence")
@@ -248,17 +297,25 @@ def demande_ressources(campagne: dict, cle: str, invs: list[dict], liens: list[s
             l.append(f"Référence officielle : ISRC {identite.get('isrc') or '?'}, {identite.get('duree_s') or '?'} s")
         if refs:
             l.append("Autres liens officiels : " + " · ".join(f"[lien]({u})" for u in dict.fromkeys(refs)))
-        chemin = f"{dossier_mac or DOSSIER_MAC}/{cle}/{slug(campagne.get('titre') or campagne.get('id') or '')}/"
-        l.append(f"📁 Dossier de dépôt sur le Mac : `{chemin}` (ou envoie les fichiers directement dans le chat Claude)")
+        if dossier_drive:
+            chemin = dossier_drive
+            l.append(f"📁 Dépose dans ton Google Drive : `{chemin}` → Audio (son), Clips (clip), Rushs "
+                     "(même depuis ton téléphone, rien d'autre à faire)")
+        else:
+            chemin = f"{dossier_mac or DOSSIER_MAC}/{cle}/{slug(campagne.get('titre') or campagne.get('id') or '')}/"
+            l.append(f"📁 Dossier de dépôt sur le Mac : `{chemin}` (ou envoie les fichiers directement dans le chat Claude)")
         l.append("La production démarre dès qu'UNE ressource suffisante arrive (vérification toutes les 30 min).")
         besoin_audio = [i["titre"] for i in manquent if "audio" in i["manque"]]
         besoin_images = [i["titre"] for i in manquent if "images" in i["manque"]]
         cle_msg = hashlib.sha256(("|".join(sorted(besoin_audio)) + "#" + "|".join(sorted(besoin_images)) + "#"
                                   + "|".join(sorted(r["url"] for r in absentes)) + "#"
                                   + (campagne.get("id") or titre_c)).encode()).hexdigest()[:16]
+        liens_l = [(r["nom"], r["url"]) for r in absentes]
+        if identite and identite.get("lien"):
+            liens_l.append(("lien officiel", identite["lien"]))
         return {"campagne": campagne.get("id") or titre_c, "texte": "\n".join(l), "empreinte": cle_msg,
                 "audio": besoin_audio, "images": besoin_images, "dossier": chemin,
-                "bloquant": bool(manquent)}
+                "bloquant": bool(manquent), "titre": titre_c, "liens": liens_l}
     if manquent and all(i.get("video_avec_son") for i in manquent):
         l.append("J'ai besoin des vidéos AVEC LE SON citées dans le brief (émission, clip, freestyle) : "
                  "les liens de la campagne ne sont pas téléchargeables automatiquement (YouTube interdit, "

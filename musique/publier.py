@@ -313,16 +313,55 @@ def annuler_codes(codes: str, raison: str = "") -> None:
     ecrire(DECISIONS, decisions)
 
 
-def verifier_comptes(cfg: dict, maintenant_utc: datetime) -> None:
+def annuler_fins_de_campagne(cfg: dict, clips_l: list[dict], decisions: dict, campagnes: dict,
+                             maintenant_utc: datetime, supprimer=None) -> list[str]:
+    """Autorisation du propriétaire (25/12) : posts Buffer FUTURS d'une campagne formellement terminée / épuisée
+    annulés automatiquement. Jamais un post déjà parti (créneau passé ou vidéo publiée) ; en cas de doute :
+    rien, simple signalement dans la notification. Retourne les codes annulés."""
+    if not cfg.get("annulation_auto_campagnes_finies"):
+        return []
+    supprimer = supprimer or buffer.supprimer
+    cles = {ch.get("buffer_id"): ch.get("buffer_cle", "BUFFER_API_KEY_MUSIQUE") for ch in cfg.get("chaines", [])}
+    faits = []
+    marge = (maintenant_utc + timedelta(minutes=15)).isoformat()
+    for x in agence.buffer_fin_campagne(clips_l, decisions, campagnes, maintenant_utc):
+        if not x["certain"]:
+            continue
+        d = decisions[x["id"]]
+        ok = True
+        for bid, info in x["posts"]:
+            if (info.get("prevu") or "") <= marge:       # trop près du créneau : peut-être déjà en cours d'envoi
+                ok = False
+                continue
+            buffer.CLE = cles.get(bid, "BUFFER_API_KEY_MUSIQUE")
+            try:
+                supprimer(info["post"])
+                d["buffer"].pop(bid, None)
+            except Exception as e:  # noqa: BLE001
+                ok = False
+                print(f"✘ {x['code']} : annulation Buffer impossible ({type(e).__name__})")
+        if ok:
+            d.update(statut="rejete", raison="campagne terminée : publication annulée automatiquement",
+                     annule_auto=maintenant(), maj=maintenant())
+            for k in ("prevu_le", "chaine"):
+                d.pop(k, None)
+            faits.append(x["code"])
+    if faits:
+        print(f"✔ {len(faits)} publication(s) future(s) annulée(s) : campagne terminée")
+    return faits
+
+
+def verifier_comptes(cfg: dict, maintenant_utc: datetime, organisations=None) -> dict:
     """Connexion réelle de chaque compte à Buffer (clé acceptée ?), notée dans data/comptes_buffer.json :
     un compte refusé (401) sort de la capacité et du planning jusqu'au contrôle suivant réussi."""
     etat = lire(DATA / "comptes_buffer.json", {}) or {}
+    avant = {k: (v or {}).get("ok") for k, v in etat.items()}
     for ch in cfg.get("chaines", []):
         if not ch.get("actif"):
             continue
         buffer.CLE = ch.get("buffer_cle", "BUFFER_API_KEY_MUSIQUE")
         try:
-            buffer.organisations()
+            (organisations or buffer.organisations)()
             etat[ch["nom"]] = {"ok": True, "le": maintenant_utc.isoformat(timespec="seconds")}
         except Exception as e:  # noqa: BLE001
             code = "401" if "401" in str(e) else type(e).__name__
@@ -330,6 +369,8 @@ def verifier_comptes(cfg: dict, maintenant_utc: datetime) -> None:
                                "le": maintenant_utc.isoformat(timespec="seconds")}
             print(f"✘ {ch['nom']} : connexion Buffer refusée ({code}) → hors capacité et hors planning")
     ecrire(DATA / "comptes_buffer.json", etat)
+    return {"nouvelles_pannes": [n for n, v in etat.items() if v.get("ok") is False and avant.get(n) is not False],
+            "reparés": [n for n, v in etat.items() if v.get("ok") is True and avant.get(n) is False]}
 
 
 def main(planning_seul: bool = False) -> None:
@@ -352,6 +393,11 @@ def main(planning_seul: bool = False) -> None:
             print(f"✘ annulation {code} : {e}")
     etat["commandes_appliquees"] = sorted(deja)[-2000:]
     ecrire(DATA / "agence.json", etat)
+    try:
+        annuler_fins_de_campagne(cfg, clips_l, decisions,
+                                 (lire(DATA / "campagnes.json", {}) or {}).get("campagnes") or {}, maintenant_utc)
+    except Exception as e:  # noqa: BLE001
+        print(f"annulation des campagnes terminées impossible : {type(e).__name__}")
     n = planifier(cfg, clips_l, decisions, maintenant_utc)
     print(f"Planning : {n} nouvelle(s) vidéo(s) planifiée(s)")
     if not planning_seul:
@@ -365,6 +411,18 @@ def main(planning_seul: bool = False) -> None:
     ecrire(CLIPS, clips_l)
 
 
+if __name__ == "__main__" and sys.argv[1:2] == ["comptes"]:
+    # contrôle horaire (workflow comptes-buffer.yml) : un compte qui VIENT de tomber en panne fait échouer le
+    # passage → GitHub envoie aussitôt un e-mail d'alerte au propriétaire (une seule fois par panne)
+    r = verifier_comptes(reglages(), datetime.now(timezone.utc))
+    for n in r["reparés"]:
+        print(f"✔ {n} : connexion Buffer rétablie")
+    if r["nouvelles_pannes"]:
+        print("🔴 ALERTE : connexion Buffer refusée pour " + ", ".join(r["nouvelles_pannes"])
+              + " → renouveler la clé (secret GitHub) ; ce compte est retiré du planning en attendant")
+        sys.exit(2)
+    print("Comptes Buffer : contrôle fait")
+    sys.exit(0)
 if __name__ == "__main__":
     if sys.argv[1:2] == ["maintenant"]:
         maintenant_code(sys.argv[2])

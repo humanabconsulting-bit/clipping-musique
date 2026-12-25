@@ -112,9 +112,8 @@ class Scenarios(Base):
                                tracklist=lambda *a: titres, resoudre=lambda a, t: None)
         lances = {j["titre"] for j in res["montages"]}
         self.assertTrue(lances and lances <= set(titres[:5]))   # les titres prêts partent sans attendre
-        (d,) = res["demandes"]                                  # les 10 manquants regroupés en UN message
-        self.assertEqual(len(d["audio"]), 10)
-        self.assertIn("5 morceau(x) sur 15 prêt(s)", d["texte"])
+        # 25/12 : 5 titres déjà exploitables ≥ titres prioritaires → on ne réclame PAS les 10 autres
+        self.assertEqual([d for d in res["demandes"] if d.get("bloquant", True)], [])
 
     def test_F_trois_demandees_une_produite(self):
         lance = (MAINTENANT - timedelta(minutes=50)).isoformat(timespec="seconds")

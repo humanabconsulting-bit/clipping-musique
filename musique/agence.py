@@ -187,6 +187,19 @@ def budget_confirme(c: dict, cid: str, memoire: dict, maintenant_utc: datetime) 
     return c
 
 
+def _chemin_drive(cid: str) -> str | None:
+    try:
+        from .drive import chemin_depot
+        return chemin_depot(cid, "").rstrip("/") + "/" if chemin_depot(cid, "") else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _perf() -> dict:
+    from .commun import DATA, lire
+    return lire(DATA / "performances.json", {}) or {}
+
+
 def comptes_utilisables(cfg: dict) -> dict:
     """25/12 : un compte dont la clé Buffer est refusée (401, contrôle fait à chaque publication) ne compte ni dans
     la capacité de publication ni dans le choix des comptes, tant que le contrôle suivant ne le voit pas réparé."""
@@ -661,13 +674,34 @@ def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en
         if nb < n:
             ev.setdefault("motifs", []).append(f"matière pour {nb} variante(s) sur {n} : images supplémentaires recherchées")
         jobs.append({"campagne": cid, "artiste": cle, "titre": titre, "source": inv["audio"]["fichier"], "nb": nb,
-                     "mode": production.mode_montage(inv), "duree": f"{production.DUREE_MIN}-{production.DUREE_MAX}",
+                     "mode": production.mode_montage(inv), "duree": duree_cible(),
                      "contraintes": ev.get("contraintes", []), "deja": len(deja),
-                     "options": production.options_job(inv, AMBIANCES[len(deja) % len(AMBIANCES)])})
+                     "options": production.options_job(inv, ambiance(len(deja)))})
     return jobs[: a["montages_max_par_passage"]]
 
 
 AMBIANCES = ["nuit,ville", "luxe,voiture", "rue,quartier", "studio,scene", "soleil,plage", "pluie,neon"]
+PREFS: dict = {}          # préférences apprises des statistiques (performances.preferences), posées par main()
+
+
+def ambiance(deja: int) -> str:
+    """Rotation des ambiances ; quand les chiffres en désignent de meilleures, une variante sur deux les reprend
+    (les autres continuent d'explorer, pour ne pas tout miser sur un seul style)."""
+    bonnes = [x for x in PREFS.get("ambiances") or [] if x in AMBIANCES]
+    if bonnes and deja % 2 == 0:
+        return bonnes[(deja // 2) % len(bonnes)]
+    return AMBIANCES[deja % len(AMBIANCES)]
+
+
+def duree_cible() -> str:
+    """30–45 s ; resserrée autour de la tranche qui marche le mieux quand elle est prouvée (reste dans 30–45)."""
+    t = PREFS.get("duree")
+    if t and re.fullmatch(r"\d+-\d+", t):
+        lo, hi = (int(x) for x in t.split("-"))
+        lo, hi = max(production.DUREE_MIN, lo - 1), min(production.DUREE_MAX, hi + 2)
+        if hi - lo >= 5:
+            return f"{lo}-{hi}"
+    return f"{production.DUREE_MIN}-{production.DUREE_MAX}"
 
 
 def options_variantes(deja: int, contraintes: list[str]) -> str:
@@ -708,7 +742,8 @@ def proposer_horaire(c: dict, chaine: dict, decisions: dict, apres: datetime, tz
         jour = debut.date() + timedelta(days=k)
         if son in sons.get(jour, set()):
             continue
-        for h in sorted(heures):
+        rang = {h: i for i, h in enumerate((PREFS.get("heures") or {}).get(chaine["nom"], []))}
+        for h in sorted(heures, key=lambda h: (rang.get(h, 99), h)):
             hh, mm = (int(x) for x in h.split(":"))
             t = datetime(jour.year, jour.month, jour.day, hh, mm, tzinfo=tz)
             if t > debut and t not in pris:
@@ -805,28 +840,88 @@ def notification(clips: list[dict], decisions: dict, cfg: dict, campagnes: dict,
 FIN_CAMPAGNE = ("TERMINEE", "IGNOREE")
 
 
-def buffer_a_annuler(clips: list[dict], decisions: dict, campagnes: dict, maintenant_utc: datetime) -> list[str]:
-    """25/12 : vidéos déjà PROGRAMMÉES dans Buffer (pas encore parties) dont la campagne est terminée ou épuisée
-    (lecture du site confirmée). Signalées au propriétaire, une fois, pour qu'il décide de les annuler."""
+def buffer_fin_campagne(clips: list[dict], decisions: dict, campagnes: dict, maintenant_utc: datetime) -> list[dict]:
+    """25/12 : vidéos déjà PROGRAMMÉES dans Buffer (pas encore parties) dont la campagne est finie.
+    `certain` : fin lue formellement sur le site (terminée / épuisée / clôturée) ou campagne TERMINEE → annulation
+    automatique autorisée par le propriétaire. Sinon (ignorée, budget à 0 non confirmé…) → simple signalement."""
     from zoneinfo import ZoneInfo
     tz = ZoneInfo("Europe/Paris")
     out = []
     for c in clips:
         d = decisions.get(c["id"]) or {}
-        if d.get("annulation_signalee") or d.get("statut") == "publie" or d.get("opposition"):
+        if d.get("statut") == "publie" or d.get("publie_le") or d.get("opposition"):
             continue
-        a_venir = [i for i in (d.get("buffer") or {}).values()
-                   if isinstance(i, dict) and i.get("post") not in (None, "manuel") and (i.get("prevu") or "") > maintenant_utc.isoformat()]
+        a_venir = [(bid, i) for bid, i in (d.get("buffer") or {}).items()
+                   if isinstance(i, dict) and i.get("post") not in (None, "manuel")
+                   and (i.get("prevu") or "") > maintenant_utc.isoformat()]
         if not a_venir:
             continue
         camp = campagnes.get(d.get("campagne") or "") or {}
-        fin = camp.get("statut") in FIN_CAMPAGNE or norm(camp.get("statut_site") or "") in FIN_SITE
-        if not fin:
+        site = norm(camp.get("statut_site") or "")
+        certain = camp.get("statut") == "TERMINEE" or site in FIN_SITE
+        doute = camp.get("statut") in ("IGNOREE", "ARRETER") or (camp.get("budget_restant") == 0 and not certain)
+        if not (certain or doute):
             continue
-        q = datetime.fromisoformat(a_venir[0]["prevu"]).astimezone(tz)
-        out.append(f"• {c['code']} — {camp.get('titre', '?')} : programmée le {q:%d/%m à %H h %M} sur "
-                   f"{a_venir[0].get('chaine', '?')} alors que la campagne est terminée → à annuler ?")
+        q = datetime.fromisoformat(a_venir[0][1]["prevu"]).astimezone(tz)
+        out.append({"id": c["id"], "code": c["code"], "certain": certain, "posts": a_venir,
+                    "texte": f"• {c['code']} — {camp.get('titre', '?')} : prévue le {q:%d/%m à %H h %M}"})
     return out
+
+
+def buffer_a_annuler(clips: list[dict], decisions: dict, campagnes: dict, maintenant_utc: datetime) -> list[str]:
+    """Lignes à signaler (cas douteux seulement, une fois) : rien n'est annulé sans accord dans ce cas."""
+    return [x["texte"] + " → campagne peut-être finie, à annuler ?"
+            for x in buffer_fin_campagne(clips, decisions, campagnes, maintenant_utc)
+            if not x["certain"] and not (decisions.get(x["id"]) or {}).get("annulation_signalee")]
+
+
+def alertes(clips: list[dict], decisions: dict, campagnes: dict, etat: dict, maintenant_utc: datetime) -> str:
+    """Lignes d'alerte en tête de notification, chacune UNE fois : compte Buffer en panne / réparé, publications
+    annulées automatiquement (campagne terminée), cas douteux à décider."""
+    from .commun import DATA, lire
+    l = []
+    vus = etat.setdefault("alertes_buffer", {})
+    for nom, e in (lire(DATA / "comptes_buffer.json", {}) or {}).items():
+        cle_etat = "ko" if e.get("ok") is False else "ok"
+        if vus.get(nom, "ok") != cle_etat:
+            l.append(f"🔴 Buffer refuse le compte {nom} : renouvelle sa clé (il est retiré du planning en attendant)"
+                     if cle_etat == "ko" else f"✅ Compte {nom} de nouveau connecté à Buffer")
+            vus[nom] = cle_etat
+    faits = [c["code"] for c in clips if (decisions.get(c["id"]) or {}).get("annule_auto")
+             and not decisions[c["id"]].get("annule_signale")]
+    if faits:
+        l.append("🗑 Annulées dans Buffer (campagne terminée, jamais publiées) : " + ", ".join(faits))
+        for c in clips:
+            if c["code"] in faits:
+                decisions[c["id"]]["annule_signale"] = maintenant_utc.isoformat(timespec="seconds")
+    doutes = buffer_a_annuler(clips, decisions, campagnes, maintenant_utc)
+    if doutes:
+        l.append("⚠ À décider (fin de campagne pas certaine, rien n'est annulé) :\n" + "\n".join(doutes))
+        for x in buffer_fin_campagne(clips, decisions, campagnes, maintenant_utc):
+            if not x["certain"]:
+                decisions[x["id"]]["annulation_signalee"] = maintenant_utc.isoformat(timespec="seconds")
+    return "\n".join(l)
+
+
+def resume_demandes(demandes: list[dict]) -> str:
+    """Toutes les demandes de fichiers en UN message court : seulement ce qui bloque une campagne."""
+    bloq = [d for d in demandes if d.get("bloquant", True)]
+    if not bloq:
+        return ""
+    l = ["📥 Fichiers à déposer (tout le reste avance sans toi) :"]
+    for d in bloq:
+        quoi = []
+        if d.get("audio"):
+            t = d["audio"]
+            quoi.append("son « " + "», « ".join(t[:5]) + " »" + (f" (+{len(t) - 5})" if len(t) > 5 else ""))
+        if d.get("images"):
+            quoi.append("vidéos de l'artiste")
+        if not quoi:
+            quoi.append("une vidéo avec le son (une seule suffit)")
+        lien = (d.get("liens") or [None])[0]
+        l.append(f"• {d.get('titre') or d['campagne']} : {' + '.join(quoi)}"
+                 + (f" — [{lien[0]}]({lien[1]})" if lien else "") + f"\n  ↳ `{d.get('dossier')}`")
+    return "\n".join(l)
 
 
 def noter_notifiees(codes: list[str], clips: list[dict], decisions: dict, quand: str) -> int:
@@ -834,8 +929,8 @@ def noter_notifiees(codes: list[str], clips: list[dict], decisions: dict, quand:
     for c in clips:
         if c["code"] in codes:
             d = decisions.setdefault(c["id"], {})
-            if (d.get("buffer") or {}) and not d.get("notifie_le") and d.get("statut") in ("approuve",):
-                d["annulation_signalee"] = quand      # signalée dans la partie « à annuler »
+            if d.get("notifie_le"):
+                d["annulation_signalee"] = quand      # déjà notifiée : c'est la ligne « à annuler »
             d["notifie_le"] = d.get("notifie_le") or quand
             n += 1
     return n
@@ -1050,7 +1145,9 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
         d = production.demande_ressources({**campagnes[cid], "id": cid}, ev["artiste"], invs,
                                           liens=liens_campagne(campagnes[cid]), identite=rec.get("identite"),
                                           ressources=production.etat_ressources(campagnes[cid], cid, reg),
-                                          dossier_mac=a.get("dossier_mac"))
+                                          dossier_mac=a.get("dossier_mac"),
+                                          dossier_drive=_chemin_drive(cid),
+                                          stats_titres=(_perf().get("stats_titres") or {}).get(ev["artiste"]))
         if d:
             demandes.append(d)
     deja_dem = etat.get("demandes_notifiees") or {}
@@ -1183,14 +1280,17 @@ def main(argv=None) -> int:
     now = datetime.now(timezone.utc)
     if a.commande == "notification":
         texte = notification(clips, decisions, cfg, camp_fichier["campagnes"], {})
-        annul = buffer_a_annuler(clips, decisions, camp_fichier["campagnes"], now)
-        if annul:
-            texte = (texte + "\n\n" if texte else "") + ("⚠ Déjà programmées dans Buffer, campagne terminée "
-                                                          "(rien n'est annulé sans ton accord) :\n" + "\n".join(annul))
+        extra = alertes(clips, decisions, camp_fichier["campagnes"], etat, now)
+        texte = "\n\n".join(x for x in (extra, texte) if x)
+        ecrire(DATA / "agence.json", etat)
+        ecrire(DECISIONS, decisions)
         print(texte)
         return 0
     if a.commande == "demandes":
-        # ressources introuvables après toutes les recherches : UN message par campagne, jamais répété
+        # 25/12 : UN message court pour toutes les campagnes, seulement ce qui bloque, jamais répété
+        print(resume_demandes(etat.get("demandes_en_attente") or []))
+        return 0
+    if a.commande == "demandes-detail":
         print("\n\n".join(d["texte"] for d in etat.get("demandes_en_attente") or []))
         return 0
     if a.commande == "demandes-notifiees":
@@ -1210,6 +1310,10 @@ def main(argv=None) -> int:
     from . import performances
     perf = performances.calculer(clips, decisions, lire(DATA / "stats_2424.json", {}),
                                  lire(DATA / "publications_2424.json", {}), camp_fichier["campagnes"])
+    PREFS.clear()
+    PREFS.update(perf.get("preferences") or {})
+    if a.ecrire:
+        ecrire(DATA / "performances.json", perf)
     assets = releases_assets()
     sons = [n for t in ("sons", "entrees") for n in assets.get(t, [])
             if Path(n).suffix.lower() in {".mp3", ".wav", ".m4a", ".flac", ".aac", ".mp4", ".mov", ".m4v", ".webm"}] \

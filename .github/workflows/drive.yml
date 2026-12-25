@@ -1,0 +1,70 @@
+name: Dépôt Google Drive (surveillé)
+
+# Toutes les 30 min, même Mac éteint : crée les dossiers des nouvelles campagnes dans « Clipping Musique »,
+# importe chaque nouveau fichier déposé (Audio / Clips / Rushs / Lifestyle), le range dans les Releases privées
+# et l'inscrit au registre ; archive (déplace) les dossiers des campagnes terminées. Ne supprime rien.
+# Inactif tant que drive.actif = false ou que le secret GDRIVE_SA_JSON n'existe pas.
+# Journal public : compteurs seulement (aucun nom de fichier, d'artiste ni de campagne).
+on:
+  schedule:
+    - cron: "12,42 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write          # relancer l'indexation de la banque lifestyle après un dépôt
+
+concurrency:
+  group: musique-donnees
+  cancel-in-progress: false
+
+env:
+  DEPOT_DONNEES: humanabconsulting-bit/clipping-musique-donnees
+  DONNEES: donnees
+  GH_REPO: humanabconsulting-bit/clipping-musique-donnees
+  GH_TOKEN: ${{ secrets.DONNEES_TOKEN }}
+  GDRIVE_SA_JSON: ${{ secrets.GDRIVE_SA_JSON }}
+
+jobs:
+  drive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: "🔎 Dépôt Drive connecté ?"
+        id: ok
+        run: |
+          if [ -z "$GDRIVE_SA_JSON" ]; then echo "Secret GDRIVE_SA_JSON absent : rien à faire"; echo "go=0" >> "$GITHUB_OUTPUT"; else echo "go=1" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/checkout@v4
+        if: steps.ok.outputs.go == '1'
+      - uses: ./.github/actions/preparer
+        if: steps.ok.outputs.go == '1'
+        with:
+          jeton: ${{ secrets.DONNEES_TOKEN }}
+          lourd: "false"
+      - name: "🧰 ffmpeg + accès Google"
+        if: steps.ok.outputs.go == '1'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+          pip install -q google-auth requests
+      - name: "📂 Dossiers et nouveaux fichiers"
+        id: drive
+        if: steps.ok.outputs.go == '1'
+        run: |
+          python -m musique.drive --ranger | tee sortie.txt
+          grep -q "LIFESTYLE_DEPOSE" sortie.txt && echo "lifestyle=1" >> "$GITHUB_OUTPUT" || true
+      - name: "📊 Sauvegarde"
+        if: steps.ok.outputs.go == '1'
+        run: |
+          cd donnees
+          git config user.name "clipping-musique-bot"
+          git config user.email "clipping-musique-bot@users.noreply.github.com"
+          git add data/drive.json data/medias.json data/acquisitions.json 2>/dev/null || true
+          git diff --cached --quiet && exit 0
+          git commit -q -m "Dépôt Drive : nouveaux fichiers / dossiers"
+          for i in 1 2 3 4; do git pull -q --rebase && git push -q && exit 0; sleep $((i * 5)); done
+          exit 1
+      - name: "🗂️ Indexer la banque lifestyle"
+        if: steps.drive.outputs.lifestyle == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run banque.yml -R "$GITHUB_REPOSITORY" -f action=indexer -f banque=banque-generale

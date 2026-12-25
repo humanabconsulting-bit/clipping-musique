@@ -1,0 +1,47 @@
+name: Contrôle des comptes Buffer
+
+# Toutes les heures : chaque compte actif est-il encore accepté par Buffer ? Un compte refusé (clé expirée,
+# 401) est retiré de la capacité et du planning jusqu'à réparation. Quand un compte VIENT de tomber en panne,
+# ce passage échoue exprès : GitHub envoie aussitôt un e-mail d'alerte (une fois par panne).
+# Journal public : noms de comptes publics seulement, jamais de clé ni d'identifiant.
+on:
+  schedule:
+    - cron: "27 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DEPOT_DONNEES: humanabconsulting-bit/clipping-musique-donnees
+  DONNEES: donnees
+  BUFFER_API_KEY_MUSIQUE: ${{ secrets.BUFFER_API_KEY_MUSIQUE }}
+  BUFFER_API_KEY_BON1: ${{ secrets.BUFFER_API_KEY_BON1 }}
+
+jobs:
+  comptes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/preparer
+        with:
+          jeton: ${{ secrets.DONNEES_TOKEN }}
+          lourd: "false"
+      - name: "🔌 Connexion de chaque compte"
+        id: controle
+        run: python -m musique.publier comptes
+        continue-on-error: true
+      - name: "📊 Sauvegarde"
+        run: |
+          cd donnees
+          git config user.name "clipping-musique-bot"
+          git config user.email "clipping-musique-bot@users.noreply.github.com"
+          git add data/comptes_buffer.json
+          git diff --cached --quiet || { git commit -q -m "Comptes Buffer : contrôle de connexion"
+            for i in 1 2 3 4; do git pull -q --rebase && git push -q && break; sleep $((i * 5)); done; }
+      - name: "🔴 Alerte"
+        if: steps.controle.outcome == 'failure'
+        run: |
+          echo "::error::Un compte Buffer vient d'être refusé : renouveler sa clé dans les secrets GitHub."
+          exit 1
