@@ -212,3 +212,17 @@ chaque campagne et chaque publication » :
 - Une égalité entre plusieurs candidats ISRC se résout automatiquement uniquement si leurs contenus sont identiques.
 - À la synchronisation, réutiliser la tâche locale de la même campagne si une source disparue revient avec la même empreinte. Préserver les autres erreurs et les validations.
 - Garder les aperçus locaux distincts des masters. Vérifier le brief de chaque campagne même pour une source partagée.
+
+## Améliorations du 25/12 (validées par le propriétaire)
+- **Buffer** : contrôle de connexion toutes les heures (`comptes-buffer.yml`, état dans `data/comptes_buffer.json`) ; un compte
+  refusé (401) sort de la capacité et du planning ; une NOUVELLE panne fait échouer le passage → e-mail GitHub + ligne 🔴 dans la notification.
+- **Dépôt Google Drive** (`musique/drive.py`, `drive.yml` toutes les 30 min, même Mac éteint) : `Clipping Musique/Campagnes/<Artiste>/<Campagne>/{Audio,Clips,Rushs}`,
+  `Lifestyle/`, `Archives/`. Dossiers créés pour chaque campagne active, archivés (déplacés) à la fin, rien supprimé. Accès : secret `GDRIVE_SA_JSON`
+  (compte de service gratuit, dossier partagé en Éditeur). État : `data/drive.json` ; réglage `drive.actif` / `drive.racine`.
+- **Ressources** : une seule ressource suffisante lance la production ; albums → seulement 3–5 titres prioritaires demandés (`prioriser_titres`).
+  Demandes regroupées en UN message court (`agence demandes`), seulement ce qui bloque, jamais répété (`demandes-detail` = version longue).
+- **Budget non confirmé** (0 € lu juste après une lecture > 50 %) → EN_ATTENTE_BUDGET, pas de production.
+- **Campagne terminée** : posts Buffer FUTURS annulés automatiquement si la fin est formelle (`annulation_auto_campagnes_finies`) ;
+  jamais un post parti ni à moins de 15 min ; doute → signalé seulement.
+- **Statistiques** (`performances.py`) : chiffres à 24 h / 48 h / 7 j, par compte, horaire, durée, montage, ambiance, début, campagne ;
+  `preferences` (seulement si prouvé) → horaires proposés, ambiances (1 variante sur 2) et durée cible (toujours dans 30–45 s).
