@@ -25,7 +25,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-FICHIERS = ("data/journal_2424.json", "data/assets_artifact.json", "data/decisions.json", "data/campagnes.json")
+FICHIERS = ("data/journal_2424.json", "data/assets_artifact.json", "data/decisions.json", "data/campagnes.json",
+            "data/agence.json")
 CHAMPS_SITE = ("titre", "artiste_ou_streamer", "type", "remuneration", "budget_total", "budget_restant",
                "pourcentage_utilise", "date_fin", "brief", "brief_complet", "mise_en_ligne", "seuil_par_video",
                "plafond_par_video", "plateformes", "ressources", "statut_site", "derniere_verification")
@@ -67,6 +68,13 @@ def union_dict(base: dict, autres: list[dict], conflits: list, nom: str) -> dict
         for k, v in (a or {}).items():
             if k not in res:
                 res[k] = v
+            elif res[k] != v and nom == "decisions" and isinstance(res[k], dict) and isinstance(v, dict):
+                # champ par champ : on AJOUTE ce qui manque sur main (notifie_le, décision rapatriée…), jamais
+                # une valeur différente (main conservé, signalé)
+                differents = [kk for kk, vv in v.items() if kk in res[k] and res[k][kk] != vv]
+                res[k] = {**v, **res[k]}
+                if differents:
+                    conflits.append(f"decisions[{k}] {', '.join(differents)} différent(s) sur une branche : main conservé")
             elif res[k] != v and nom == "decisions":
                 conflits.append(f"decisions[{k}] différente sur une branche : main conservé")
             elif res[k] != v and isinstance(res[k], dict) and isinstance(v, dict):
@@ -110,6 +118,21 @@ def campagnes(base: dict, autres: list[dict], conflits: list) -> dict:
     return dict(base, campagnes=[par_id[i] for i in ordre])
 
 
+def agence(base: dict, autres: list[dict]) -> dict:
+    """État du chef d'agence : main fait foi ; on reporte seulement les demandes déjà NOTIFIÉES par les tâches
+    planifiées (pour ne jamais renvoyer la même demande)."""
+    res = dict(base or {"version": 1})
+    notif = dict(res.get("demandes_notifiees") or {})
+    for a in autres:
+        for k, v in ((a or {}).get("demandes_notifiees") or {}).items():
+            notif.setdefault(k, v)
+    if notif:
+        res["demandes_notifiees"] = notif
+        res["demandes_en_attente"] = [d for d in res.get("demandes_en_attente") or []
+                                      if notif.get(d.get("campagne")) != d.get("empreinte")]
+    return res
+
+
 def consolider(dossier: Path, ecrire: bool = False, fetch: bool = True) -> dict:
     if fetch:
         git(dossier, "fetch", "-q", "--prune", "origin")
@@ -130,6 +153,7 @@ def consolider(dossier: Path, ecrire: bool = False, fetch: bool = True) -> dict:
         "data/decisions.json": union_dict(base["data/decisions.json"], br["data/decisions.json"],
                                           rapport["conflits"], "decisions"),
         "data/campagnes.json": campagnes(base["data/campagnes.json"], br["data/campagnes.json"], rapport["conflits"]),
+        "data/agence.json": agence(base["data/agence.json"], br["data/agence.json"]),
     }
     rapport["avant_apres"] = {
         "journal_entrees": [len(base["data/journal_2424.json"]["entrees"]), len(res["data/journal_2424.json"]["entrees"])],

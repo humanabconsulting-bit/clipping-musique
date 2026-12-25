@@ -6,6 +6,10 @@ name: Consolider les données (branches des tâches planifiées)
 # champs du site, chef d'agence conservé). Rien n'est écrasé. Journal public : seulement des compteurs.
 # Les branches ne sont supprimées que sur demande (supprimer=true) et seulement si leur contenu est retrouvé dans main.
 on:
+  # 25/12 : les tâches planifiées de Claude ne peuvent écrire que sur des branches claude/* ; on les reporte
+  # dans main 17 min après chaque synchronisation de la salle (rien n'est supprimé par ce passage automatique)
+  schedule:
+    - cron: "40 1-23/3 * * *"
   workflow_dispatch:
     inputs:
       supprimer:
@@ -16,7 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: musique-donnees
+  group: consolidation-donnees
   cancel-in-progress: false
 
 jobs:
