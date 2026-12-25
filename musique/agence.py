@@ -364,7 +364,7 @@ def etat_clip(c: dict, decisions: dict) -> str:
     return "prete"
 
 
-TYPES_BASE = {"tiktok", "teaser", "autre", "clip_officiel", "exclusif"}
+TYPES_BASE = {"tiktok", "teaser", "autre", "clip_officiel", "exclusif", "bibliotheque_2424"}
 
 
 def audio_campagne(medias, cid, cle, titre, sons):
@@ -401,6 +401,8 @@ def video_de_campagne(medias: dict, cid: str, cle: str, titre: str = "", assets=
         qc = f.get("qualite") or {}
         if f.get("son") is False or not qc.get("audio") or not qc.get("video") or qc.get("ok") is not True:
             continue
+        if f.get("type") == "bibliotheque_2424" and f.get("classe_bibliotheque") != "a_habiller":
+            continue        # son modifié (speed up / slowed) ou inutilisable : jamais comme base
         if f.get("statut") != "QUALITE_VERIFIEE" or f.get("autorisation", "inconnue") in (None, "", "inconnue"):
             continue
         if titre and (not norm(titre) or norm(f.get("titre")) != norm(titre)):

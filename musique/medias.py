@@ -40,7 +40,7 @@ STATUTS = (
 A_SIGNALER = ("SOURCE_MANQUANTE", "LIEN_EXPIRE", "ACCES_REFUSE", "VALIDATION_NECESSAIRE")
 
 TYPES = ("clip_officiel", "audio", "master_audio", "backstage", "rushs", "teaser", "exclusif", "lifestyle",
-         "tiktok", "interview", "autre")
+         "tiktok", "interview", "autre", "bibliotheque_2424")
 
 EXT_VIDEO = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi"}
 EXT_AUDIO = {".wav", ".flac", ".mp3", ".m4a", ".aac", ".ogg", ".opus", ".aiff", ".aif"}
