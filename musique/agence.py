@@ -391,12 +391,13 @@ def audio_campagne(medias, cid, cle, titre, sons):
     return meilleurs[0] if len(meilleurs) == 1 else ""
 
 
-def video_de_campagne(medias: dict, cid: str, cle: str, titre: str = "", assets=None, deja=None, exclues=None) -> str:
+def video_de_campagne(medias: dict, cid: str, cle: str, titre: str = "", assets=None, deja=None, exclues=None,
+                      types=None) -> str:
     """Vérifier le lien campagne, la piste audio, la banque et la version avant le mode base.
     `exclues` : sources dont une vidéo a déjà été bloquée (nudité) — jamais reprises comme base."""
     candidats = []
     for f in (medias.get("medias") or {}).values():
-        if cid not in (f.get("campagnes") or []) or f.get("artiste") != cle or f.get("type") not in TYPES_BASE:
+        if cid not in (f.get("campagnes") or []) or f.get("artiste") != cle or f.get("type") not in (types or TYPES_BASE):
             continue
         qc = f.get("qualite") or {}
         if f.get("son") is False or not qc.get("audio") or not qc.get("video") or qc.get("ok") is not True:
@@ -656,6 +657,15 @@ def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en
                 cle, titre, assets=_assets_ou_sons(assets, sons), medias=medias, banque=banque,
                 audio_master=audio_campagne(medias or {}, cid, cle, titre, sons),
                 campagne_videos=videos_campagne(medias or {}, cid, cle, _bloquees(clips, cle)), demande=max(n, 1))
+        if inv["statut"] in (production.EN_ATTENTE_AUDIO_COMPLET, production.EN_ATTENTE_AUDIO_ET_VIDEO):
+            # 25/12 : vidéo officielle de la bibliothèque 2424 (sans sous-titres, avec le son du titre) → mode base,
+            # en attendant le son complet ; jamais une version au son modifié (speed up / slowed)
+            base = video_de_campagne(medias or {}, cid, cle, assets=assets, exclues=_bloquees(clips, cle),
+                                     types={"bibliotheque_2424"})
+            if base:
+                inv = {"audio": {"fichier": base, "nature": "video_avec_son"}, "reference": "", "possibles": n,
+                       "statut": production.PRET_PRODUCTION, "manque": [], "demande": n, "titre": titre,
+                       "images": {}, "audio_trop_courts": [], "source": "bibliotheque_2424"}
         ev["inventaire"] = inv
         if inv["statut"] in (production.EN_ATTENTE_AUDIO_COMPLET, production.EN_ATTENTE_AUDIO_ET_VIDEO,
                              production.EN_ATTENTE_VIDEO_ARTISTE):
