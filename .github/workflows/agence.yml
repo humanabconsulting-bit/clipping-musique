@@ -33,6 +33,23 @@ jobs:
         with:
           jeton: ${{ secrets.DONNEES_TOKEN }}
           lourd: "false"
+      - name: "🧩 Données des tâches planifiées (branches claude/*)"
+        # 25/12 : une participation faite par la tâche planifiée 2424 arrive sur une branche à part ; on la reporte
+        # AVANT le passage, sinon la campagne rejointe n'est pas produite. Rien n'est supprimé.
+        run: |
+          git -C donnees fetch -q --unshallow 2>/dev/null || git -C donnees fetch -q origin
+          python3 - <<'PY' || echo "consolidation impossible : passage sur main seul"
+          import json, subprocess, sys
+          sys.path.insert(0, "outils")
+          import consolider_branches as cb
+          from pathlib import Path
+          r = cb.consolider(Path("donnees"), ecrire=False)
+          if r["autres_fichiers"]:
+              print("fichiers inattendus sur une branche : pas de report"); sys.exit(0)
+          cb.consolider(Path("donnees"), ecrire=True, fetch=False)
+          print("branches lues :", len(r["branches"]), "| avant/après :", r["avant_apres"])
+          PY
+
       - name: "🧠 Passage du chef d'agence"
         run: python -m musique.agence --ecrire --discret
       - name: "📊 Sauvegarde"
