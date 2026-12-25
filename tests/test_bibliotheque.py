@@ -52,14 +52,16 @@ class Bibliotheque(unittest.TestCase):
     def test_base_bibliotheque_seulement_a_habiller(self):
         from musique import agence
         qc = {"ok": True, "audio": {"codec": "aac"}, "video": {"largeur": 1080}}
-        def fiche(nom, classe):
+        def fiche(nom, classe, duree=40):
             return {"campagnes": ["c"], "artiste": "x", "type": "bibliotheque_2424", "qualite": qc, "titre": "T",
                     "classe_bibliotheque": classe, "statut": "QUALITE_VERIFIEE", "autorisation": b.AUTORISATION,
-                    "duree": 29, "emplacements": [f"release:entrees/{nom}"]}
+                    "duree": duree, "emplacements": [f"release:entrees/{nom}"]}
         reg = {"medias": {"1": fiche("x_speedup_1.mp4", "matiere")}}
         self.assertEqual(agence.video_de_campagne(reg, "c", "x", types={"bibliotheque_2424"}), "")
         reg["medias"]["2"] = fiche("x_ambiance_2.mp4", "a_habiller")
         self.assertEqual(agence.video_de_campagne(reg, "c", "x", types={"bibliotheque_2424"}), "x_ambiance_2.mp4")
+        reg["medias"] = {"3": fiche("x_ambiance_3.mp4", "a_habiller", duree=29)}   # trop court pour le montage
+        self.assertEqual(agence.video_de_campagne(reg, "c", "x", types={"bibliotheque_2424"}), "")
 
 
 if __name__ == "__main__":

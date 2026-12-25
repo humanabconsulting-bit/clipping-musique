@@ -404,6 +404,8 @@ def video_de_campagne(medias: dict, cid: str, cle: str, titre: str = "", assets=
             continue
         if f.get("type") == "bibliotheque_2424" and f.get("classe_bibliotheque") != "a_habiller":
             continue        # son modifié (speed up / slowed) ou inutilisable : jamais comme base
+        if f.get("type") == "bibliotheque_2424" and (f.get("duree") or 0) < 30:
+            continue        # le montage exige 30–45 s de son continu (SOURCE_AUDIO_TROP_COURTE) : pas de montage voué à l'échec
         if f.get("statut") != "QUALITE_VERIFIEE" or f.get("autorisation", "inconnue") in (None, "", "inconnue"):
             continue
         if titre and (not norm(titre) or norm(f.get("titre")) != norm(titre)):
