@@ -195,6 +195,7 @@ chaque campagne et chaque publication » :
   les journaux, les captures, les messages, le dépôt ou un service tiers. En lecture, ne répondre à aucune invitation.
 - Le propriétaire ouvre lui-même la bibliothèque avec son code personnel sur le site indiqué dans la campagne.
   Utiliser les fichiers autorisés déposés localement. Le connecteur de projection ne se connecte pas à la bibliothèque.
+  **Remplacé le 25/12 (« Option B automatique »)** : voir « Connecteur de la bibliothèque 2424 » plus bas.
 - Le Mac prépare un dossier par campagne active signalée dont le budget restant atteint 100 €.
   Ne pas envoyer les prêts-à-poster dans la banque Lifestyle ni les traiter comme des masters audio.
   Priorité à la version sans texte pour l'adaptation. Garder les originaux intacts. Conserver les crédits.
@@ -226,3 +227,17 @@ chaque campagne et chaque publication » :
   jamais un post parti ni à moins de 15 min ; doute → signalé seulement.
 - **Statistiques** (`performances.py`) : chiffres à 24 h / 48 h / 7 j, par compte, horaire, durée, montage, ambiance, début, campagne ;
   `preferences` (seulement si prouvé) → horaires proposés, ambiances (1 variante sur 2) et durée cible (toujours dans 30–45 s).
+
+## Connecteur de la bibliothèque 2424 (25/12, « Option B automatique » validée par le propriétaire)
+- `outils/2424/bibliotheque/connecteur.js` : sur une campagne REJOINTE, seule exception à la lecture seule = l'action du site
+  qui charge la carte « Bibliothèque » (identifiant `40a5cfb0…`, corps exactement `[id]`) ; si l'identifiant change → arrêt
+  `ACTION_CHANGEE`. Le code personnel reste EN MÉMOIRE (jamais écrit, masqué dans les erreurs) ; aucun lien de téléchargement
+  stocké. Sur le portail : seulement GET + POST `/connexion`. Téléchargement par l'événement `download`, version SANS sous-titres,
+  jamais les onglets au son modifié (speed up, slowed).
+- `musique/bibliotheque.py passage --a-deposer` (tâche planifiée 2424, étape 4 sexies) : campagnes rejointes, budget ≥ 100 €,
+  réserve < 6 vidéos « à habiller » ; 4 fichiers max par passage ; campagne sans bibliothèque revue une fois par jour.
+  Classement `a_habiller` / `matiere` / `inutilisable` (champ `classe_bibliotheque`, type `bibliotheque_2424`), doublons par sha256.
+  La session Claude ne peut pas envoyer de gros fichiers dans les Releases : fichiers poussés dans `a-deposer/<release>/` du dépôt
+  privé, puis workflow `deposer.yml` (dossier + artiste, lignes `A_DEPOSER`) qui les range et note `emplacements`.
+- Chef d'agence : sans son complet, une vidéo `a_habiller` de la bibliothèque sert de BASE (son d'origine du titre).
+- État : `data/bibliotheque_2424.json` (onglets, inventaire, fichiers déjà pris — jamais de code ni de lien).
