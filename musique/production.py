@@ -150,15 +150,51 @@ def dossier_depot(cle: str, campagne: dict) -> str:
     return f"{DOSSIER_IMPORT}/{cle}/{slug(campagne.get('titre') or campagne.get('id') or '')}"
 
 
+DOSSIER_MAC = "/Users/macbookair/ClippingMusique/a-importer"
+
+
+def etat_ressources(campagne: dict, cid: str, medias: dict | None) -> list[dict]:
+    """Ressources listées par la campagne, chacune marquée disponible (déjà récupérée et contrôlée) ou non."""
+    from urllib.parse import urlparse
+    recues, par_type = {}, {}
+    for mid, f in ((medias or {}).get("medias") or {}).items():
+        if cid in (f.get("campagnes") or []) and (f.get("qualite") or {}).get("ok") is True:
+            for u in f.get("urls") or []:
+                recues[u.split("?")[0].rstrip("/")] = mid
+            if not f.get("urls"):                       # fiche sans lien d'origine : rapprochement par nature
+                par_type.setdefault(f.get("type") or "", []).append(mid)
+    out = []
+    for r in campagne.get("ressources") or []:
+        u = (r.get("url") or "").strip()
+        if not u:
+            continue
+        mid = recues.get(u.split("?")[0].rstrip("/"))
+        if not mid and "tiktok" in urlparse(u).netloc and par_type.get("tiktok"):
+            mid = par_type["tiktok"].pop(0)
+        out.append({"nom": r.get("nom") or r.get("type") or "ressource", "url": u, "disponible": bool(mid),
+                    "media": mid})
+    return out
+
+
+def _lien(r: dict) -> str:
+    return f"[{r['nom']}]({r['url']})"
+
+
 def demande_ressources(campagne: dict, cle: str, invs: list[dict], liens: list[str] | None = None,
-                       identite: dict | None = None) -> dict | None:
-    """Message unique par campagne quand des recherches automatiques ont échoué. None si rien ne manque."""
+                       identite: dict | None = None, ressources: list[dict] | None = None,
+                       dossier_mac: str | None = None) -> dict | None:
+    """Message unique par campagne. 25/12 : trois parties — INDISPENSABLES pour commencer (seulement si rien ne
+    peut démarrer), FACULTATIVES pour diversifier, DÉJÀ DISPONIBLES — avec liens cliquables et chemin exact.
+    Une campagne n'attend jamais TOUS les fichiers : dès qu'une ressource suffit, la production démarre.
+    None si rien ne manque."""
     manquent = [i for i in invs if {"audio", "images"} & set(i.get("manque") or [])]
-    if not manquent:
+    res_l = ressources or []
+    absentes = [r for r in res_l if not r["disponible"]]
+    if not manquent and not absentes:
         return None
     titre_c = campagne.get("titre") or "campagne"
     budget = campagne.get("budget_restant")
-    l = [f"🟠 CAMPAGNE — {titre_c}"]
+    l = [f"🟠 CAMPAGNE — {titre_c}" if manquent else f"🔵 CAMPAGNE — {titre_c} (production en cours, rien de bloquant)"]
     if budget is not None:
         l.append(f"Budget restant : {float(budget):.0f} €")
     l.append(f"Production prévue : {sum(int(i.get('demande') or 0) for i in invs)} vidéo(s)")
@@ -185,6 +221,44 @@ def demande_ressources(campagne: dict, cle: str, invs: list[dict], liens: list[s
     for t in besoin_images:
         l.append(f"❌ Images de l'artiste manquantes : « {t} »")
     l.append("")
+    if ressources is not None:
+        dispo = [r for r in res_l if r["disponible"]]
+        if manquent:
+            l.append("🔴 Indispensable pour commencer :")
+            if all(i.get("video_avec_son") for i in manquent):
+                l.append("   UNE SEULE de ces vidéos avec le son suffit (les autres serviront à diversifier) :")
+                l += [f"   • {_lien(r)}" for r in absentes] or ["   • une vidéo de l'artiste avec le son"]
+            else:
+                for i in manquent:
+                    if "audio" in i["manque"]:
+                        l.append(f"   • le morceau complet « {i['titre']} » (fichier audio ou clip avec le son)")
+                    if "images" in i["manque"]:
+                        l.append(f"   • des vidéos de l'artiste pour « {i['titre']} »")
+        facult = [] if manquent and all(i.get("video_avec_son") for i in manquent) else absentes
+        if facult:
+            l.append("🟡 Facultatif, pour diversifier :")
+            l += [f"   • {_lien(r)}" for r in facult]
+        if dispo:
+            l.append("🟢 Déjà disponible :")
+            l += [f"   • {_lien(r)}" for r in dispo]
+        refs = [u for u in (liens or []) if u and u not in {r["url"] for r in res_l}]
+        if identite and identite.get("lien"):
+            refs.append(identite["lien"])
+        if identite and (identite.get("isrc") or identite.get("duree_s")):
+            l.append(f"Référence officielle : ISRC {identite.get('isrc') or '?'}, {identite.get('duree_s') or '?'} s")
+        if refs:
+            l.append("Autres liens officiels : " + " · ".join(f"[lien]({u})" for u in dict.fromkeys(refs)))
+        chemin = f"{dossier_mac or DOSSIER_MAC}/{cle}/{slug(campagne.get('titre') or campagne.get('id') or '')}/"
+        l.append(f"📁 Dossier de dépôt sur le Mac : `{chemin}` (ou envoie les fichiers directement dans le chat Claude)")
+        l.append("La production démarre dès qu'UNE ressource suffisante arrive (vérification toutes les 30 min).")
+        besoin_audio = [i["titre"] for i in manquent if "audio" in i["manque"]]
+        besoin_images = [i["titre"] for i in manquent if "images" in i["manque"]]
+        cle_msg = hashlib.sha256(("|".join(sorted(besoin_audio)) + "#" + "|".join(sorted(besoin_images)) + "#"
+                                  + "|".join(sorted(r["url"] for r in absentes)) + "#"
+                                  + (campagne.get("id") or titre_c)).encode()).hexdigest()[:16]
+        return {"campagne": campagne.get("id") or titre_c, "texte": "\n".join(l), "empreinte": cle_msg,
+                "audio": besoin_audio, "images": besoin_images, "dossier": chemin,
+                "bloquant": bool(manquent)}
     if manquent and all(i.get("video_avec_son") for i in manquent):
         l.append("J'ai besoin des vidéos AVEC LE SON citées dans le brief (émission, clip, freestyle) : "
                  "les liens de la campagne ne sont pas téléchargeables automatiquement (YouTube interdit, "

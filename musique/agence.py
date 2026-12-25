@@ -187,6 +187,20 @@ def budget_confirme(c: dict, cid: str, memoire: dict, maintenant_utc: datetime) 
     return c
 
 
+def comptes_utilisables(cfg: dict) -> dict:
+    """25/12 : un compte dont la clé Buffer est refusée (401, contrôle fait à chaque publication) ne compte ni dans
+    la capacité de publication ni dans le choix des comptes, tant que le contrôle suivant ne le voit pas réparé."""
+    from .commun import DATA, lire
+    etat = lire(DATA / "comptes_buffer.json", {}) or {}
+    chaines = []
+    for ch in cfg.get("chaines", []):
+        e = etat.get(ch.get("nom")) or {}
+        if ch.get("actif") and e.get("ok") is False:
+            ch = {**ch, "actif": False, "buffer_erreur": e.get("erreur") or "connexion Buffer refusée"}
+        chaines.append(ch)
+    return {**cfg, "chaines": chaines}
+
+
 def evaluer(c: dict, crit: dict, artistes: dict, maintenant_utc: datetime) -> dict:
     """Décision pour UNE campagne + motifs lisibles. Ne lève jamais."""
     contraintes = []
@@ -788,11 +802,41 @@ def notification(clips: list[dict], decisions: dict, cfg: dict, campagnes: dict,
             f"seront programmées (créneaux 15 h 30 / 18 h 30 / 21 h).\n" + "\n".join(lignes))
 
 
+FIN_CAMPAGNE = ("TERMINEE", "IGNOREE")
+
+
+def buffer_a_annuler(clips: list[dict], decisions: dict, campagnes: dict, maintenant_utc: datetime) -> list[str]:
+    """25/12 : vidéos déjà PROGRAMMÉES dans Buffer (pas encore parties) dont la campagne est terminée ou épuisée
+    (lecture du site confirmée). Signalées au propriétaire, une fois, pour qu'il décide de les annuler."""
+    from zoneinfo import ZoneInfo
+    tz = ZoneInfo("Europe/Paris")
+    out = []
+    for c in clips:
+        d = decisions.get(c["id"]) or {}
+        if d.get("annulation_signalee") or d.get("statut") == "publie" or d.get("opposition"):
+            continue
+        a_venir = [i for i in (d.get("buffer") or {}).values()
+                   if isinstance(i, dict) and i.get("post") not in (None, "manuel") and (i.get("prevu") or "") > maintenant_utc.isoformat()]
+        if not a_venir:
+            continue
+        camp = campagnes.get(d.get("campagne") or "") or {}
+        fin = camp.get("statut") in FIN_CAMPAGNE or norm(camp.get("statut_site") or "") in FIN_SITE
+        if not fin:
+            continue
+        q = datetime.fromisoformat(a_venir[0]["prevu"]).astimezone(tz)
+        out.append(f"• {c['code']} — {camp.get('titre', '?')} : programmée le {q:%d/%m à %H h %M} sur "
+                   f"{a_venir[0].get('chaine', '?')} alors que la campagne est terminée → à annuler ?")
+    return out
+
+
 def noter_notifiees(codes: list[str], clips: list[dict], decisions: dict, quand: str) -> int:
     n = 0
     for c in clips:
         if c["code"] in codes:
-            decisions.setdefault(c["id"], {})["notifie_le"] = quand
+            d = decisions.setdefault(c["id"], {})
+            if (d.get("buffer") or {}) and not d.get("notifie_le") and d.get("statut") in ("approuve",):
+                d["annulation_signalee"] = quand      # signalée dans la partie « à annuler »
+            d["notifie_le"] = d.get("notifie_le") or quand
             n += 1
     return n
 
@@ -858,6 +902,7 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
           tracklist=None, resoudre=None, statut_run=None) -> dict:
     """Un passage. Avec ecrire=False : calcule seulement (simulation). Retourne un résumé ; met à jour `etat`,
     `campagnes` (participations autorisées) et `decisions` seulement si ecrire=True et l'agence est active."""
+    cfg = comptes_utilisables(cfg)
     a = regl(cfg)
     actif = vrai(a["actif"]) and ecrire
     artistes = {x["cle"]: x for x in cfg.get("artistes", [])} if isinstance(cfg.get("artistes"), list) \
@@ -882,6 +927,10 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
             ev = evaluer(c_eval, a["criteres"], artistes, maintenant_utc)
             if c_eval.get("budget_a_confirmer"):
                 ev.setdefault("motifs", []).append(c_eval["budget_a_confirmer"])
+                if ev.get("decision") == "PRODUIRE":
+                    # 25/12 (demande du propriétaire) : on ne produit PAS sur un budget non confirmé
+                    ev.update(decision="A_EXAMINER", statut_production="EN_ATTENTE_BUDGET",
+                              bloque="budget à confirmer sur 2424media")
         except Exception as e:  # noqa: BLE001 — une campagne illisible n'arrête pas les autres
             ev = {"decision": "A_EXAMINER", "motifs": [f"erreur d'analyse ({type(e).__name__})"]}
             res["erreurs"].append(cid)
@@ -999,7 +1048,9 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
             ev["tracklist_en_attente"] = (etat.get("tracklists") or {}).get(cid, {}).get("echecs")
             continue                          # tracklist momentanément indisponible : on réessaiera, rien à demander
         d = production.demande_ressources({**campagnes[cid], "id": cid}, ev["artiste"], invs,
-                                          liens=liens_campagne(campagnes[cid]), identite=rec.get("identite"))
+                                          liens=liens_campagne(campagnes[cid]), identite=rec.get("identite"),
+                                          ressources=production.etat_ressources(campagnes[cid], cid, reg),
+                                          dossier_mac=a.get("dossier_mac"))
         if d:
             demandes.append(d)
     deja_dem = etat.get("demandes_notifiees") or {}
@@ -1131,7 +1182,12 @@ def main(argv=None) -> int:
     etat = lire(DATA / "agence.json", {"version": 1})
     now = datetime.now(timezone.utc)
     if a.commande == "notification":
-        print(notification(clips, decisions, cfg, camp_fichier["campagnes"], {}))
+        texte = notification(clips, decisions, cfg, camp_fichier["campagnes"], {})
+        annul = buffer_a_annuler(clips, decisions, camp_fichier["campagnes"], now)
+        if annul:
+            texte = (texte + "\n\n" if texte else "") + ("⚠ Déjà programmées dans Buffer, campagne terminée "
+                                                          "(rien n'est annulé sans ton accord) :\n" + "\n".join(annul))
+        print(texte)
         return 0
     if a.commande == "demandes":
         # ressources introuvables après toutes les recherches : UN message par campagne, jamais répété

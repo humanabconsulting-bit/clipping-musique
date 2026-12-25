@@ -180,3 +180,39 @@ class Budget(unittest.TestCase):
     def test_baisse_normale(self):
         c = {"budget_total": 350, "budget_restant": 0, "statut_site": "en_cours", "derniere_verification": "x"}
         self.assertEqual(agence.budget_confirme(c, "c", {}, T)["budget_restant"], 0)
+
+
+class Regles2512(unittest.TestCase):
+    def test_une_ressource_suffit_liens_et_chemin(self):
+        from musique import production
+        camp = {"id": "j", "titre": "JKSN", "brief": "libre", "ressources": [
+            {"nom": "Clip Düsseldorf", "url": "https://youtu.be/a"}, {"nom": "Booska P", "url": "https://we.tl/b"}]}
+        inv = {"titre": "JKSN", "demande": 3, "manque": ["audio", "images"], "video_avec_son": True}
+        r = production.etat_ressources(camp, "j", {"medias": {}})
+        d = production.demande_ressources(camp, "jksn", [inv], ressources=r)
+        self.assertIn("UNE SEULE de ces vidéos", d["texte"])
+        self.assertIn("[Clip Düsseldorf](https://youtu.be/a)", d["texte"])
+        self.assertIn("/Users/macbookair/ClippingMusique/a-importer/jksn/jksn/", d["texte"])
+        # le clip arrive : il est « disponible », le reste devient facultatif
+        med = {"medias": {"M1": {"campagnes": ["j"], "urls": ["https://youtu.be/a"], "qualite": {"ok": True}}}}
+        r = production.etat_ressources(camp, "j", med)
+        d = production.demande_ressources(camp, "jksn", [dict(inv, manque=[])], ressources=r)
+        self.assertIn("🟢 Déjà disponible", d["texte"])
+        self.assertIn("🟡 Facultatif", d["texte"])
+        self.assertFalse(d["bloquant"])
+
+    def test_compte_buffer_refuse_hors_capacite(self):
+        from unittest.mock import patch
+        cfg = {"chaines": [{"nom": "@a", "actif": True}, {"nom": "@b", "actif": True}]}
+        with patch("musique.commun.lire", return_value={"@b": {"ok": False, "erreur": "401"}}):
+            out = agence.comptes_utilisables(cfg)
+        self.assertEqual([c["actif"] for c in out["chaines"]], [True, False])
+
+    def test_buffer_a_annuler(self):
+        clips = [{"id": "M1", "code": "M1"}, {"id": "M2", "code": "M2"}]
+        dec = {"M1": {"campagne": "fin", "buffer": {"x": {"post": "p", "prevu": "2026-12-26T14:30:00+00:00", "chaine": "@a"}}},
+               "M2": {"campagne": "ok", "buffer": {"x": {"post": "p", "prevu": "2026-12-26T14:30:00+00:00"}}}}
+        camps = {"fin": {"titre": "Leto", "statut": "TERMINEE"}, "ok": {"statut": "REJOINTE", "statut_site": "en_cours"}}
+        out = agence.buffer_a_annuler(clips, dec, camps, T)
+        self.assertEqual(len(out), 1)
+        self.assertIn("M1", out[0])

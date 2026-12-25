@@ -56,7 +56,8 @@ class Scenarios(Base):
         self.assertEqual(res["montages"], [])
         self.assertEqual(res["statuts"]["c"], production.EN_ATTENTE_VIDEO_ARTISTE)
         (d,) = res["demandes"]
-        self.assertIn("uniquement de vidéos de l'artiste", d["texte"])
+        self.assertIn("des vidéos de l'artiste pour « RED FLAG »", d["texte"])
+        self.assertIn("🔴 Indispensable pour commencer", d["texte"])
         self.assertNotIn("❌ Son complet", d["texte"])          # jamais une ressource déjà là
         self.assertIn("✅ Son complet « RED FLAG » disponible", d["texte"])
 
@@ -66,7 +67,7 @@ class Scenarios(Base):
         self.assertEqual(res["montages"], [])                   # plus de montage raccourci sur le TikTok de 16 s
         self.assertEqual(res["statuts"]["c"], production.EN_ATTENTE_AUDIO_COMPLET)
         (d,) = res["demandes"]
-        self.assertIn("uniquement du morceau complet", d["texte"])
+        self.assertIn("le morceau complet « RED FLAG »", d["texte"])
         self.assertIn("Vidéo courte disponible", d["texte"])
         self.assertIn("✅ Images de l'artiste disponibles", d["texte"])
         self.assertIn("https://vm.tiktok.com/ZGd4bUbDA/", d["texte"])
@@ -77,7 +78,7 @@ class Scenarios(Base):
         res = self.passage(medias=registre(False), banque={"banque-lecrime": {}, "banque-generale": {}})
         self.assertEqual(res["statuts"]["c"], production.EN_ATTENTE_AUDIO_ET_VIDEO)
         (d,) = res["demandes"]                                  # UN seul message pour les deux besoins
-        self.assertIn("morceau complet ET de vidéos", d["texte"])
+        self.assertIn("• des vidéos de l'artiste pour « RED FLAG »", d["texte"])
         self.assertEqual((d["audio"], d["images"]), (["RED FLAG"], ["RED FLAG"]))
 
     def test_D_tiktok_court_et_son_complet(self):

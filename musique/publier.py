@@ -313,8 +313,32 @@ def annuler_codes(codes: str, raison: str = "") -> None:
     ecrire(DECISIONS, decisions)
 
 
+def verifier_comptes(cfg: dict, maintenant_utc: datetime) -> None:
+    """Connexion réelle de chaque compte à Buffer (clé acceptée ?), notée dans data/comptes_buffer.json :
+    un compte refusé (401) sort de la capacité et du planning jusqu'au contrôle suivant réussi."""
+    etat = lire(DATA / "comptes_buffer.json", {}) or {}
+    for ch in cfg.get("chaines", []):
+        if not ch.get("actif"):
+            continue
+        buffer.CLE = ch.get("buffer_cle", "BUFFER_API_KEY_MUSIQUE")
+        try:
+            buffer.organisations()
+            etat[ch["nom"]] = {"ok": True, "le": maintenant_utc.isoformat(timespec="seconds")}
+        except Exception as e:  # noqa: BLE001
+            code = "401" if "401" in str(e) else type(e).__name__
+            etat[ch["nom"]] = {"ok": False, "erreur": f"clé Buffer refusée ({code})" if code == "401" else code,
+                               "le": maintenant_utc.isoformat(timespec="seconds")}
+            print(f"✘ {ch['nom']} : connexion Buffer refusée ({code}) → hors capacité et hors planning")
+    ecrire(DATA / "comptes_buffer.json", etat)
+
+
 def main(planning_seul: bool = False) -> None:
     cfg = reglages()
+    try:
+        verifier_comptes(cfg, datetime.now(timezone.utc))
+    except Exception as e:  # noqa: BLE001 — le contrôle ne bloque jamais la publication des autres comptes
+        print(f"contrôle des comptes Buffer impossible : {e}")
+    cfg = agence.comptes_utilisables(cfg)
     clips_l = lire(CLIPS, [])
     decisions = lire(DECISIONS, {})
     maintenant_utc = datetime.now(timezone.utc)
