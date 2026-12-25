@@ -161,6 +161,32 @@ def contraintes_brief(brief: str) -> tuple[list[str], list[str], list[str]]:
     return interdits, [], [sans_interdits]
 
 
+def budget_confirme(c: dict, cid: str, memoire: dict, maintenant_utc: datetime) -> dict:
+    """25/12 : un budget lu à 0 € (ou 100 % utilisé) juste après une lecture à plus de 50 % restants, sur une campagne
+    toujours « en cours », est probablement une erreur de lecture (vu sur JKSN juste après la participation). Il
+    n'arrête la production qu'après CONFIRMATION par une lecture suivante du site. Retourne la campagne à évaluer."""
+    lu = c.get("derniere_verification") or ""
+    restant, pct, total = c.get("budget_restant"), c.get("pourcentage_utilise"), c.get("budget_total") or 0
+    hist = memoire.setdefault(cid, [])
+    if lu and (not hist or hist[-1]["lu"] != lu):
+        hist.append({"lu": lu, "restant": restant, "pct": pct})
+        del hist[:-6]
+    vide = (isinstance(restant, (int, float)) and restant <= 0) or (isinstance(pct, (int, float)) and pct >= 100)
+    if not vide or norm(c.get("statut_site") or "") in FIN_SITE:
+        return c
+    avant = [h for h in hist[:-1] if isinstance(h.get("restant"), (int, float)) and total and h["restant"] > total / 2]
+    zeros = [h for h in hist if h is not hist[-1] and (h.get("restant") or 0) <= 0 and h.get("restant") is not None]
+    if avant and not zeros:
+        try:
+            recent = maintenant_utc - datetime.fromisoformat(avant[-1]["lu"].replace("Z", "+00:00")) < timedelta(hours=24)
+        except ValueError:
+            recent = False
+        if recent:
+            return {**c, "budget_restant": None, "pourcentage_utilise": None,
+                    "budget_a_confirmer": f"budget lu à 0 € juste après {avant[-1]['restant']:.0f} € : à confirmer à la prochaine lecture"}
+    return c
+
+
 def evaluer(c: dict, crit: dict, artistes: dict, maintenant_utc: datetime) -> dict:
     """Décision pour UNE campagne + motifs lisibles. Ne lève jamais."""
     contraintes = []
@@ -846,9 +872,13 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
                     res["artistes_ajoutes"].append(nouv)
         except Exception:  # noqa: BLE001 — fiche illisible : traitée (à examiner) juste après
             pass
+    budgets = etat.setdefault("budgets", {}) if actif else json.loads(json.dumps(etat.get("budgets") or {}))
     for cid, c in campagnes.items():
         try:
-            ev = evaluer(c, a["criteres"], artistes, maintenant_utc)
+            c_eval = budget_confirme(c, cid, budgets, maintenant_utc)
+            ev = evaluer(c_eval, a["criteres"], artistes, maintenant_utc)
+            if c_eval.get("budget_a_confirmer"):
+                ev.setdefault("motifs", []).append(c_eval["budget_a_confirmer"])
         except Exception as e:  # noqa: BLE001 — une campagne illisible n'arrête pas les autres
             ev = {"decision": "A_EXAMINER", "motifs": [f"erreur d'analyse ({type(e).__name__})"]}
             res["erreurs"].append(cid)

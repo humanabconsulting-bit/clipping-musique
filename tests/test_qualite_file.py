@@ -164,3 +164,19 @@ class Horaire(unittest.TestCase):
         self.assertEqual(h, "2026-12-26T14:30:00+00:00")
         h = agence.proposer_horaire({"artiste": "b", "titre_son": "u"}, ch, dec, T, tz)
         self.assertEqual(h, "2026-12-25T14:30:00+00:00")       # autre son : 15 h 30 le jour même (≥ 2 h après)
+
+
+class Budget(unittest.TestCase):
+    def test_zero_soudain_a_confirmer_puis_confirme(self):
+        mem = {"c": [{"lu": "2026-12-25T12:51:00Z", "restant": 348.93, "pct": 0.3}]}
+        c = {"budget_total": 350, "budget_restant": 0, "pourcentage_utilise": 100, "statut_site": "en_cours",
+             "derniere_verification": "2026-12-25T14:27:20Z"}
+        r = agence.budget_confirme(c, "c", mem, T)
+        self.assertIsNone(r["budget_restant"])
+        self.assertIn("à confirmer", r["budget_a_confirmer"])
+        c2 = dict(c, derniere_verification="2026-12-25T17:30:00Z")   # 2e lecture : toujours 0 → confirmé
+        self.assertEqual(agence.budget_confirme(c2, "c", mem, T)["budget_restant"], 0)
+
+    def test_baisse_normale(self):
+        c = {"budget_total": 350, "budget_restant": 0, "statut_site": "en_cours", "derniere_verification": "x"}
+        self.assertEqual(agence.budget_confirme(c, "c", {}, T)["budget_restant"], 0)
