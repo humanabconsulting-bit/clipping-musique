@@ -711,13 +711,21 @@ def notification(clips: list[dict], decisions: dict, cfg: dict, campagnes: dict,
         d = decisions.get(c["id"], {})
         camp = campagnes.get(d.get("campagne", ""), {}).get("titre", "—")
         av = avertissements(c, cfg, d)
+        hp = ""
+        if d.get("horaire_propose"):
+            from zoneinfo import ZoneInfo
+            q = datetime.fromisoformat(d["horaire_propose"]).astimezone(ZoneInfo("Europe/Paris"))
+            hp = f" · horaire proposé : {q:%d/%m à %H h %M}"
         lignes.append(f"• {c['code']} — {c.get('artiste_nom', c['artiste'])} « {c.get('titre_son', '')} » "
-                      f"({c.get('duree', 0):.0f} s) · campagne : {camp} · compte : {d.get('chaine_prevue', 'à choisir')}"
+                      f"({c.get('duree', 0):.0f} s) · campagne : {camp} · compte : {d.get('chaine_prevue', 'à choisir')}{hp}"
                       f" · aperçu : {liens_apercu.get(c['code'], 'salle de projection')}"
                       + (f"\n    ⚠ {' ; '.join(av)} → restera bloquée" if av else ""))
     if not lignes:
         return ""
     delai = a["validation_par_exception"]["delai_opposition_heures"]
+    if not vrai(a["validation_par_exception"].get("actif")):
+        return (f"🎬 {len(lignes)} vidéo(s) prête(s), contrôlées, dans la salle : à valider ou refuser "
+                f"(rien ne part sans ta validation).\n" + "\n".join(lignes))
     return (f"🎬 {len(lignes)} vidéo(s) prête(s). Sans refus de ta part dans {delai} h, celles sans avertissement "
             f"seront programmées (créneaux 15 h 30 / 18 h 30 / 21 h).\n" + "\n".join(lignes))
 
