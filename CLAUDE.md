@@ -241,3 +241,11 @@ chaque campagne et chaque publication » :
   privé, puis workflow `deposer.yml` (dossier + artiste, lignes `A_DEPOSER`) qui les range et note `emplacements`.
 - Chef d'agence : sans son complet, une vidéo `a_habiller` de la bibliothèque sert de BASE (son d'origine du titre).
 - État : `data/bibliotheque_2424.json` (onglets, inventaire, fichiers déjà pris — jamais de code ni de lien).
+
+## Rallonge intelligente (25/12, demandée par le propriétaire — réflexe permanent)
+- Une vidéo avec son un peu trop courte (ex. 29 s de la bibliothèque 2424) n'est plus refusée : `musique/rallonge.py`
+  (appelé par run.py en mode base) la garde jusqu'au dernier temps, colle un plan LIFESTYLE (banque générale, qualité,
+  luminosité proche de la fin, pas vu dans les 4 dernières vidéos) et prolonge le son en reprenant les dernières mesures
+  entières sur le tempo (raccord 30 ms, fondu de sortie) jusqu'à 30 + 2 s. Pas de silence, pas de ralenti.
+- Au plus 12 s à combler. Au-delà (ou rallonge impossible) : le son complet est demandé au propriétaire en UNE
+  notification courte (campagne, titre, dossier Drive où le déposer) ; une fois déposé, le montage repart seul.

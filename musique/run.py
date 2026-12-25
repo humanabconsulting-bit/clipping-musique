@@ -30,7 +30,7 @@ import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import (analyse_audio, cadrage, controles, entrees, legende, montage, montage_beat, paroles, passages, react,
+from . import (analyse_audio, rallonge, cadrage, controles, entrees, legende, montage, montage_beat, paroles, passages, react,
                texte, variantes, visuels)
 from .commun import (CLIPS, DATA, EN_DIRECT, ETAT, PASSAGES, PREFIXE_CODE, SORTIE, TRAVAIL, Journal, artiste,
                      ecrire, lire, maintenant, reglages, sur_github)
@@ -150,6 +150,31 @@ def etape_recherche(params: dict) -> None:
         raise RuntimeError(f"{source.name} n'a pas d'image : utilise le mode « son » ou « lifestyle »")
     log(f"Source : {source.name} ({mmss(info['duree'])}"
         + (f", {info['largeur']}×{info['hauteur']}" if info["video"] else ", audio seul") + ")")
+
+    # 1 bis. RALLONGE INTELLIGENTE (25/12, demande du propriétaire) : vidéo avec son un peu trop courte (ex. 29 s
+    # de la bibliothèque 2424) → gardée en entier, complétée par un plan lifestyle et la reprise des dernières
+    # mesures sur le tempo, jusqu'à dmin + 2 s. Au-delà de 12 s manquantes : il faut le morceau complet.
+    dmin0, _ = duree_bornes(params.get("duree"), cfg)
+    if (mode == "base" and info["video"] and not params.get("duree_libre") and not params.get("demo")
+            and rallonge.a_rallonger(info["duree"], dmin0)):
+        try:
+            a0 = montage.extraire_audio(source, TRAVAIL / "source_courte.wav", taux=22050, mono=True)
+            beats = analyse_audio.analyser(a0)["beats"]
+            visuels.FAVORIS = [str(f).lower() for f in cfg.get("lifestyle_favoris", [])]
+            plans = [dict(p, palier=visuels.palier(p, regles_qualite(params, cfg)))
+                     for p in visuels.plans_banque(fiche["cle"], ["generale"])]
+            besoin = dmin0 + rallonge.MARGE - info["duree"] + 2
+            plan = rallonge.choisir_plan(plans, rallonge.luminosite_fin(source, info["duree"] - 0.5),
+                                         _plans_recents(), besoin)
+            if not plan:
+                raise ValueError("aucun plan lifestyle assez long et de qualité suffisante")
+            source, r = rallonge.rallonger(source, info, dmin0, visuels.chemin_plan(plan), beats, TRAVAIL)
+            info = montage.infos_video(source)
+            etat["rallonge"] = r
+            log(f"Rallonge : vidéo gardée jusqu'à {r['coupe']:.1f} s, puis plan lifestyle « {plan['nom']} » "
+                f"et reprise des dernières mesures → {r['duree']:.1f} s")
+        except Exception as e:  # noqa: BLE001 — sans rallonge, la règle des 30 s s'applique (refus clair ci-dessous)
+            log(f"Rallonge impossible ({e})", "alerte")
 
     # 2. Analyse du morceau
     audio = montage.extraire_audio(source, TRAVAIL / "morceau.wav", taux=22050, mono=True)
