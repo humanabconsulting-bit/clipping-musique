@@ -46,9 +46,15 @@ def _minutes(h) -> int:
 def campagnes_finies() -> set:
     """25/12 : une campagne terminée, épuisée ou ignorée → plus aucune vidéo planifiée pour elle."""
     out = set()
+    evals = ((lire(DATA / "agence.json", {}) or {}).get("evaluations")) or {}
+    auj = datetime.now(timezone.utc).date().isoformat()
     for cid, c in ((lire(DATA / "campagnes.json", {}) or {}).get("campagnes") or {}).items():
-        if c.get("statut") in ("TERMINEE", "IGNOREE") or str(c.get("statut_site") or "").lower() in ("terminee", "terminée", "epuisee", "cloturee"):
-            out.add(cid)
+        ev = evals.get(cid) or {}
+        if c.get("statut") in ("TERMINEE", "IGNOREE") or str(c.get("statut_site") or "").lower() in (
+                "terminee", "terminée", "epuisee", "épuisée", "cloturee", "clôturée") \
+                or ev.get("decision") == "ARRETER" or ev.get("statut_production") == "EN_ATTENTE_BUDGET" \
+                or (c.get("date_fin") and str(c["date_fin"])[:10] < auj):
+            out.add(cid)       # 25/12 : budget incertain / épuisé ou date passée → rien de programmé
     return out
 
 
