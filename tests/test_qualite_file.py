@@ -151,3 +151,16 @@ class Tracklist(unittest.TestCase):
             t("x", "y") if False else None
             self.assertEqual(t.attendre("c"), k < 2)
         self.assertEqual(mem["c"]["echecs"], 3)
+
+
+class Horaire(unittest.TestCase):
+    def test_prochain_creneau_libre_sans_meme_son(self):
+        from zoneinfo import ZoneInfo
+        tz = ZoneInfo("Europe/Paris")
+        ch = {"nom": "@a", "heures": ["15:30", "18:30", "21:00"]}
+        dec = {"X": {"chaine_prevue": "@a", "horaire_propose": "2026-12-25T17:30:00+00:00", "son": "a/t"}}
+        c = {"artiste": "a", "titre_son": "t"}
+        h = agence.proposer_horaire(c, ch, dec, T, tz)          # 13 h Paris : même son le 25 → le 26 à 15 h 30
+        self.assertEqual(h, "2026-12-26T14:30:00+00:00")
+        h = agence.proposer_horaire({"artiste": "b", "titre_son": "u"}, ch, dec, T, tz)
+        self.assertEqual(h, "2026-12-25T14:30:00+00:00")       # autre son : 15 h 30 le jour même (≥ 2 h après)

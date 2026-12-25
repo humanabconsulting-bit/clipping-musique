@@ -644,6 +644,35 @@ def trouver_son(sons: list[str], cle: str, titre: str) -> str:
 
 
 # ------------------------------------------------------------------------------------------ 3. comptes
+def proposer_horaire(c: dict, chaine: dict, decisions: dict, apres: datetime, tz, jours: int = 21) -> str | None:
+    """Prochain créneau libre du compte (heures « HH:MM » du compte, heure de France) : jamais deux vidéos sur le
+    même créneau, jamais le même son deux fois le même jour. Ce n'est qu'une PROPOSITION affichée dans la salle et
+    la notification : la programmation réelle reste faite par la publication, après validation."""
+    pris, sons = set(), {}
+    for d in decisions.values():
+        if d.get("statut") in ("rejete",):
+            continue
+        q = d.get("prevu_le") if d.get("chaine") == chaine["nom"] else \
+            d.get("horaire_propose") if d.get("chaine_prevue") == chaine["nom"] else None
+        if q:
+            t = datetime.fromisoformat(q).astimezone(tz)
+            pris.add(t.replace(second=0, microsecond=0))
+            sons.setdefault(t.date(), set()).add(d.get("son") or "")
+    son = f"{c['artiste']}/{c.get('titre_son', '')}"
+    heures = [str(h) if ":" in str(h) else f"{int(h):02d}:00" for h in chaine.get("heures") or ["15:30", "18:30", "21:00"]]
+    debut = apres.astimezone(tz) + timedelta(hours=2)
+    for k in range(jours):
+        jour = debut.date() + timedelta(days=k)
+        if son in sons.get(jour, set()):
+            continue
+        for h in sorted(heures):
+            hh, mm = (int(x) for x in h.split(":"))
+            t = datetime(jour.year, jour.month, jour.day, hh, mm, tzinfo=tz)
+            if t > debut and t not in pris:
+                return t.astimezone(timezone.utc).isoformat(timespec="seconds")
+    return None
+
+
 def choisir_compte(c: dict, chaines: list[dict], decisions: dict, campagne: str, jour: date, tz,
                    a: dict, stats: dict | None = None) -> str | None:
     """Compte TikTok pour une vidéo : charge du jour, diversité (pas le même morceau deux fois le même jour sur un
@@ -908,6 +937,14 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
                     res["comptes"].append((c["code"], ch))
                     if actif:
                         d["chaine_prevue"] = ch
+            if d.get("chaine_prevue") and not d.get("horaire_propose") and not d.get("prevu_le") \
+                    and etat_clip(c, decisions) == "prete" and actif:
+                fiche_ch = next((x for x in cfg.get("chaines", []) if x["nom"] == d["chaine_prevue"]), None)
+                if fiche_ch:
+                    d["son"] = d.get("son") or f"{c['artiste']}/{c.get('titre_son', '')}"
+                    hp = proposer_horaire(c, fiche_ch, decisions, maintenant_utc, tz)
+                    if hp:
+                        d["horaire_propose"] = hp
     # bilan des lancements (demandé / produit / restant) et demandes de ressources par EXCEPTION
     res["bilan_lancements"] = production.bilan_lancements(etat.get("en_cours") or {}, clips)
     for cid, b in res["bilan_lancements"].items():
