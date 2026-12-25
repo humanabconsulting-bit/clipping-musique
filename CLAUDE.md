@@ -249,3 +249,11 @@ chaque campagne et chaque publication » :
   entières sur le tempo (raccord 30 ms, fondu de sortie) jusqu'à 30 + 2 s. Pas de silence, pas de ralenti.
 - Au plus 12 s à combler. Au-delà (ou rallonge impossible) : le son complet est demandé au propriétaire en UNE
   notification courte (campagne, titre, dossier Drive où le déposer) ; une fois déposé, le montage repart seul.
+
+## Banque lifestyle intelligente (25/12)
+- `musique/plans.py` : une vidéo de la banque générale de plus de 20 s est découpée en PLANS de 3–8 s (changements de scène
+  PySceneDetect, 8 plans max par minute, les meilleurs : netteté, lumière, mouvement), classés (ambiance nuit / jour / intérieur,
+  énergie, émotion, tempos compatibles, teinte) ; doublons écartés par empreinte d'image. Aucun fichier copié : un plan =
+  `source` + `debut` / `fin` dans `data/banque.json` (la fiche d'origine est marquée `decoupee`). Pas de reconnaissance faciale.
+- Fait à l'indexation des nouvelles vidéos ; pour les anciennes : `python -m musique.banque decouper`.
+- Le montage (et la rallonge) lisent le plan dans le fichier d'origine au bon moment.

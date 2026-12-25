@@ -123,7 +123,7 @@ def images_sur_le_beat(choix: list[dict], chemins: list[Path], segs: list[tuple[
     for n, (i0, i1, c, src, k) in enumerate(groupes):
         nb = i1 - i0
         extra = t if (t and n < len(groupes) - 1) else 0
-        morceaux.append(rendre_segment(src, c["depart"], nb + extra, dossier / f"seg{k:03d}.mp4", zoom,
+        morceaux.append(rendre_segment(src, c["depart"] + (c["plan"].get("debut") or 0.0), nb + extra, dossier / f"seg{k:03d}.mp4", zoom,
                                        1 if k % 2 == 0 else -1, c["plan"].get("centre_visage"), largeur, hauteur))
         longueurs.append(nb)
     images = dossier / "images.mp4"

@@ -101,7 +101,9 @@ def plans_banque(cle_artiste: str, sources: list[str], tags: list[str] | None = 
         if t == "reacts" and "reacts" not in sources:
             continue
         for nom, f in fichiers.items():
-            if f.get("duree", 0) < 1.5:
+            if f.get("duree", 0) < 1.5 or f.get("decoupee"):  # vidéo longue : on prend ses plans, pas le tout
+                continue
+            if f.get("doublon_de"):
                 continue
             if t == "reacts" and f.get("artiste") != cle:  # jamais le react d'un autre artiste
                 continue
@@ -211,7 +213,7 @@ def filtrer_qualite(plans: list[dict], minimum: int, log=print, regles: dict | N
 def chemin_plan(p: dict) -> Path:
     if p.get("chemin"):
         return Path(p["chemin"])
-    return bq.chemin_local(p["banque"], p["nom"])
+    return bq.chemin_local(p["banque"], p.get("source") or p["nom"])  # plan découpé : fichier d'origine
 
 
 FAVORIS: list = []  # mis à jour par run.py depuis `lifestyle_favoris`

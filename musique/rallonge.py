@@ -94,7 +94,8 @@ def son_rallonge(source: Path, sortie: Path, debut: float, coupe: float, cible: 
     return son.shape[1] / sr
 
 
-def rallonger(source: Path, info: dict, dmin: float, plan: Path, beats: list[float], dossier: Path) -> tuple[Path, dict]:
+def rallonger(source: Path, info: dict, dmin: float, plan: Path, beats: list[float], dossier: Path,
+              debut_plan: float = 0.0) -> tuple[Path, dict]:
     """Construit <source>_rallonge.mp4 (image : source jusqu'à la coupe + plan lifestyle ; son : voir son_rallonge)."""
     cible = dmin + MARGE
     m = mesures_a_reprendre(beats, info["duree"], cible - info["duree"])
@@ -111,7 +112,7 @@ def rallonger(source: Path, info: dict, dmin: float, plan: Path, beats: list[flo
               f"scale={larg}:{haut}:force_original_aspect_ratio=increase,crop={larg}:{haut},setsar=1[b];"
               f"[a][b]concat=n=2:v=1:a=0[v]")
     from . import montage
-    montage.executer(["ffmpeg", "-y", "-loglevel", "error", "-i", str(source), "-i", str(plan), "-i", str(wav),
+    montage.executer(["ffmpeg", "-y", "-loglevel", "error", "-i", str(source), "-ss", f"{debut_plan:.3f}", "-i", str(plan), "-i", str(wav),
                       "-filter_complex", filtre, "-map", "[v]", "-map", "2:a", "-c:v", "libx264", "-crf", "16",
                       "-preset", "medium", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", "-shortest",
                       str(sortie)])

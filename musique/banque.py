@@ -30,7 +30,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import montage
+from . import montage, plans
 from .commun import BANQUE, TRAVAIL, ecrire, lire, maintenant
 
 GENERALE = "banque-generale"
@@ -212,6 +212,8 @@ def indexer(banque: str | None = None, dossier: Path | None = None) -> dict:
             except Exception as e:
                 print(f"✘ {nom} : analyse impossible ({e})")
                 continue
+            if fiche["type"] == "generale" and fiche.get("duree", 0) > plans.SEUIL_LONGUE:
+                ajouter_plans(deja, nom, fiche, chemin, f)
             if f:
                 fiche["chemin"] = str(f)
             elif chemin.exists():
@@ -225,7 +227,7 @@ def indexer(banque: str | None = None, dossier: Path | None = None) -> dict:
         if not dossier:
             try:
                 presents = set(fichiers_release(b))
-                for nom in [n for n in deja if n not in presents]:
+                for nom in [n for n in deja if (deja[n].get("source") or n) not in presents]:
                     del deja[nom]
                     print(f"– {nom} : retirée de la banque")
             except RuntimeError:
@@ -233,6 +235,46 @@ def indexer(banque: str | None = None, dossier: Path | None = None) -> dict:
     ecrire(BANQUE, index)
     print("Banques : " + ", ".join(f"{b} {len(v)}" for b, v in index.items()))
     return index
+
+
+def ajouter_plans(deja: dict, nom: str, fiche: dict, chemin: Path, local: Path | None = None) -> int:
+    """Découpe une vidéo longue en plans (timecodes, aucun fichier copié) et les ajoute à l'index.
+    La fiche d'origine reste (marquée `decoupee`) : le montage prend ses plans, pas la vidéo entière."""
+    try:
+        nouveaux = plans.decouper(chemin, nom)
+    except Exception as e:  # noqa: BLE001 — sans plans, la vidéo reste utilisable entière
+        print(f"✘ {nom} : découpage impossible ({e})")
+        return 0
+    if not nouveaux:
+        return 0
+    doublons = plans.marquer_doublons(nouveaux, {k: v for k, v in deja.items() if v.get("source") != nom})
+    for p in nouveaux:
+        p.update(tags=list(dict.fromkeys(fiche.get("tags", []) + p.get("tags_auto", []))),
+                 ajoute_le=fiche.get("ajoute_le") or maintenant(), type=fiche["type"],
+                 centre_visage=fiche.get("centre_visage"))
+        if local:
+            p["chemin"] = str(local)
+        deja[p.pop("nom")] = p
+    fiche["decoupee"] = len(nouveaux)
+    print(f"  ✂ {nom} : {len(nouveaux)} plans" + (f" ({doublons} doublons écartés)" if doublons else ""))
+    return len(nouveaux)
+
+
+def decouper_existantes(banque: str = GENERALE) -> int:
+    """Découpe les vidéos longues déjà indexées (avant les plans). Retéléchargées une à une, puis libérées."""
+    index = lire_index()
+    deja = index.get(banque, {})
+    total = 0
+    for nom, fiche in list(deja.items()):
+        if fiche.get("source") or fiche.get("decoupee") or fiche.get("duree", 0) <= plans.SEUIL_LONGUE:
+            continue
+        chemin = Path(fiche["chemin"]) if fiche.get("chemin") else chemin_local(banque, nom)
+        total += ajouter_plans(deja, nom, fiche, chemin, Path(fiche["chemin"]) if fiche.get("chemin") else None)
+        if not fiche.get("chemin") and chemin.exists():
+            chemin.unlink()
+        ecrire(BANQUE, index)  # sauvegardé à chaque vidéo : rien de perdu si le passage s'arrête
+    print(f"{banque} : {total} plans ajoutés")
+    return total
 
 
 def nettoyer(banque: str, minimum: int) -> None:
@@ -253,12 +295,15 @@ def nettoyer(banque: str, minimum: int) -> None:
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
-    p.add_argument("action", choices=["indexer", "liste", "nettoyer", "voir"],
+    p.add_argument("action", choices=["indexer", "liste", "nettoyer", "voir", "decouper"],
                    help="voir : ajoute ce que MONTRE chaque vidéo déjà indexée (OpenCLIP, étape 5)")
     p.add_argument("--sous", type=int, default=720, help="nettoyer : supprime les vidéos sous cette qualité (px)")
     p.add_argument("--banque", default="")
     p.add_argument("--dossier", type=Path)
     a = p.parse_args()
+    if a.action == "decouper":
+        decouper_existantes(a.banque or GENERALE)
+        raise SystemExit(0)
     if a.action == "nettoyer":
         if not a.banque:
             raise SystemExit("--banque obligatoire pour nettoyer")

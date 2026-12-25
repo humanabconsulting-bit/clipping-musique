@@ -168,7 +168,8 @@ def etape_recherche(params: dict) -> None:
                                          _plans_recents(), besoin)
             if not plan:
                 raise ValueError("aucun plan lifestyle assez long et de qualité suffisante")
-            source, r = rallonge.rallonger(source, info, dmin0, visuels.chemin_plan(plan), beats, TRAVAIL)
+            source, r = rallonge.rallonger(source, info, dmin0, visuels.chemin_plan(plan), beats, TRAVAIL,
+                                              plan.get("debut") or 0.0)
             info = montage.infos_video(source)
             etat["rallonge"] = r
             log(f"Rallonge : vidéo gardée jusqu'à {r['coupe']:.1f} s, puis plan lifestyle « {plan['nom']} » "
