@@ -185,7 +185,11 @@ def demande_ressources(campagne: dict, cle: str, invs: list[dict], liens: list[s
     for t in besoin_images:
         l.append(f"❌ Images de l'artiste manquantes : « {t} »")
     l.append("")
-    if besoin_audio and besoin_images:
+    if manquent and all(i.get("video_avec_son") for i in manquent):
+        l.append("J'ai besoin des vidéos AVEC LE SON citées dans le brief (émission, clip, freestyle) : "
+                 "les liens de la campagne ne sont pas téléchargeables automatiquement (YouTube interdit, "
+                 "WeTransfer refusé, TikTok à valider).")
+    elif besoin_audio and besoin_images:
         l.append("J'ai besoin du morceau complet ET de vidéos de l'artiste (clip, promo, rushs).")
     elif besoin_audio:
         l.append("J'ai besoin uniquement du morceau complet"

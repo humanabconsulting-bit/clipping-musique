@@ -613,6 +613,9 @@ def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en
                 ev.setdefault("motifs", []).append("vidéo de l'émission / de l'artiste absente de nos banques")
                 ev["bloque"] = "vidéo manquante (brief à lire)" if not c.get("brief") else "vidéo manquante"
                 ev["statut_production"] = production.EN_ATTENTE_VIDEO_ARTISTE
+                # 25/12 : la demande de fichiers doit partir aussi pour ce type de campagne (vidéo avec son)
+                ev["inventaire"] = {"titre": titre, "demande": n, "manque": ["audio", "images"], "video_avec_son": True,
+                                    "audio": None, "audio_trop_courts": [], "images": {}}
                 continue
             inv = {"audio": {"fichier": base, "nature": "video_avec_son"}, "reference": "", "possibles": n,
                    "statut": production.PRET_PRODUCTION, "manque": [], "demande": n, "titre": titre,
