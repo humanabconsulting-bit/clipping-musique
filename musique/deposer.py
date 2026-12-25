@@ -218,8 +218,16 @@ def recuperer(lien: str, dossier: Path) -> list[Path]:
     return sortie
 
 
+def release_existe(tag: str) -> bool:
+    """Par l'API REST (GraphQL, utilisé par « gh release view », est refusé dans certaines sessions)."""
+    import os
+    depot = os.environ.get("GH_REPO") or (subprocess.run(
+        ["gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"], capture_output=True, text=True).stdout or "").strip()
+    return subprocess.run(["gh", "api", f"repos/{depot}/releases/tags/{tag}", "--silent"], capture_output=True).returncode == 0
+
+
 def deposer(fichiers: list[Path], release: str, artiste: str) -> list[str]:
-    if subprocess.run(["gh", "release", "view", release], capture_output=True).returncode != 0:
+    if not release_existe(release):
         raise RuntimeError(f"le dossier « {release} » n'existe pas : lance « Installation » avec l'artiste pour le créer")
     deposes = []
     for f in fichiers:
@@ -248,6 +256,27 @@ def deposer(fichiers: list[Path], release: str, artiste: str) -> list[str]:
         deposes.append(propre.name)
         print(f"✔ {propre.name} ({f.stat().st_size / 1e6:.1f} Mo) → {release}")
     return deposes
+
+
+def noter_emplacements(deposes: list, dossier: str) -> int:
+    """Fiches du registre des médias qui attendaient ces fichiers (`a_deposer`) : emplacement noté."""
+    from . import medias
+    chemin = DONNEES / "data" / "medias.json"
+    if not chemin.exists():
+        return 0
+    reg = medias.charger(chemin)
+    noms = {Path(str(x)).name for x in deposes}
+    tag = dossier if release_existe(dossier) else "entrees"
+    n = 0
+    for m in reg["medias"].values():
+        c = m.get("a_deposer")
+        if c and c.get("nom") in noms:
+            medias._ajouter_unique(m.setdefault("emplacements", []), f"release:{tag}/{c['nom']}")
+            m.pop("a_deposer")
+            n += 1
+    if n:
+        medias.sauver(reg, chemin)
+    return n
 
 
 def main() -> int:
@@ -281,6 +310,8 @@ def main() -> int:
                 fichiers.append(travail / f.name)
     print(f"{len(fichiers)} fichier(s) récupéré(s)")
     deposes = deposer(fichiers, dossier, a.artiste.strip())
+    if deposes:
+        noter_emplacements(deposes, dossier)
     if git.exists() and deposes:
         shutil.rmtree(git)  # le workflow retire ensuite ces fichiers (et le lien) de Git
     print(f"Terminé : {len(deposes)} fichier(s) dans « {dossier} »")

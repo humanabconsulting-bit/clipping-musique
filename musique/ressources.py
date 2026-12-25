@@ -142,7 +142,8 @@ def ranger_release(fichier: Path, release: str, artiste: str) -> str:
     encore, dans « entrees » (aucun dossier n'est créé automatiquement). Retourne « release:TAG/NOM »."""
     import subprocess
     from . import deposer
-    if subprocess.run(["gh", "release", "view", release], capture_output=True).returncode != 0:
+    from .deposer import release_existe
+    if not release_existe(release):
         release = "entrees"
     import contextlib
     import io

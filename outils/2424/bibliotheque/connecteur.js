@@ -124,7 +124,8 @@ async function telecharger(p, nom, dossier) {
 /** Choix des fichiers à récupérer : tour à tour dans chaque onglet, jamais deux fois le même. */
 function choisir(listes, deja, n) {
   const out = [];
-  const iters = listes.map((l) => ({ onglet: l.onglet, reste: l.fichiers.filter((f) => !deja.has(`${l.onglet}/${f.nom}`)) }));
+  // Son modifié (speed up, slowed…) : jamais une base de montage, donc pas téléchargé
+  const iters = listes.filter((l) => !/speed|slow|nightcore/i.test(l.onglet)).map((l) => ({ onglet: l.onglet, reste: l.fichiers.filter((f) => !deja.has(`${l.onglet}/${f.nom}`)) }));
   while (out.length < n && iters.some((x) => x.reste.length)) {
     for (const x of iters) {
       if (out.length >= n) break;

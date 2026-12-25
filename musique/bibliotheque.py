@@ -37,7 +37,7 @@ def sonde(f: Path) -> dict:
     return controler(f)      # {"video": {"largeur", "hauteur"…}, "audio": {…}, "duree", "ok"…}
 
 
-def importer(resume: dict, campagnes: dict, reg: dict, ranger=None) -> dict:
+def importer(resume: dict, campagnes: dict, reg: dict, ranger=None, a_deposer: Path | None = None) -> dict:
     from . import acquisition
     from .ressources import artiste_cle
     cid = resume["campagne"]
@@ -56,6 +56,15 @@ def importer(resume: dict, campagnes: dict, reg: dict, ranger=None) -> dict:
             reg=reg, telecharger=lambda _s, d, f=f: [Path(shutil.copy(f, Path(d) / f.name))], ranger=ranger)
         for r in res:
             fiche = r.get("fiche")
+            if fiche and fiche.get("a_deposer") and a_deposer is not None:
+                # La session Claude ne peut pas envoyer de gros fichiers dans les Releases : on les pousse dans
+                # a-deposer/<release>/ du dépôt privé ; le workflow « Déposer des fichiers » les range puis les retire.
+                from .deposer import release_existe
+                if not release_existe(fiche["a_deposer"]["release"]):
+                    fiche["a_deposer"]["release"] = "entrees"      # aucun dossier n'est créé automatiquement
+                cible = a_deposer / fiche["a_deposer"]["release"]
+                cible.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(f, cible / fiche["a_deposer"]["nom"])
             if fiche:
                 fiche.update(classe_bibliotheque=classe, onglet_bibliotheque=t.get("onglet"), sous_titres=False,
                              legende_bibliotheque=(t.get("legende") or "")[:200])
@@ -88,7 +97,7 @@ def a_visiter(campagnes: dict, evals: dict, reg: dict, etat: dict, maintenant: s
     return out
 
 
-def passage(ranger=None, connecteur=None) -> dict:
+def passage(ranger=None, connecteur=None, a_deposer: Path | None = None) -> dict:
     """Un passage complet (session Claude planifiée : accès 2424 + portail autorisés)."""
     import subprocess
     import tempfile
@@ -116,7 +125,7 @@ def passage(ranger=None, connecteur=None) -> dict:
                 ecrire(DATA / "bibliotheque_2424.json", etat)
                 bilan[cid] = "pas de bibliothèque"
                 continue
-            bilan[cid] = importer(res, camp, reg, ranger=ranger)
+            bilan[cid] = importer(res, camp, reg, ranger=ranger, a_deposer=a_deposer)
     medias.sauver(reg)
     return bilan
 
@@ -126,11 +135,19 @@ def main(argv=None) -> int:
     p = argparse.ArgumentParser()
     p.add_argument("commande", choices=["importer", "passage"])
     p.add_argument("resume", nargs="?")
-    p.add_argument("--ranger", action="store_true")
+    p.add_argument("--ranger", action="store_true", help="envoi direct dans les Releases (GitHub Actions)")
+    p.add_argument("--a-deposer", action="store_true",
+                   help="session Claude : fichiers poussés dans a-deposer/ puis rangés par le workflow deposer.yml")
     a = p.parse_args(argv)
     from . import medias, ressources
     if a.commande == "passage":
-        b = passage(ranger=ressources.ranger_release if a.ranger else None)
+        dossier = DATA.parent / "a-deposer" if a.a_deposer else None
+        b = passage(ranger=ressources.ranger_release if a.ranger else None, a_deposer=dossier)
+        if dossier and dossier.exists():
+            for d in sorted(x for x in dossier.iterdir() if x.is_dir() and any(x.iterdir())):
+                art = sorted({f.name.split("_", 1)[0] for f in d.iterdir() if "_" in f.name})
+                for x in art:          # un lancement de deposer.yml par artiste
+                    print(f"A_DEPOSER {d.name} {x}")
         print("Bibliothèques 2424 : " + (json.dumps({k[-6:]: v for k, v in b.items()}, ensure_ascii=False) if b else "rien à faire"))
         return 0
     resume = json.loads(Path(a.resume).read_text())

@@ -29,6 +29,26 @@ class Bibliotheque(unittest.TestCase):
         self.assertEqual(b.a_visiter(camp, ev, reg, etat, "2026-12-25T18:00:00"), [])
         self.assertEqual(b.a_visiter(camp, ev, reg, etat, "2026-12-26T06:00:00"), ["a"])
 
+    def test_fichier_pousse_dans_a_deposer(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            src = d / "ambiance_1.mp4"
+            src.write_bytes(b"x")
+            fiche = {"id": "MD1", "a_deposer": {"release": "banque-x", "nom": "x_ambiance_1.mp4"}}
+            hd = {"video": {"largeur": 1080, "hauteur": 1920}, "audio": {"codec": "aac"}, "duree": 29}
+            with mock.patch.object(b, "sonde", return_value=hd), \
+                    mock.patch("musique.acquisition.acquerir", return_value=[{"statut": "QUALITE_VERIFIEE", "fiche": fiche}]), \
+                    mock.patch("musique.deposer.release_existe", return_value=False):
+                st = b.importer({"campagne": "c", "telecharges": [{"onglet": "Ambiance", "nom": src.name, "fichier": str(src)}]},
+                                {"c": {"titre": "T"}}, {"medias": {}}, a_deposer=d / "a-deposer")
+            self.assertEqual(st["a_habiller"], 1)
+            self.assertTrue((d / "a-deposer" / "entrees" / "x_ambiance_1.mp4").exists())
+            self.assertEqual(fiche["a_deposer"]["release"], "entrees")
+            self.assertEqual(fiche["classe_bibliotheque"], "a_habiller")
+
 
 if __name__ == "__main__":
     unittest.main()
