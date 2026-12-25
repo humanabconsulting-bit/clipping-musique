@@ -51,6 +51,10 @@ class Depot(unittest.TestCase):
         etat["importes"]["F1"] = "x"
         self.assertEqual(drive.nouveaux(api, etat), [])
 
+    def test_nom_vide_garde_extension(self):
+        self.assertEqual(drive.nom_fichier({"id": "1kUERUo_HAMAK3", "name": " .mp3"}), "depot-1kUERUo_HA.mp3")
+        self.assertEqual(drive.nom_fichier({"id": "x", "name": "Ratata.WAV"}), "Ratata.WAV")
+
     def test_titre_du_fichier(self):
         c = {"titre": "GENEZIO - LDDB REEDITION", "brief": "album"}
         self.assertEqual(drive.titre_depot("02 - Ratata (master).wav", c, ["VISIONNAIRE", "RATATA"]), "RATATA")

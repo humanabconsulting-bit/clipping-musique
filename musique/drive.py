@@ -93,6 +93,17 @@ def propre(nom: str) -> str:
     return re.sub(r"[\x00-\x1f/\\]+", " ", nom or "").strip()[:100] or "Sans nom"
 
 
+def nom_fichier(f: dict) -> str:
+    """Nom sûr pour le fichier téléchargé ; un nom vide (« .mp3 » envoyé depuis le téléphone) reçoit un nom
+    neutre qui garde l'extension, sinon il ne serait pas reconnu comme audio / vidéo."""
+    nom = propre(f.get("name") or "")
+    m = re.search(r"(\.[A-Za-z0-9]{2,5})$", nom)
+    ext = m.group(1).lower() if m else ""
+    if not ext or not nom[: -len(ext)].strip(" ._-"):
+        return f"depot-{f['id'][:10]}{ext}"
+    return nom
+
+
 def nom_artiste(c: dict) -> str:
     artistes, _ = strategie.titre_campagne(c)
     return propre(re.split(r"\s+(?:ft[.]?|feat[.]?|featuring|x|&)\s+", artistes or c.get("artiste_ou_streamer") or "",
@@ -191,11 +202,11 @@ def importer(api: Drive, f: dict, campagnes: dict, etat: dict, reg: dict, ranger
     url = f"https://drive.google.com/file/d/{f['id']}"
 
     def telecharger(_source, dossier):
-        return [api.telecharger(f["id"], Path(dossier) / propre(f["name"]))]
+        return [api.telecharger(f["id"], Path(dossier) / nom_fichier(f))]
 
     if f["sous"] == "Lifestyle":
         try:
-            dest = Path(os.environ.get("RUNNER_TEMP", "/tmp")) / propre(f["name"])
+            dest = Path(os.environ.get("RUNNER_TEMP", "/tmp")) / nom_fichier(f)
             api.telecharger(f["id"], dest)
             (ranger or (lambda *_: None))(dest, "banque-generale", "lifestyle")
             statut = "LIFESTYLE_DEPOSE"
