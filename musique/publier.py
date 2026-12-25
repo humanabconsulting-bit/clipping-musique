@@ -320,7 +320,7 @@ def annuler_codes(codes: str, raison: str = "") -> None:
 
 
 def annuler_fins_de_campagne(cfg: dict, clips_l: list[dict], decisions: dict, campagnes: dict,
-                             maintenant_utc: datetime, supprimer=None) -> list[str]:
+                             maintenant_utc: datetime, supprimer=None, lectures: dict | None = None) -> list[str]:
     """Autorisation du propriétaire (25/12) : posts Buffer FUTURS d'une campagne formellement terminée / épuisée
     annulés automatiquement. Jamais un post déjà parti (créneau passé ou vidéo publiée) ; en cas de doute :
     rien, simple signalement dans la notification. Retourne les codes annulés."""
@@ -330,7 +330,7 @@ def annuler_fins_de_campagne(cfg: dict, clips_l: list[dict], decisions: dict, ca
     cles = {ch.get("buffer_id"): ch.get("buffer_cle", "BUFFER_API_KEY_MUSIQUE") for ch in cfg.get("chaines", [])}
     faits = []
     marge = (maintenant_utc + timedelta(minutes=15)).isoformat()
-    for x in agence.buffer_fin_campagne(clips_l, decisions, campagnes, maintenant_utc):
+    for x in agence.buffer_fin_campagne(clips_l, decisions, campagnes, maintenant_utc, lectures):
         if not x["certain"]:
             continue
         d = decisions[x["id"]]
@@ -347,8 +347,9 @@ def annuler_fins_de_campagne(cfg: dict, clips_l: list[dict], decisions: dict, ca
                 ok = False
                 print(f"✘ {x['code']} : annulation Buffer impossible ({type(e).__name__})")
         if ok:
-            d.update(statut="rejete", raison="campagne terminée : publication annulée automatiquement",
-                     annule_auto=maintenant(), maj=maintenant())
+            d.update(statut="rejete", raison=f"publication annulée automatiquement : {x['motif']}",
+                     annule_auto=maintenant(), annule_motif=x["motif"], annule_creneau=x["creneau"],
+                     annule_chaine=d.get("chaine"), maj=maintenant())
             for k in ("prevu_le", "chaine"):
                 d.pop(k, None)
             faits.append(x["code"])
@@ -398,10 +399,12 @@ def main(planning_seul: bool = False) -> None:
         except Exception as e:  # noqa: BLE001 — une annulation ratée est signalée, les autres continuent
             print(f"✘ annulation {code} : {e}")
     etat["commandes_appliquees"] = sorted(deja)[-2000:]
+    campagnes = (lire(DATA / "campagnes.json", {}) or {}).get("campagnes") or {}
+    agence.noter_lectures(etat, campagnes)
     ecrire(DATA / "agence.json", etat)
     try:
-        annuler_fins_de_campagne(cfg, clips_l, decisions,
-                                 (lire(DATA / "campagnes.json", {}) or {}).get("campagnes") or {}, maintenant_utc)
+        annuler_fins_de_campagne(cfg, clips_l, decisions, campagnes, maintenant_utc,
+                                 lectures=etat.get("lectures_budget"))
     except Exception as e:  # noqa: BLE001
         print(f"annulation des campagnes terminées impossible : {type(e).__name__}")
     n = planifier(cfg, clips_l, decisions, maintenant_utc)

@@ -212,11 +212,11 @@ class Regles2512(unittest.TestCase):
         clips = [{"id": "M1", "code": "M1"}, {"id": "M2", "code": "M2"}]
         dec = {"M1": {"campagne": "fin", "buffer": {"x": {"post": "p", "prevu": "2026-12-26T14:30:00+00:00", "chaine": "@a"}}},
                "M2": {"campagne": "ok", "buffer": {"x": {"post": "p", "prevu": "2026-12-26T14:30:00+00:00"}}}}
-        camps = {"fin": {"titre": "Leto", "statut": "TERMINEE"}, "ok": {"statut": "REJOINTE", "statut_site": "en_cours"}}
+        camps = {"fin": {"titre": "Leto", "statut": "TERMINEE", "derniere_verification": T.isoformat()}, "ok": {"statut": "REJOINTE", "statut_site": "en_cours"}}
         out = agence.buffer_fin_campagne(clips, dec, camps, T)
         self.assertEqual([(x["code"], x["certain"]) for x in out], [("M1", True)])
         self.assertEqual(agence.buffer_a_annuler(clips, dec, camps, T), [])     # certain → pas de question
-        camps["fin"] = {"titre": "Leto", "statut": "IGNOREE"}
+        camps["fin"] = {"titre": "Leto", "statut": "IGNOREE", "derniere_verification": T.isoformat()}
         self.assertEqual(len(agence.buffer_a_annuler(clips, dec, camps, T)), 1)  # doute → signalé
 
     def test_annulation_auto_jamais_post_parti(self):
@@ -225,7 +225,7 @@ class Regles2512(unittest.TestCase):
         dec = {"M1": {"campagne": "fin", "buffer": {
             "b1": {"post": "p1", "prevu": "2026-12-26T14:30:00+00:00"},
             "b2": {"post": "p2", "prevu": (T + __import__("datetime").timedelta(minutes=5)).isoformat()}}}}
-        camps = {"fin": {"titre": "Leto", "statut_site": "terminee"}}
+        camps = {"fin": {"titre": "Leto", "statut_site": "terminee", "derniere_verification": T.isoformat()}}
         sup = []
         cfg = {"annulation_auto_campagnes_finies": True, "chaines": []}
         faits = publier.annuler_fins_de_campagne(cfg, clips, dec, camps, T, supprimer=sup.append)
@@ -233,6 +233,58 @@ class Regles2512(unittest.TestCase):
         self.assertEqual(faits, [])             # donc la vidéo n'est pas déclarée annulée
         self.assertIn("b2", dec["M1"]["buffer"])
         self.assertEqual(publier.annuler_fins_de_campagne({"chaines": []}, clips, dec, camps, T, supprimer=sup.append), [])
+
+    def test_budget_epuise_deux_lectures(self):
+        from datetime import timedelta
+        from musique import publier
+        clips = [{"id": "M1", "code": "M1"}, {"id": "M2", "code": "M2"}]
+        dec = {"M1": {"campagne": "c", "chaine": "@a", "buffer": {"b": {"post": "p1", "prevu": "2026-12-26T14:30:00+00:00"}}},
+               "M2": {"campagne": "autre", "statut": "approuve"}}
+        l1 = (T - timedelta(hours=3)).isoformat()
+        camps = {"c": {"titre": "Leto", "statut": "REJOINTE", "statut_site": "en_cours", "budget_restant": 0,
+                       "derniere_verification": l1}, "autre": {"statut": "REJOINTE", "budget_restant": 300,
+                       "derniere_verification": T.isoformat()}}
+        etat = {}
+        cfg = {"annulation_auto_campagnes_finies": True, "chaines": []}
+        sup = []
+        agence.noter_lectures(etat, camps)
+        # une seule lecture à 0 → doute, rien annulé
+        self.assertEqual(publier.annuler_fins_de_campagne(cfg, clips, dec, camps, T, supprimer=sup.append,
+                                                          lectures=etat["lectures_budget"]), [])
+        self.assertEqual(sup, [])
+        # la même lecture relue (pas de nouveau passage) ne compte pas deux fois
+        agence.noter_lectures(etat, camps)
+        self.assertEqual(len(etat["lectures_budget"]["c"]), 1)
+        # 2e lecture réussie à 0 → confirmé, annulé avec motif
+        camps["c"]["derniere_verification"] = T.isoformat()
+        agence.noter_lectures(etat, camps)
+        faits = publier.annuler_fins_de_campagne(cfg, clips, dec, camps, T, supprimer=sup.append,
+                                                 lectures=etat["lectures_budget"])
+        self.assertEqual((faits, sup), (["M1"], ["p1"]))
+        self.assertIn("2 lectures", dec["M1"]["annule_motif"])
+        texte = agence.alertes(clips, dec, camps, {"lectures_budget": etat["lectures_budget"]}, T)
+        self.assertIn("M1 annulée", texte)
+        self.assertIn("motif : budget épuisé", texte)
+        self.assertIn("M2 proposée", texte)                     # créneau libéré → autre vidéo validée
+        self.assertNotIn("M1 annulée", agence.alertes(clips, dec, camps, {}, T))  # signalé une seule fois
+
+    def test_jamais_sur_erreur_de_lecture(self):
+        from datetime import timedelta
+        from musique import publier
+        clips = [{"id": "M1", "code": "M1"}]
+        dec = {"M1": {"campagne": "c", "buffer": {"b": {"post": "p1", "prevu": "2026-12-26T14:30:00+00:00"}}}}
+        cfg = {"annulation_auto_campagnes_finies": True, "chaines": []}
+        for camp in ({"statut_site": "terminee"},                                                     # jamais lue
+                     {"statut_site": "terminee", "derniere_verification": "illisible"},
+                     {"statut_site": "terminee", "derniere_verification": (T - timedelta(hours=20)).isoformat()}):
+            sup = []
+            self.assertEqual(publier.annuler_fins_de_campagne(cfg, clips, dec, {"c": camp}, T, supprimer=sup.append), [])
+            self.assertEqual(sup, [])
+            self.assertIn("lecture", agence.buffer_fin_campagne(clips, dec, {"c": camp}, T)[0]["motif"])
+        # vidéo déjà publiée : jamais touchée
+        dec["M1"]["publie_le"] = T.isoformat()
+        self.assertEqual(agence.buffer_fin_campagne(clips, dec, {"c": {"statut_site": "terminee",
+                                                                      "derniere_verification": T.isoformat()}}, T), [])
 
     def test_album_titres_prioritaires(self):
         from musique import production

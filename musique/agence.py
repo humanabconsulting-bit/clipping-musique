@@ -64,6 +64,9 @@ DEFAUT = {
 }
 
 FIN_SITE = {"terminee", "termine", "cloturee", "clôturée", "terminée", "epuisee", "épuisée", "fermee"}
+TERMINEE_SITE = {"terminee", "termine", "cloturee", "clôturée", "terminée", "fermee"}   # fin officielle
+EPUISEE_SITE = {"epuisee", "épuisée"}
+LECTURE_MAX_H = 8   # une lecture plus ancienne n'est plus une preuve (lecture en panne ?)
 
 
 def norm(t: str) -> str:
@@ -860,7 +863,75 @@ def notification(clips: list[dict], decisions: dict, cfg: dict, campagnes: dict,
 FIN_CAMPAGNE = ("TERMINEE", "IGNOREE")
 
 
-def buffer_fin_campagne(clips: list[dict], decisions: dict, campagnes: dict, maintenant_utc: datetime) -> list[dict]:
+def noter_lectures(etat: dict, campagnes: dict) -> None:
+    """Garde les 3 dernières lectures RÉUSSIES de chaque campagne (date, budget, statut du site), une par passage
+    de lecture (`derniere_verification`) : sert à confirmer un budget épuisé par deux lectures successives."""
+    tout = etat.setdefault("lectures_budget", {})
+    for cid, c in campagnes.items():
+        le = c.get("derniere_verification")
+        if not le:
+            continue
+        l = tout.setdefault(cid, [])
+        if l and l[-1].get("le") == le:
+            continue
+        b = c.get("budget_restant")
+        l.append({"le": le, "budget": b if isinstance(b, (int, float)) and not isinstance(b, bool) else None,
+                  "site": norm(c.get("statut_site") or "")})
+        del l[:-3]
+
+
+def _date(t):
+    try:
+        d = datetime.fromisoformat(str(t).replace("Z", "+00:00"))
+        return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+def fin_campagne(camp: dict, lectures: list | None, maintenant_utc: datetime) -> tuple[str, str]:
+    """("certain" | "doute" | "", motif). Certain seulement si la campagne est OFFICIELLEMENT terminée ou si son
+    budget épuisé est vu par DEUX lectures successives réussies. Une lecture absente, trop ancienne ou illisible
+    n'est jamais une preuve : au mieux un doute (signalé, rien annulé)."""
+    site = norm(camp.get("statut_site") or "")
+    budget = camp.get("budget_restant")
+    zero = (isinstance(budget, (int, float)) and not isinstance(budget, bool) and budget <= 0) or site in EPUISEE_SITE
+    officielle = site in TERMINEE_SITE or camp.get("statut") == "TERMINEE"
+    if not (officielle or zero or camp.get("statut") in ("IGNOREE", "ARRETER")):
+        return "", ""
+    le = _date(camp.get("derniere_verification"))
+    fraiche = le is not None and timedelta(0) <= maintenant_utc - le <= timedelta(hours=LECTURE_MAX_H) \
+        or le is not None and le > maintenant_utc and le - maintenant_utc < timedelta(minutes=10)
+    if not fraiche:
+        return "doute", "lecture du site trop ancienne ou en erreur"
+    if officielle:
+        return "certain", "campagne terminée sur 2424media"
+    if zero:
+        l = [x for x in (lectures or []) if x.get("le")][-2:]
+        vu = lambda x: (x.get("budget") is not None and x["budget"] <= 0) or x.get("site") in EPUISEE_SITE  # noqa: E731
+        if len(l) == 2 and l[-1]["le"] == camp.get("derniere_verification") and all(vu(x) for x in l):
+            return "certain", "budget épuisé (confirmé par 2 lectures)"
+        return "doute", "budget à 0, pas encore confirmé par une 2e lecture"
+    return "doute", "campagne arrêtée ou ignorée"
+
+
+def remplacant(clips: list[dict], decisions: dict, campagnes: dict, chaine: str | None, exclus: set) -> str:
+    """Code d'une vidéo VALIDÉE, pas encore programmée, d'une campagne non finie (même compte en priorité) :
+    le planning la place dans le créneau libéré au prochain passage. "" s'il n'y en a pas."""
+    bons = []
+    for c in clips:
+        d = decisions.get(c["id"]) or {}
+        if c["code"] in exclus or d.get("statut") != "approuve" or d.get("prevu_le") or d.get("buffer") \
+                or d.get("publie_le") or d.get("opposition"):
+            continue
+        camp = campagnes.get(d.get("campagne") or "")
+        if camp is not None and fin_campagne(camp, None, datetime.now(timezone.utc))[0]:
+            continue
+        bons.append((0 if chaine and d.get("compte") in (None, chaine) else 1, c["code"]))
+    return min(bons)[1] if bons else ""
+
+
+def buffer_fin_campagne(clips: list[dict], decisions: dict, campagnes: dict, maintenant_utc: datetime,
+                        lectures: dict | None = None) -> list[dict]:
     """25/12 : vidéos déjà PROGRAMMÉES dans Buffer (pas encore parties) dont la campagne est finie.
     `certain` : fin lue formellement sur le site (terminée / épuisée / clôturée) ou campagne TERMINEE → annulation
     automatique autorisée par le propriétaire. Sinon (ignorée, budget à 0 non confirmé…) → simple signalement."""
@@ -877,21 +948,21 @@ def buffer_fin_campagne(clips: list[dict], decisions: dict, campagnes: dict, mai
         if not a_venir:
             continue
         camp = campagnes.get(d.get("campagne") or "") or {}
-        site = norm(camp.get("statut_site") or "")
-        certain = camp.get("statut") == "TERMINEE" or site in FIN_SITE
-        doute = camp.get("statut") in ("IGNOREE", "ARRETER") or (camp.get("budget_restant") == 0 and not certain)
-        if not (certain or doute):
+        niveau, motif = fin_campagne(camp, (lectures or {}).get(d.get("campagne") or ""), maintenant_utc)
+        if not niveau:
             continue
         q = datetime.fromisoformat(a_venir[0][1]["prevu"]).astimezone(tz)
-        out.append({"id": c["id"], "code": c["code"], "certain": certain, "posts": a_venir,
-                    "texte": f"• {c['code']} — {camp.get('titre', '?')} : prévue le {q:%d/%m à %H h %M}"})
+        out.append({"id": c["id"], "code": c["code"], "certain": niveau == "certain", "motif": motif,
+                    "posts": a_venir, "titre": camp.get("titre", "?"), "creneau": f"{q:%d/%m à %H h %M}",
+                    "texte": f"• {c['code']} — {camp.get('titre', '?')} : prévue le {q:%d/%m à %H h %M} ({motif})"})
     return out
 
 
-def buffer_a_annuler(clips: list[dict], decisions: dict, campagnes: dict, maintenant_utc: datetime) -> list[str]:
+def buffer_a_annuler(clips: list[dict], decisions: dict, campagnes: dict, maintenant_utc: datetime,
+                     lectures: dict | None = None) -> list[str]:
     """Lignes à signaler (cas douteux seulement, une fois) : rien n'est annulé sans accord dans ce cas."""
     return [x["texte"] + " → campagne peut-être finie, à annuler ?"
-            for x in buffer_fin_campagne(clips, decisions, campagnes, maintenant_utc)
+            for x in buffer_fin_campagne(clips, decisions, campagnes, maintenant_utc, lectures)
             if not x["certain"] and not (decisions.get(x["id"]) or {}).get("annulation_signalee")]
 
 
@@ -907,17 +978,23 @@ def alertes(clips: list[dict], decisions: dict, campagnes: dict, etat: dict, mai
             l.append(f"🔴 Buffer refuse le compte {nom} : renouvelle sa clé (il est retiré du planning en attendant)"
                      if cle_etat == "ko" else f"✅ Compte {nom} de nouveau connecté à Buffer")
             vus[nom] = cle_etat
-    faits = [c["code"] for c in clips if (decisions.get(c["id"]) or {}).get("annule_auto")
+    lectures = etat.get("lectures_budget") or {}
+    faits = [c for c in clips if (decisions.get(c["id"]) or {}).get("annule_auto")
              and not decisions[c["id"]].get("annule_signale")]
-    if faits:
-        l.append("🗑 Annulées dans Buffer (campagne terminée, jamais publiées) : " + ", ".join(faits))
-        for c in clips:
-            if c["code"] in faits:
-                decisions[c["id"]]["annule_signale"] = maintenant_utc.isoformat(timespec="seconds")
-    doutes = buffer_a_annuler(clips, decisions, campagnes, maintenant_utc)
+    proposes: set = set()
+    for c in faits:
+        d = decisions[c["id"]]
+        r = remplacant(clips, decisions, campagnes, d.get("annule_chaine"), proposes)
+        proposes.add(r)
+        suite = (f"→ {r} proposée à la place (déjà validée, programmée au prochain passage)" if r
+                 else "→ aucune autre vidéo validée pour l'instant")
+        l.append(f"🗑 {c['code']} annulée dans Buffer, jamais publiée — motif : {d.get('annule_motif') or 'campagne terminée'}"
+                 + (f" ; créneau du {d['annule_creneau']} libéré " if d.get("annule_creneau") else " ") + suite)
+        d["annule_signale"] = maintenant_utc.isoformat(timespec="seconds")
+    doutes = buffer_a_annuler(clips, decisions, campagnes, maintenant_utc, lectures)
     if doutes:
         l.append("⚠ À décider (fin de campagne pas certaine, rien n'est annulé) :\n" + "\n".join(doutes))
-        for x in buffer_fin_campagne(clips, decisions, campagnes, maintenant_utc):
+        for x in buffer_fin_campagne(clips, decisions, campagnes, maintenant_utc, lectures):
             if not x["certain"]:
                 decisions[x["id"]]["annulation_signalee"] = maintenant_utc.isoformat(timespec="seconds")
     return "\n".join(l)
