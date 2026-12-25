@@ -175,13 +175,26 @@ def synchroniser(ctx: Contexte, p: dict) -> dict:
             if ctx.reel:
                 raise RuntimeError("RECHERCHE_INDISPONIBLE : imports reportés") from None
             ctx.base.noter(f"recherche locale indisponible ({type(exc).__name__})", "alerte")
+    if ctx.reel or ctx.cfg.get("dossiers_campagnes_en_simulation"):
+        try:
+            res["dossiers_campagnes"] = dossiers_campagnes(ctx)
+        except (OSError, ValueError) as exc:
+            ctx.base.noter(f"Dossiers de campagne non préparés ({type(exc).__name__})", "alerte")
     if ctx.import_.is_dir() and not ctx.import_.is_symlink():
-        for f in sorted(ctx.import_.glob("*/*")):
+        for f in sorted([*ctx.import_.glob("*/*"), *ctx.import_.glob("*/*/*")]):
             if (f.is_symlink() or f.parent.is_symlink() or not f.is_file()
                     or f.suffix.lower() not in EXT or f.name.startswith(".") or f.parent.name.startswith(".")):
                 continue
-            artiste = f.parent.name.lower()
+            fiche_camp = lire_fiche_campagne(f.parent) if f.parent.parent != ctx.import_ else None
+            if f.parent.parent != ctx.import_ and (not fiche_camp or f.parent.parent.parent != ctx.import_):
+                continue                       # sous-dossier inconnu : jamais deviné
+            artiste = (f.parent.parent if fiche_camp else f.parent).name.lower()
             pistes = candidats.pop(f.resolve(), [])
+            if fiche_camp and not pistes:
+                # dossier de campagne créé par le programme : le fichier est rattaché à SA campagne, sans question
+                titres = fiche_camp.get("morceaux_manquants") or []
+                pistes = [{"artiste": artiste, "titre": titres[0] if len(titres) == 1 else "",
+                           "campagne_id": fiche_camp.get("id", "")}]
             if not pistes and any(
                 Path(rep).expanduser().resolve() in f.resolve().parents
                 for liste in ctx.cfg.get("bibliotheques_autorisees", {}).values() if isinstance(liste, list)
@@ -198,7 +211,9 @@ def synchroniser(ctx: Contexte, p: dict) -> dict:
                 continue
             params = {"chemin": str(f), "artiste": artiste, "sha256": sha}
             if pistes:
-                params.update(titre=pistes[0]["titre"], campagne_id=pistes[0].get("campagne_id", ""))
+                params.update(campagne_id=pistes[0].get("campagne_id", ""))
+                if pistes[0].get("titre"):
+                    params["titre"] = pistes[0]["titre"]
             cle = ("import:" if ctx.reel else "simulation:import:") + sha
             if (ctx.base.ajouter("importer", cle, params)
                     or (ctx.reel and ctx.base.actualiser_source(cle, params, "importer"))):
@@ -231,6 +246,47 @@ def synchroniser(ctx: Contexte, p: dict) -> dict:
             ctx.base.noter(f"Bibliothèque 2424 indisponible ({type(exc).__name__})", "alerte")
     ctx.base.ecrire_etat("derniere_synchro", datetime.now(timezone.utc).isoformat(timespec="seconds"))
     return res
+
+
+FICHE_CAMPAGNE = ".campagne.json"
+
+
+def lire_fiche_campagne(dossier: Path) -> dict | None:
+    f = dossier / FICHE_CAMPAGNE
+    if f.is_symlink() or not f.is_file():
+        return None
+    try:
+        d = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return d if isinstance(d, dict) and d.get("id") else None
+
+
+def dossiers_campagnes(ctx: Contexte) -> int:
+    """Un dossier par artiste et par campagne qui attend une ressource (a-importer/<artiste>/<campagne>/), avec une
+    petite fiche (.campagne.json : identifiant, morceaux manquants). Un fichier posé dedans est repris tout seul à la
+    synchro suivante (30 min), rattaché à la bonne campagne. Rien n'est jamais supprimé."""
+    from musique import production
+    etat_f = ctx.donnees / "data" / "agence.json"
+    if not etat_f.exists():
+        return 0
+    etat = json.loads(etat_f.read_text(encoding="utf-8"))
+    camp = json.loads((ctx.donnees / "data" / "campagnes.json").read_text(encoding="utf-8"))["campagnes"]
+    n = 0
+    for d in etat.get("demandes_en_attente") or []:
+        cid = d.get("campagne")
+        cle = (d.get("dossier") or "").rstrip("/").split("/")[-2:-1]
+        if not cid or cid not in camp or not cle or not re.fullmatch(r"[a-z0-9_-]+", cle[0]):
+            continue
+        rep = ctx.import_ / cle[0] / production.slug(camp[cid].get("titre") or cid)
+        rep.mkdir(parents=True, exist_ok=True)
+        fiche = {"id": cid, "titre": camp[cid].get("titre", ""), "morceaux_manquants": d.get("audio") or [],
+                 "images_manquantes": d.get("images") or []}
+        f = rep / FICHE_CAMPAGNE
+        if lire_fiche_campagne(rep) != fiche:
+            f.write_text(json.dumps(fiche, ensure_ascii=False, indent=2), encoding="utf-8")
+            n += 1
+    return n
 
 
 def besoins_locaux(ctx: Contexte, dossiers=None) -> list[dict]:

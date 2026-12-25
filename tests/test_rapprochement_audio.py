@@ -57,7 +57,8 @@ class RapprochementAudio(unittest.TestCase):
     def test_single_arrivee(self):
         c = self.campagne("Horizon")
         self.assertFalse(self.jobs(c))
-        self.media("master-001.flac", "Horizon", "Azur")
+        # 40 s : un master doit couvrir un montage de 30–45 s (règle du 25/12, un son de 3 s ne suffit plus)
+        self.media("master-001.flac", "Horizon", "Azur", duree=40)
         self.acquisition(c)
         j = self.jobs(c)
         self.assertEqual([(x["titre"], x["mode"]) for x in j], [("Horizon", "son")])

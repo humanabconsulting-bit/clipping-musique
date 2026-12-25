@@ -35,7 +35,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import controles, recuperation, sources, strategie
+from . import production, controles, recuperation, sources, strategie
 
 DEFAUT = {
     "actif": False,                    # le chef d'agence écrit ses décisions
@@ -371,9 +371,34 @@ def video_de_campagne(medias: dict, cid: str, cle: str, titre: str = "", assets=
     return min(candidats)[2] if candidats else ""
 
 
+def _bloquees(clips, cle):
+    """Sources dont une vidéo a été bloquée pour nudité : jamais reprises."""
+    return {x["source"] for x in clips if x.get("artiste") == cle and x.get("source") and x.get("nudite")}
+
+
+def _assets_ou_sons(assets, sons):
+    return assets if assets is not None else {"sons": list(sons)}
+
+
+def videos_campagne(medias: dict, cid: str, cle: str, exclues=()) -> list[str]:
+    """Toutes les vidéos vérifiées rattachées à la campagne (TikTok, teaser, clip), quelle que soit leur durée."""
+    out = []
+    for f in (medias.get("medias") or {}).values():
+        qc = f.get("qualite") or {}
+        if (cid not in (f.get("campagnes") or []) or f.get("artiste") != cle or f.get("type") not in TYPES_BASE
+                or qc.get("ok") is not True or not qc.get("video") or f.get("statut") != "QUALITE_VERIFIEE"):
+            continue
+        for e in f.get("emplacements") or []:
+            nom = e.rsplit("/", 1)[-1]
+            if e.startswith("release:") and nom not in exclues and not recuperation.alertes_version(nom, ""):
+                out.append(nom)
+    return sorted(set(out))
+
+
 def noter_lancement(actifs, job, instant):
     cid = job["campagne"]
-    entree = {"lance_le": instant.isoformat(timespec="seconds"), "nb": job["nb"]}
+    entree = {"lance_le": instant.isoformat(timespec="seconds"), "nb": job["nb"],
+              "artiste": job.get("artiste", ""), "titre": job.get("titre", "")}
     if job.get("projet"):
         pistes = actifs.get(cid, {}).get("pistes", {}).copy()
         pistes[strategie.norm(job["titre"])] = entree.copy()
@@ -411,6 +436,7 @@ def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en
         ev["type"] = typ["type"]
         projet = typ["type"] in ("album", "ep", "mixtape")
         if cid in en_cours and not (projet and (en_cours[cid] or {}).get("pistes")):
+            ev["statut_production"] = production.EN_PRODUCTION
             continue
         if projet:
             reserves = set(en_cours.get(cid, {}).get("pistes", {}))
@@ -447,7 +473,16 @@ def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en
             for m in pl["attentes"] + a_faire:
                 if not m["matiere"]["pret"]:
                     ev.setdefault("motifs", []).append(f"« {m['titre']} » : {' et '.join(m['matiere']['manque'])} manquant(s)")
+                    # album : les titres prêts partent tout de suite, les manquants sont REGROUPÉS dans une demande
+                    ev.setdefault("inventaires", []).append({
+                        "titre": m["titre"], "demande": m.get("nb", 1), "audio": None, "audio_trop_courts": [],
+                        "manque": [{"son": "audio"}.get(x, x) for x in m["matiere"]["manque"]],
+                        "images": {"artiste": m["matiere"]["images_artiste"], "campagne": 0,
+                                   "lifestyle": m["matiere"]["images_lifestyle"]}})
                     continue
+                ev.setdefault("inventaires", []).append({"titre": m["titre"], "demande": m.get("nb", 1), "manque": [],
+                                                         "audio": {"fichier": m["matiere"]["son"]},
+                                                         "audio_trop_courts": [], "images": {}})
                 piste = strategie.norm(m["titre"])
                 if piste in reserves:
                     continue
@@ -458,44 +493,56 @@ def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en
                              "nb": m["nb"], "contraintes": ev.get("contraintes", []), "deja": d,
                              "options": options_variantes(d, ev.get("contraintes", []))})
             continue
-        source = (audio_campagne(medias or {}, cid, cle, titre, sons)
-                  or trouver_son(sons, cle, titre))
-        mode = "son"
-        if not source:
-            # pas de son seul, mais une VIDÉO fournie par la campagne avec son propre son (ex. TikTok d'annonce) :
-            # montage en mode « base » (la vidéo reste le fil, extraits de la banque autour)
-            utilisees, bloquees = {}, set()
-            for x in clips:
-                if x.get("artiste") == cle and x.get("source"):
-                    utilisees[x["source"]] = utilisees.get(x["source"], 0) + 1
-                    if x.get("nudite"):
-                        bloquees.add(x["source"])
-            base = video_de_campagne(medias or {}, cid, cle, assets=assets, deja=utilisees, exclues=bloquees)
-            if base:
-                source, mode = base, "base"
-        if not source and typ["type"] in ("interview", "promo", "streamer"):
-            # la matière est la VIDÉO elle-même (émission, interview, live) : pas de morceau à chercher
-            ev.setdefault("motifs", []).append("vidéo de l'émission / de l'artiste absente de nos banques")
-            ev["bloque"] = "vidéo manquante (brief à lire)" if not c.get("brief") else "vidéo manquante"
-            continue
-        if not source:
-            ev.setdefault("motifs", []).append("son du morceau introuvable dans « sons » : récupération en attente")
-            ev["bloque"] = "son manquant"
-            continue
         deja = clips_campagne(clips, cle, titre)
         etats = [etat_clip(x, decisions) for x in deja]
         utiles = [e for e in etats if e != "refusee"]
-        if cid in en_cours:
-            continue
         if len(utiles) < a["variantes_initiales"]:
             n = a["variantes_initiales"] - len(utiles)
         elif etats.count("prete") < a["stock_min"]:
             n = a["stock_min"] - etats.count("prete")
         else:
+            n = 0
+        if typ["type"] in ("interview", "promo", "streamer"):
+            # la matière est la VIDÉO elle-même (émission, interview, live) : son et images viennent du même fichier
+            base = video_de_campagne(medias or {}, cid, cle, assets=assets, exclues=_bloquees(clips, cle))
+            if not base:
+                ev.setdefault("motifs", []).append("vidéo de l'émission / de l'artiste absente de nos banques")
+                ev["bloque"] = "vidéo manquante (brief à lire)" if not c.get("brief") else "vidéo manquante"
+                ev["statut_production"] = production.EN_ATTENTE_VIDEO_ARTISTE
+                continue
+            inv = {"audio": {"fichier": base, "nature": "video_avec_son"}, "reference": "", "possibles": n,
+                   "statut": production.PRET_PRODUCTION, "manque": [], "demande": n, "titre": titre,
+                   "images": {}, "audio_trop_courts": []}
+        else:
+            # INVENTAIRE (25/12) : son continu ≥ 30 s et images comptés séparément ; une vidéo courte de la campagne
+            # (TikTok d'annonce) ne sert que d'images et de référence, jamais de son raccourci
+            inv = production.inventaire(
+                cle, titre, assets=_assets_ou_sons(assets, sons), medias=medias, banque=banque,
+                audio_master=audio_campagne(medias or {}, cid, cle, titre, sons),
+                campagne_videos=videos_campagne(medias or {}, cid, cle, _bloquees(clips, cle)), demande=max(n, 1))
+        ev["inventaire"] = inv
+        if inv["statut"] in (production.EN_ATTENTE_AUDIO_COMPLET, production.EN_ATTENTE_AUDIO_ET_VIDEO,
+                             production.EN_ATTENTE_VIDEO_ARTISTE):
+            ev["statut_production"] = inv["statut"]
+            ev.setdefault("motifs", []).append(
+                {"audio": "son complet (≥ 30 s continu) introuvable : récupération en attente",
+                 "images": "images de l'artiste insuffisantes"}.get(inv["manque"][0], inv["statut"]))
+            ev["bloque"] = "son manquant" if "audio" in inv["manque"] else "images manquantes"
             continue
-        jobs.append({"campagne": cid, "artiste": cle, "titre": titre, "source": source, "nb": min(n, 4), "mode": mode,
+        if cid in en_cours:
+            ev["statut_production"] = production.EN_PRODUCTION
+            continue
+        if not n:
+            ev["statut_production"] = production.EN_ATTENTE_VALIDATION
+            continue
+        nb = min(n, 4, inv["possibles"] or n)
+        ev["statut_production"] = production.PRODUCTION_PARTIELLE if nb < n else production.PRET_PRODUCTION
+        if nb < n:
+            ev.setdefault("motifs", []).append(f"matière pour {nb} variante(s) sur {n} : images supplémentaires recherchées")
+        jobs.append({"campagne": cid, "artiste": cle, "titre": titre, "source": inv["audio"]["fichier"], "nb": nb,
+                     "mode": production.mode_montage(inv), "duree": f"{production.DUREE_MIN}-{production.DUREE_MAX}",
                      "contraintes": ev.get("contraintes", []), "deja": len(deja),
-                     "options": options_variantes(len(deja), ev.get("contraintes", []))})
+                     "options": production.options_job(inv, AMBIANCES[len(deja) % len(AMBIANCES)])})
     return jobs[: a["montages_max_par_passage"]]
 
 
@@ -769,7 +816,28 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
                     res["comptes"].append((c["code"], ch))
                     if actif:
                         d["chaine_prevue"] = ch
+    # bilan des lancements (demandé / produit / restant) et demandes de ressources par EXCEPTION
+    res["bilan_lancements"] = production.bilan_lancements(etat.get("en_cours") or {}, clips)
+    for cid, b in res["bilan_lancements"].items():
+        if b["produit"] >= b["demande"] and cid in en_cours:
+            en_cours.pop(cid)                 # tout est arrivé : la campagne peut repartir sans attendre 3 h
+    demandes = []
+    for cid, ev in evals.items():
+        invs = ev.get("inventaires") or ([ev["inventaire"]] if ev.get("inventaire") else [])
+        if not invs or ev.get("decision") != "PRODUIRE":
+            continue
+        rec = ev.get("recuperation") or {}
+        if rec.get("statut") == "TROUVE":
+            continue                          # la recherche automatique a trouvé : rien à demander
+        d = production.demande_ressources({**campagnes[cid], "id": cid}, ev["artiste"], invs,
+                                          liens=liens_campagne(campagnes[cid]), identite=rec.get("identite"))
+        if d:
+            demandes.append(d)
+    deja_dem = etat.get("demandes_notifiees") or {}
+    res["demandes"] = production.nouvelles_demandes(demandes, deja_dem)
+    res["statuts"] = {cid: ev.get("statut_production") for cid, ev in evals.items() if ev.get("statut_production")}
     if actif:
+        etat["demandes_en_attente"] = res["demandes"]
         res["approuvees"] = approuver_par_exception(clips, decisions, cfg, maintenant_utc)
         etat.update(en_cours=en_cours, evaluations=evals, maj=maintenant_utc.isoformat(timespec="seconds"))
         etat.setdefault("journal", []).append({"le": maintenant_utc.isoformat(timespec="seconds"),
@@ -784,6 +852,7 @@ def lancer_montage_cloud(job: dict) -> None:
     subprocess.run(["gh", "workflow", "run", "musique.yml", "-R", "humanabconsulting-bit/clipping-musique",
                     "--ref", "main", "-f", f"mode={job.get('mode', 'son')}", "-f", f"source={job['source']}", "-f", f"artiste={job['artiste']}",
                     "-f", f"titre={job['titre']}", "-f", f"nb_clips={job['nb']}", "-f", "visuels=banque",
+                    "-f", f"duree={job.get('duree') or '30-45'}",
                     "-f", f"options={job['options']}"], check=True, capture_output=True, timeout=120,
                    env=os.environ | ({"GH_TOKEN": os.environ["GH_TOKEN_ACTIONS"]} if os.environ.get("GH_TOKEN_ACTIONS") else {}))
 
@@ -821,6 +890,12 @@ def resume(res: dict, campagnes: dict) -> str:
               f"Arrêtées (clôturées/épuisées) : {len(res['arreter'])}",
               "Artistes ajoutés (accord général) : " + (", ".join(x["nom"] for x in res.get("artistes_ajoutes", [])) or "—"),
               "Montages à lancer : " + (", ".join(f"{j['artiste']} « {j['titre']} » ×{j['nb']}" for j in res["montages"]) or "—")]
+    for c, st in (res.get("statuts") or {}).items():
+        b = (res.get("bilan_lancements") or {}).get(c)
+        lignes.append(f"  {campagnes[c].get('titre', c)[:28]} : {st}"
+                      + (f" (lancées {b['demande']}, produites {b['produit']}, restantes {b['restant']})" if b else ""))
+    if res.get("demandes"):
+        lignes.append(f"Demandes de ressources à envoyer : {len(res['demandes'])}")
     bloquees = [f"{campagnes[c].get('titre', c)[:28]} ({e['bloque']})" for c, e in res["evaluations"].items() if e.get("bloque")]
     if bloquees:
         lignes.append("En attente de matière : " + ", ".join(bloquees))
@@ -846,7 +921,8 @@ def resume(res: dict, campagnes: dict) -> str:
 def main(argv=None) -> int:
     from .commun import CLIPS, DATA, DECISIONS, ecrire, lire, maintenant, reglages
     p = argparse.ArgumentParser(prog="python -m musique.agence")
-    p.add_argument("commande", nargs="?", default="cycle", choices=["cycle", "notification", "notifiee"])
+    p.add_argument("commande", nargs="?", default="cycle",
+                   choices=["cycle", "notification", "notifiee", "demandes", "demandes-notifiees"])
     p.add_argument("codes", nargs="?", default="")
     p.add_argument("--ecrire", action="store_true")
     p.add_argument("--discret", action="store_true", help="journal public : compteurs seulement, aucun nom")
@@ -859,6 +935,18 @@ def main(argv=None) -> int:
     now = datetime.now(timezone.utc)
     if a.commande == "notification":
         print(notification(clips, decisions, cfg, camp_fichier["campagnes"], {}))
+        return 0
+    if a.commande == "demandes":
+        # ressources introuvables après toutes les recherches : UN message par campagne, jamais répété
+        print("\n\n".join(d["texte"] for d in etat.get("demandes_en_attente") or []))
+        return 0
+    if a.commande == "demandes-notifiees":
+        envoyees = etat.setdefault("demandes_notifiees", {})
+        for d in etat.get("demandes_en_attente") or []:
+            envoyees[d["campagne"]] = d["empreinte"]
+        etat["demandes_en_attente"] = []
+        ecrire(DATA / "agence.json", etat)
+        print(f"{len(envoyees)} demande(s) notée(s) comme envoyées")
         return 0
     if a.commande == "notifiee":
         n = noter_notifiees([x for x in a.codes.split(",") if x], clips, decisions, maintenant())

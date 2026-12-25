@@ -89,6 +89,27 @@ def duree_bornes(texte_duree: str | None, cfg: dict) -> tuple[float, float]:
 
 
 # ---------------------------------------------------------------- étape 1 : recherche des passages
+def bornes_duree(duree_source: float, dmin: float, dmax: float, libre: bool = False):
+    """RÈGLE (25/12) : nos montages font dmin–dmax s (30–45) de son CONTINU. Source trop courte → None (on ne boucle
+    ni ne ralentit jamais le son) ; seule exception : vidéo déjà montée (`libre`), gardée à sa durée d'origine."""
+    if duree_source >= dmin + 1:
+        return dmin, dmax
+    if not libre:
+        return None
+    haut = round(duree_source - 0.5, 1)
+    return round(max(8.0, min(dmin, haut - 4)), 1), haut
+
+
+def completer_variantes(choisis: list[dict], nb: int) -> list[dict]:
+    """PRODUCTION AUTONOME (25/12) : le nombre demandé est produit. Moins de passages distincts que de vidéos
+    (passage imposé, référence TikTok) → variantes du même passage ; le montage (graine = code, 1re image,
+    extraits récents) les rend différentes."""
+    out = list(choisis)
+    while choisis and len(out) < nb:
+        out.append(dict(choisis[len(out) % len(choisis)], variante=len(out) // len(choisis)))
+    return out
+
+
 def etape_recherche(params: dict) -> None:
     etat = nouvel_etat(params)
     log = Journal(etat)
@@ -141,34 +162,48 @@ def etape_recherche(params: dict) -> None:
 
     # 4. Choix des passages — ORDRE DE PRIORITÉ (23/12) : imposé > campagne > TikTok > meilleur détecté > refrain
     dmin, dmax = duree_bornes(params.get("duree"), cfg)
-    court = info["duree"] < dmin + 1
-    if court:
-        # source plus courte que la durée demandée (ex. TikTok de 16 s fourni par une campagne) : on s'adapte
-        # au lieu d'échouer — toute la source, moins 1 s de marge, jamais sous 8 s
-        dmax = round(info["duree"] - 0.5, 1)
-        dmin = round(max(8.0, min(dmin, dmax - 4)), 1)
+    bornes = bornes_duree(info["duree"], dmin, dmax, bool(params.get("duree_libre")))
+    if bornes and bornes != (dmin, dmax):
+        # exception réservée aux vidéos DÉJÀ montées (bibliothèque 2424, brief qui l'autorise) : durée d'origine
+        dmin, dmax = bornes
         etat["params"]["duree"] = params["duree"] = f"{dmin:g}-{dmax:g}"
-        log(f"Source courte ({info['duree']:.0f} s) : durée adaptée à {dmin:g}–{dmax:g} s")
+        log(f"Vidéo déjà montée ({info['duree']:.0f} s) : durée d'origine gardée ({dmin:g}–{dmax:g} s)")
+    elif not bornes:
+        # RÈGLE (25/12) : nos montages font 30–45 s, jamais moins. Le son ne se boucle pas et ne se ralentit pas :
+        # une source trop courte ne sert que d'IMAGES ou de RÉFÉRENCE ; il faut le son complet.
+        log(f"SOURCE_AUDIO_TROP_COURTE : {source.name} dure {info['duree']:.0f} s, le montage exige "
+            f"{dmin:g}–{dmax:g} s de son continu → il faut le morceau complet (aucun montage raccourci)", "erreur")
+        etat["erreurs"] += 1
+        etat["motif_echec"] = "SOURCE_AUDIO_TROP_COURTE"
+        etat["progression"] = {"fait": 0, "total": 0}
+        sauver_etat(etat)
+        return
+    nb_voulu = int(params.get("nb") or cfg.get("nb_clips", 4))
     choisis = _passage_prioritaire(params, fiche, analyse, audio, dmin, dmax, log)
     if not choisis:
         deja = [(c["debut"], c["fin"]) for c in lire(CLIPS, [])
                 if c.get("artiste") == fiche["cle"] and c.get("titre_son") == params.get("titre") and params.get("titre")]
-        choisis = passages.choisir(analyse, mots, int(params.get("nb") or cfg.get("nb_clips", 4)), dmin, dmax,
-                                   deja=deja)
-        if not choisis and court and deja:
-            # source courte (un seul passage possible) déjà montée : nouvelle variante sur le même passage,
-            # avec d'autres images (1re image et ressemblance contrôlées au montage)
-            choisis = passages.choisir(analyse, mots, 1, dmin, dmax, deja=[])
+        choisis = passages.choisir(analyse, mots, nb_voulu, dmin, dmax, deja=deja)
+        if not choisis and deja:
+            # tous les bons passages ont déjà été montés : nouvelles variantes sur les meilleurs passages,
+            # avec d'autres images (1re image, extraits et ressemblance contrôlés au montage)
+            choisis = passages.choisir(analyse, mots, nb_voulu, dmin, dmax, deja=[])
             if choisis:
-                log("Source courte déjà montée : même passage, montage différent (autres extraits, autre 1re image)")
+                log("Passages déjà montés : nouvelles variantes (autres extraits, autre 1re image)")
         if choisis and choisis[0].get("source_passage") == "refrain_secours":
             log("Aucun passage fort (drop, montée, énergie, punchlines) : choix sur le refrain, en dernier recours", "alerte")
         if choisis and choisis[0].get("doute"):
             props = ", ".join(f"{mmss(x['debut'])}→{mmss(x['fin'])} ({x['type']})" for x in choisis[0]["alternatives"])
             log(f"⚠ Passage incertain : à valider. Autres propositions : {props}", "alerte")
+    if choisis and len(choisis) < nb_voulu:
+        distincts = len(choisis)
+        choisis = completer_variantes(choisis, nb_voulu)
+        log(f"{distincts} passage(s) distinct(s) pour {nb_voulu} vidéo(s) demandée(s) : "
+            f"{nb_voulu - distincts} variante(s) de montage sur le(s) même(s) passage(s)")
     if not choisis:
         log(f"Aucun passage de {dmin:.0f}–{dmax:.0f} s trouvé (morceau trop court ?)", "erreur")
         etat["erreurs"] += 1
+        etat["motif_echec"] = "AUCUN_PASSAGE"
     # NUMÉRO DE SÉRIE (règle permanente) : chaque vidéo fabriquée reçoit son propre numéro M0001, M0002…,
     # jamais réutilisé, même si on refait le même passage (l'ancienne version n'est jamais écrasée)
     numero = max([int(str(x.get("code", "M0"))[1:] or 0) for x in lire(CLIPS, [])] + [0])
@@ -649,6 +684,8 @@ def main() -> int:
     p.add_argument("--paroles-exactes", dest="paroles_exactes", action="store_true",
                    help="le .lrc est déjà calé mot à mot : ne pas réaligner")
     p.add_argument("--rapide", action="store_true", help="paroles en ligne sans séparer la voix (plus rapide)")
+    p.add_argument("--duree-libre", dest="duree_libre", action="store_true",
+                   help="vidéo déjà montée (bibliothèque 2424, brief qui l'autorise) : garder sa durée d'origine")
     p.add_argument("--demo", action="store_true")
     # options supplémentaires du workflow (champ « options »), ex. --paroles jefe.lrc --debut 1:12 --fin 1:40
     import shlex
