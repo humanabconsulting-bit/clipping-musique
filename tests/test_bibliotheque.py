@@ -62,6 +62,9 @@ class Bibliotheque(unittest.TestCase):
         self.assertEqual(agence.video_de_campagne(reg, "c", "x", types={"bibliotheque_2424"}), "x_ambiance_2.mp4")
         reg["medias"] = {"3": fiche("x_ambiance_3.mp4", "a_habiller", duree=29)}   # rallongée au montage
         self.assertEqual(agence.video_de_campagne(reg, "c", "x", types={"bibliotheque_2424"}), "x_ambiance_3.mp4")
+        reg["medias"]["5"] = fiche("x_ambiance_5.mp4", "a_habiller", duree=29)
+        self.assertEqual(agence.video_de_campagne(reg, "c", "x", types={"bibliotheque_2424"},
+                                                  deja={"x_ambiance_3.mp4": 2}), "x_ambiance_5.mp4")   # la moins utilisée
         reg["medias"] = {"4": fiche("x_ambiance_4.mp4", "a_habiller", duree=15)}   # trop court : son complet demandé
         self.assertEqual(agence.video_de_campagne(reg, "c", "x", types={"bibliotheque_2424"}), "")
 

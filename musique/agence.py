@@ -662,12 +662,18 @@ def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en
         if inv["statut"] in (production.EN_ATTENTE_AUDIO_COMPLET, production.EN_ATTENTE_AUDIO_ET_VIDEO):
             # 25/12 : vidéo officielle de la bibliothèque 2424 (sans sous-titres, avec le son du titre) → mode base,
             # en attendant le son complet ; jamais une version au son modifié (speed up / slowed)
+            # une vidéo différente à chaque montage (la moins utilisée d'abord) : deux variantes d'une même base
+            # de 30 s se ressemblent trop et sont écartées par le contrôle qualité (M0115 / M0116, 25/12)
+            usage: dict = {}
+            for x in clips or []:
+                if x.get("artiste") == cle and x.get("source"):
+                    usage[x["source"]] = usage.get(x["source"], 0) + 1
             base = video_de_campagne(medias or {}, cid, cle, assets=assets, exclues=_bloquees(clips, cle),
-                                     types={"bibliotheque_2424"})
+                                     types={"bibliotheque_2424"}, deja=usage)
             if base:
                 inv = {"audio": {"fichier": base, "nature": "video_avec_son"}, "reference": "", "possibles": n,
                        "statut": production.PRET_PRODUCTION, "manque": [], "demande": n, "titre": titre,
-                       "images": {}, "audio_trop_courts": [], "source": "bibliotheque_2424"}
+                       "images": {}, "audio_trop_courts": [], "source": "bibliotheque_2424", "une_par_base": True}
         ev["inventaire"] = inv
         if inv["statut"] in (production.EN_ATTENTE_AUDIO_COMPLET, production.EN_ATTENTE_AUDIO_ET_VIDEO,
                              production.EN_ATTENTE_VIDEO_ARTISTE):
@@ -683,7 +689,7 @@ def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en
         if not n:
             ev["statut_production"] = production.EN_ATTENTE_VALIDATION
             continue
-        nb = min(n, 4, inv["possibles"] or n)
+        nb = 1 if inv.get("une_par_base") else min(n, 4, inv["possibles"] or n)
         ev["statut_production"] = production.PRODUCTION_PARTIELLE if nb < n else production.PRET_PRODUCTION
         if nb < n:
             ev.setdefault("motifs", []).append(f"matière pour {nb} variante(s) sur {n} : images supplémentaires recherchées")
