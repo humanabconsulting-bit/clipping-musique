@@ -122,7 +122,7 @@ def appliquer_commandes(commandes: list, clips: list[dict], decisions: dict, dej
     par_code = {c["code"]: c for c in clips}
     a_annuler = []
     for cmd in commandes:
-        if cmd.get("id") in deja or cmd.get("action") not in ("refuser", "approuver", "annuler_publication", "refaire"):
+        if cmd.get("id") in deja or cmd.get("action") not in ("refuser", "approuver", "annuler_publication", "refaire", "reporter"):
             continue
         deja.add(cmd.get("id"))
         c = par_code.get(cmd.get("cible", ""))
@@ -143,6 +143,11 @@ def appliquer_commandes(commandes: list, clips: list[dict], decisions: dict, dej
                 a_annuler.append(c["code"])
         elif cmd["action"] == "approuver" and d.get("statut") != "rejete":
             d.update(statut="approuve", approuve_par="proprietaire", approuve_le=cmd.get("le"))
+        elif cmd["action"] == "reporter":
+            if d.get("buffer"):
+                continue        # déjà programmée : jamais déplacée ici (annuler puis reprogrammer reste manuel)
+            if cmd.get("horaire"):
+                d.update(horaire_propose=cmd["horaire"], reporte_le=cmd.get("le"))
         elif cmd["action"] == "annuler_publication":
             d["opposition"] = True
             a_annuler.append(c["code"])
@@ -153,7 +158,7 @@ def appliquer_sans_buffer(commandes: list, clips: list[dict], decisions: dict, d
     """Applique tout de suite (synchronisation) les décisions qui ne touchent pas Buffer : approuver, refuser, refaire
     une vidéo pas encore programmée. Celles qui demandent d'annuler un post Buffer restent pour la publication."""
     par_code = {c["code"]: c for c in clips}
-    sures = [x for x in commandes if x.get("action") in ("approuver", "refuser", "refaire")
+    sures = [x for x in commandes if x.get("action") in ("approuver", "refuser", "refaire", "reporter")
              and not (decisions.get((par_code.get(x.get("cible", "")) or {}).get("id", "")) or {}).get("buffer")]
     avant = len(deja)
     appliquer_commandes(sures, clips, decisions, deja)
@@ -167,7 +172,9 @@ def a_refaire(clips: list[dict], decisions: dict) -> list[dict]:
 
 def charger_commandes() -> list:
     from .commun import DATA, lire
-    return (lire(DATA / "commandes.json", {"commandes": []}) or {}).get("commandes", [])
+    # + décisions envoyées par Clipping Studio (fichier écrit par l'appli seulement)
+    return [x for f in ("commandes.json", "commandes_studio.json")
+            for x in (lire(DATA / f, {"commandes": []}) or {}).get("commandes", [])]
 
 
 def vrai(x) -> bool:
