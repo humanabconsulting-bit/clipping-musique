@@ -15,7 +15,18 @@ class Consolider(unittest.TestCase):
                           conflits, "decisions")
         self.assertEqual(r["M1"], {"statut": "approuve", "lien": "x"})
         self.assertIn("M2", r)
+        self.assertEqual(conflits, [])            # rien de différent : rien à signaler
+        conflits = []
+        r = cb.union_dict({"M1": {"statut": "approuve"}},
+                          [{"M1": {"statut": "rejete", "notifie_le": "t"}}], conflits, "decisions")
+        self.assertEqual(r["M1"], {"statut": "approuve", "notifie_le": "t"})   # ajouté, jamais écrasé
         self.assertEqual(len(conflits), 1)
+
+    def test_agence_demandes_notifiees_reportees(self):
+        r = cb.agence({"demandes_en_attente": [{"campagne": "c", "empreinte": "e"}]},
+                      [{"demandes_notifiees": {"c": "e"}}])
+        self.assertEqual(r["demandes_notifiees"], {"c": "e"})
+        self.assertEqual(r["demandes_en_attente"], [])
 
     def test_campagne_champs_site_recents_agence_conserve(self):
         base = {"campagnes": {"c": {"id": "c", "titre": "JKSN", "statut": "DECOUVERTE", "statut_site": "offre",
