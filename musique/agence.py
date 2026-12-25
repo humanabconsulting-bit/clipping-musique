@@ -931,8 +931,12 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
                 d = decisions.setdefault(c["id"], {})
                 d.setdefault("campagne", cid)
             if not d.get("chaine_prevue") and etat_clip(c, decisions) == "prete" and not c.get("nudite"):
-                ch = choisir_compte(c, cfg.get("chaines", []), decisions, cid, maintenant_utc.astimezone(tz).date(),
-                                    tz, a, stats)
+                ch = None
+                for k in range(14):          # compte plein aujourd'hui : on regarde les jours suivants
+                    ch = choisir_compte(c, cfg.get("chaines", []), decisions, cid,
+                                        maintenant_utc.astimezone(tz).date() + timedelta(days=k), tz, a, stats)
+                    if ch:
+                        break
                 if ch:
                     res["comptes"].append((c["code"], ch))
                     if actif:
