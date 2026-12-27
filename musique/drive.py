@@ -28,6 +28,12 @@ from pathlib import Path
 from . import strategie
 from .commun import DATA, lire, ecrire, reglages
 
+
+def _slug(nom: str) -> str:
+    import unicodedata
+    n = unicodedata.normalize("NFKD", (nom or "").lower())
+    return "".join(ch for ch in n if ch.isalnum())
+
 DOSSIER = "application/vnd.google-apps.folder"
 API = "https://www.googleapis.com/drive/v3"
 SOUS = {"Audio": "master_audio", "Clips": "clip_officiel", "Rushs": "rushs"}
@@ -169,7 +175,7 @@ def preparer(api: Drive, racine: str, campagnes: dict, evals: dict, etat: dict,
 def cle_artiste(nom: str, artistes: list[dict]) -> str:
     """Nom du dossier Drive → clé de l'artiste (« Mous-K » → mousk) ; un artiste inconnu (un invité comme Niaks)
     garde son nom simplifié (« niaks »)."""
-    from .visuels import slug
+    slug = _slug   # 28/12 : pas d'import de visuels (numpy n'est pas installé dans le workflow Drive)
     s = slug(nom)
     for a in artistes:
         if s in (slug(a.get("cle", "")), slug(a.get("nom", ""))):
