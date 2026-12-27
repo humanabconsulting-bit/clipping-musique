@@ -64,7 +64,7 @@ def evenements(mots: list[dict], duree: float, reglage: dict | None = None, ener
             # halo (couche 0, flou) + lettre nette (couche 1) : rouge néon comme le modèle
             lignes.append(f"Dialogue: 0,{_t(deb)},{_t(fin)},NeonHalo,,0,0,0,,{{{pos}\\fs{t}\\blur9}}{mot}")
             lignes.append(f"Dialogue: 1,{_t(deb)},{_t(fin)},NeonBlanc,,0,0,0,,{{{pos}\\fs{t}\\c{rouge}\\3c{rouge}"
-                          f"\\bord0.6\\blur0.6}}{mot}")
+                          f"\\bord0}}{mot}")
         else:
             morceaux = []
             for j in g:
