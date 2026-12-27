@@ -7,7 +7,7 @@ from __future__ import annotations
 from .kinetique import PETITS, _ass_couleur, _maj, _nettoie, _norm, _t, choisir_forts
 
 DEFAUT = {"police": "Montserrat ExtraBold", "couleur": "#FFFFFF", "couleur_forte": "#E8281A",
-          "halo": "#C81408", "taille": 46, "taille_forte": 74, "y": 940, "frequence": 0.45,
+          "halo": "#C81408", "taille": 54, "taille_forte": 84, "y": 940, "frequence": 0.45,
           "ecart_min": 0.55, "fondu_ms": 70}
 
 
@@ -66,10 +66,15 @@ def evenements(mots: list[dict], duree: float, reglage: dict | None = None, ener
             lignes.append(f"Dialogue: 1,{_t(deb)},{_t(fin)},NeonBlanc,,0,0,0,,{{{pos}\\fs{t}\\c{rouge}\\3c{rouge}"
                           f"\\bord0}}{mot}")
         else:
-            morceaux = []
+            # 28/12 : TOUT mot rouge a son halo, aussi dans un groupe (couche 0 : seuls les mots rouges, floutés)
+            nets, halos = [], []
             for j in g:
                 mot = _maj(ms[j]["mot"])
-                c = rouge if (j in forts or (len(g) > 1 and not _petit(ms[j]["mot"]))) else blanc
-                morceaux.append(f"{{\\c{c}}}{mot}")
-            lignes.append(f"Dialogue: 1,{_t(deb)},{_t(fin)},NeonBlanc,,0,0,0,,{{{pos}}}" + " ".join(morceaux))
+                est_rouge = j in forts or (len(g) > 1 and not _petit(ms[j]["mot"]))
+                nets.append(f"{{\\c{rouge if est_rouge else blanc}}}{mot}")
+                halos.append(f"{{\\alpha&H00&}}{mot}" if est_rouge else f"{{\\alpha&HFF&}}{mot}")
+            if any(j in forts or (len(g) > 1 and not _petit(ms[j]["mot"])) for j in g):
+                lignes.append(f"Dialogue: 0,{_t(deb)},{_t(fin)},NeonHalo,,0,0,0,,{{{pos}\\fs{r['taille']}\\blur7}}"
+                              + " ".join(halos))
+            lignes.append(f"Dialogue: 1,{_t(deb)},{_t(fin)},NeonBlanc,,0,0,0,,{{{pos}}}" + " ".join(nets))
     return lignes
