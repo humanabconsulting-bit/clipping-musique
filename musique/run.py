@@ -500,6 +500,18 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
     c["accroche"] = (c["texte_perso"] if c["texte"] == "perso" else legende.choisir_accroche(c, cfg)) \
         if c["texte"] in avec_accroche else ""
     texte.INTENSITE = c.get("intensite") or cfg.get("neon_intensite", "normal")
+    # 27/12 : identité visuelle du COMPTE de destination (connu avant le montage). Profil « orange_kinetic »
+    # (@clipsgamebybon1) seulement si activé, ou demandé exprès (--identite) pour un essai ; sinon style habituel.
+    ident = identite_du_compte(cfg, params.get("compte", ""), params.get("identite", ""))
+    texte.IDENTITE, texte.ENERGIE = {}, None
+    if c["mode"] != "react" and ident.get("profil") == "orange_kinetic":
+        style = "orange_kinetic"
+        texte.IDENTITE = {k: v for k, v in ident.items() if k not in ("profil", "actif")}
+        texte.ENERGIE = energie_voix(audio_p)
+    c["compte_cible"] = params.get("compte", "") or c.get("compte_cible", "")
+    c["identite"] = ident.get("profil", "calligraphie_rose")
+    if params.get("essai") or params.get("identite"):
+        c["essai"] = True          # démonstration : visible dans la salle, jamais planifiée ni publiée
     montage.TEXTE_FACTEUR = 2 if int(cfg.get("texte_superechantillonnage", 2) or 1) >= 2 else 1
     visuels.FAVORIS = [str(f).lower() for f in cfg.get("lifestyle_favoris", [])]
     if c["mode"] == "react":
@@ -698,6 +710,31 @@ def etape_sauvegarde() -> None:
                        "progression": etat["progression"]})
 
 
+def identite_du_compte(cfg: dict, compte: str, force: str = "") -> dict:
+    """Profil graphique : --identite (essai) > profil du compte s'il est ACTIF > style habituel."""
+    profils = cfg.get("identites") or {}
+    fiche = dict(profils.get(compte) or {})
+    if force:
+        return {**fiche, "profil": force}
+    if fiche.get("actif") is True and fiche.get("profil"):
+        return fiche
+    return {"profil": "calligraphie_rose"}
+
+
+def energie_voix(audio: Path):
+    """t -> 0..1 : force de l'attaque de la voix / du son autour de t (accents vocaux, changements de rythme)."""
+    try:
+        import librosa
+        import numpy as np
+        y, sr = librosa.load(str(audio), sr=22050, mono=True)
+        env = librosa.onset.onset_strength(y=y, sr=sr)
+        env = env / (np.percentile(env, 98) or 1)
+        pas = librosa.frames_to_time(1, sr=sr)
+        return lambda t: float(min(1.0, env[max(0, int(t / pas) - 2): int(t / pas) + 4].max(initial=0)))
+    except Exception:  # noqa: BLE001 — sans analyse du son, le choix des mots se fait sur le texte seul
+        return None
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description="Clipping Musique")
     p.add_argument("etape", nargs="?", default="tout", choices=["tout", "recherche", "montage", "envoi", "sauvegarde"])
@@ -731,6 +768,10 @@ def main() -> int:
     p.add_argument("--rapide", action="store_true", help="paroles en ligne sans séparer la voix (plus rapide)")
     p.add_argument("--duree-libre", dest="duree_libre", action="store_true",
                    help="vidéo déjà montée (bibliothèque 2424, brief qui l'autorise) : garder sa durée d'origine")
+    p.add_argument("--compte", default="", help="compte TikTok de destination (choisit l'identité visuelle)")
+    p.add_argument("--identite", default="", choices=["", "calligraphie_rose", "orange_kinetic"],
+                   help="forcer un profil graphique (essais)")
+    p.add_argument("--essai", action="store_true", help="vidéo de démonstration : jamais publiée")
     p.add_argument("--demo", action="store_true")
     # options supplémentaires du workflow (champ « options »), ex. --paroles jefe.lrc --debut 1:12 --fin 1:40
     import shlex

@@ -361,3 +361,22 @@ class Statistiques(unittest.TestCase):
         from musique import performances as pf
         self.assertEqual(pf.calculer([], {}, {"releves": []}, {}, {})["preferences"], {})
         self.assertEqual(agence.duree_cible(), "30-45")
+
+
+class Identite(unittest.TestCase):
+    def test_profil_du_compte_et_essai(self):
+        from musique import controles, run, kinetique
+        cfg = {"identites": {"@clipgamebybon4": {"profil": "calligraphie_rose", "actif": True},
+                             "@clipsgamebybon1": {"profil": "orange_kinetic", "actif": False}}}
+        self.assertEqual(run.identite_du_compte(cfg, "@clipsgamebybon1")["profil"], "calligraphie_rose")  # pas activé
+        self.assertEqual(run.identite_du_compte(cfg, "@clipgamebybon4")["profil"], "calligraphie_rose")
+        self.assertEqual(run.identite_du_compte(cfg, "@clipsgamebybon1", "orange_kinetic")["profil"], "orange_kinetic")
+        cfg["identites"]["@clipsgamebybon1"]["actif"] = True
+        self.assertEqual(run.identite_du_compte(cfg, "@clipsgamebybon1")["profil"], "orange_kinetic")
+        self.assertTrue(controles.publiable({"essai": True}, {"accord": True}, {}))
+        self.assertEqual(agence.etat_clip({"id": "x", "essai": True}, {}), "essai")
+        mots = [{"debut": i * 0.5, "fin": i * 0.5 + 0.4, "mot": m} for i, m in
+                enumerate("Je viens de très loin Le daron m'a montré les valeurs".split())]
+        ev = kinetique.evenements(mots, 10)
+        self.assertTrue(any("KinFort" in e for e in ev) and any("KinNormal" in e for e in ev))
+        self.assertFalse(any(f in kinetique.choisir_forts(mots) for f in (0, 2)))   # jamais « je », « de »

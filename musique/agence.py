@@ -383,6 +383,8 @@ def clips_campagne(clips: list[dict], cle: str, titre: str) -> list[dict]:
 
 def etat_clip(c: dict, decisions: dict) -> str:
     d = decisions.get(c["id"], {})
+    if c.get("essai"):
+        return "essai"                          # démonstration (identité visuelle) : hors stock, jamais planifiée
     if d.get("statut") == "rejete" or d.get("opposition") or c.get("ecartee"):
         return "refusee"                        # écartée par le contrôle qualité : ne compte pas, on en refait une
     if d.get("buffer") or d.get("statut") == "publie":
@@ -610,7 +612,7 @@ def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en
             # projet complet : plusieurs morceaux, volume adapté au budget / aux jours / aux performances
             faits = {}
             for x in clips:
-                if x.get("artiste") == cle and etat_clip(x, decisions) != "refusee":   # refusées : non comptées
+                if x.get("artiste") == cle and etat_clip(x, decisions) not in ("refusee", "essai"):   # refusées / essais : non comptés
                     k = strategie.norm(re.split(r"[(\[]| feat| ft", x.get("titre_son") or "", flags=re.I)[0])
                     faits[k] = faits.get(k, 0) + 1
             def source_album(banque_sons, artiste, morceau):
@@ -664,7 +666,7 @@ def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en
             continue
         deja = clips_campagne(clips, cle, titre)
         etats = [etat_clip(x, decisions) for x in deja]
-        utiles = [e for e in etats if e != "refusee"]
+        utiles = [e for e in etats if e not in ("refusee", "essai")]
         if len(utiles) < a["variantes_initiales"]:
             n = a["variantes_initiales"] - len(utiles)
         elif etats.count("prete") < a["stock_min"]:

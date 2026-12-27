@@ -109,6 +109,8 @@ def _deux_couleurs(mots: list[dict], duree: float, couleurs: tuple, y: int, par_
 POLICE_NEON = "Montserrat Black"
 # « normal » = style validé le 30/11 ; « forte » = demandé le 08/12 : mots plus gros, halo plus intense, plus visibles
 INTENSITE = "normal"
+IDENTITE: dict = {}      # réglages du profil graphique du compte (orange_kinetic)
+ENERGIE = None           # fonction t -> 0..1 (accent de la voix), fournie par run.py si disponible
 # « padres » (09/12, d'après les photos du propriétaire ; rendu BRUT : pas de grand halo ni de reflet) : police Kanit SemiBold (plus fine, un peu serrée),
 # TOUS les mots en bleu Tiffany, taille plus petite, halo néon large de la même couleur
 # « calligraphie » (16/12, validé par le propriétaire sur M0050) : même modèle que « padres » (un mot à la fois au
@@ -301,7 +303,12 @@ def fichier_ass(chemin: Path, duree: float, accroche: str = "", credit: str = ""
     if credit:
         lignes.append(f"Dialogue: 0,{_t(0)},{_t(duree)},Credit,,0,0,0,,{{\\an8\\pos({CENTRE_X},{y_credit})}}"
                       f"{nettoyer(credit)}")
-    if mots and style_paroles == "neon":
+    if mots and style_paroles == "orange_kinetic":
+        from . import kinetique
+        i = lignes.index("[Events]") - 1
+        lignes[i:i] = kinetique.styles({**kinetique.DEFAUT, **(IDENTITE or {})})
+        lignes += kinetique.evenements(mots, duree, IDENTITE, ENERGIE, x=CENTRE_X)
+    elif mots and style_paroles == "neon":
         lignes += _neon(mots, duree, couleurs, y_paroles or Y_NEON)
     elif mots and style_paroles == "deux_couleurs":
         lignes += _deux_couleurs(mots, duree, couleurs, y_paroles or Y_MILIEU)

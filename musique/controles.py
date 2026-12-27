@@ -48,6 +48,8 @@ def publiable(c: dict, fiche: dict, decision: dict) -> list[str]:
     pb = []
     if fiche.get("accord") is not True:
         pb.append(f"pas d'accord de l'artiste {fiche.get('nom', '?')} (accord ≠ true dans les réglages)")
+    if c.get("essai"):
+        pb.append("vidéo d'essai (identité visuelle) : jamais publiée")
     if c.get("nudite"):
         pb.append("nudité certaine")
     if c.get("nudite_doute") and not decision.get("nudite_ok"):
