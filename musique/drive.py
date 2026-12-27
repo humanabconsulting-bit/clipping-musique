@@ -4,6 +4,7 @@ Arborescence (dans le Drive du propriétaire, dossier racine `drive.racine` de c
     Clipping Musique/
       Campagnes/<Artiste>/<Nom de campagne>/{Audio, Clips, Rushs}
       Lifestyle/
+      Artistes/<Artiste>/   (27/12 : vidéos TikTok / Instagram où l'on voit l'artiste → banque-<artiste>)
       Archives/
 - Les dossiers d'une campagne sont créés automatiquement dès qu'elle est rejointe / en production.
 - Toutes les 30 min, chaque NOUVEAU fichier déposé (même depuis le téléphone) est téléchargé, contrôlé, rangé dans
@@ -136,12 +137,14 @@ def _sous_dossier(api: Drive, parent: str, nom: str) -> str:
     return api.creer_dossier(nom, parent)
 
 
-def preparer(api: Drive, racine: str, campagnes: dict, evals: dict, etat: dict) -> dict:
+def preparer(api: Drive, racine: str, campagnes: dict, evals: dict, etat: dict,
+             artistes: list[dict] | None = None) -> dict:
     """Crée la base + un dossier par campagne active ; archive les dossiers des campagnes terminées."""
     base = etat.setdefault("base", {})
-    for n in ("Campagnes", "Lifestyle", "Archives"):
+    for n in ("Campagnes", "Lifestyle", "Artistes", "Archives"):
         if n not in base:
             base[n] = _sous_dossier(api, racine, n)
+    preparer_artistes(api, base["Artistes"], etat, artistes)
     actives, finies = a_suivre(evals, campagnes)
     dossiers = etat.setdefault("campagnes", {})
     crees = archives = 0
@@ -161,6 +164,34 @@ def preparer(api: Drive, racine: str, campagnes: dict, evals: dict, etat: dict) 
             d["archive"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
             archives += 1
     return {"crees": crees, "archives": archives}
+
+
+def cle_artiste(nom: str, artistes: list[dict]) -> str:
+    """Nom du dossier Drive → clé de l'artiste (« Mous-K » → mousk) ; un artiste inconnu (un invité comme Niaks)
+    garde son nom simplifié (« niaks »)."""
+    from .visuels import slug
+    s = slug(nom)
+    for a in artistes:
+        if s in (slug(a.get("cle", "")), slug(a.get("nom", ""))):
+            return a["cle"]
+    return s
+
+
+def preparer_artistes(api: Drive, parent: str, etat: dict, artistes: list[dict] | None = None) -> None:
+    """Un dossier par artiste avec accord ; les dossiers créés à la main par le propriétaire (un invité de
+    featuring, ex. « Niaks ») sont repris tels quels."""
+    if artistes is None:
+        artistes = reglages().get("artistes") or []
+    connus = etat.setdefault("artistes", {})
+    deja = {d["nom"] for d in connus.values()}
+    for a in artistes:
+        if a.get("accord") is True and a.get("cle") != "demo" and a.get("nom") not in deja:
+            connus[a["cle"]] = {"id": _sous_dossier(api, parent, a["nom"]), "nom": a["nom"]}
+    for f in api.enfants(parent):
+        if f["mimeType"] == DOSSIER and f["name"] not in {d["nom"] for d in connus.values()}:
+            cle = cle_artiste(f["name"], artistes)
+            if cle:
+                connus[cle] = {"id": f["id"], "nom": f["name"]}
 
 
 def titre_depot(nom_fichier: str, c: dict, tracklist: list[str]) -> str:
@@ -183,6 +214,7 @@ def nouveaux(api: Drive, etat: dict) -> list[dict]:
     vus = etat.setdefault("importes", {})
     out = []
     lieux = [("Lifestyle", None, etat["base"]["Lifestyle"])]
+    lieux += [("Artistes", cle, d["id"]) for cle, d in (etat.get("artistes") or {}).items()]
     for cid, d in (etat.get("campagnes") or {}).items():
         if not d.get("archive"):
             lieux += [(s, cid, fid) for s, fid in d["sous"].items()]
@@ -204,7 +236,22 @@ def importer(api: Drive, f: dict, campagnes: dict, etat: dict, reg: dict, ranger
     def telecharger(_source, dossier):
         return [api.telecharger(f["id"], Path(dossier) / nom_fichier(f))]
 
-    if f["sous"] == "Lifestyle":
+    if f["sous"] == "Artistes":
+        # vidéos de l'artiste (réseaux sociaux) déposées par le propriétaire → banque-<artiste>
+        cle = f["campagne"]
+        try:
+            dest = Path(os.environ.get("RUNNER_TEMP", "/tmp")) / nom_fichier(f)
+            api.telecharger(f["id"], dest)
+            if ranger:
+                creer_banque(f"banque-{cle}")
+                ranger(dest, f"banque-{cle}", cle)
+            etat.setdefault("banques_a_indexer", [])
+            if f"banque-{cle}" not in etat["banques_a_indexer"]:
+                etat["banques_a_indexer"].append(f"banque-{cle}")
+            statut = "ARTISTE_DEPOSE"
+        except Exception as e:  # noqa: BLE001
+            return f"ECHEC:{type(e).__name__}"
+    elif f["sous"] == "Lifestyle":
         try:
             dest = Path(os.environ.get("RUNNER_TEMP", "/tmp")) / nom_fichier(f)
             api.telecharger(f["id"], dest)
@@ -227,6 +274,15 @@ def importer(api: Drive, f: dict, campagnes: dict, etat: dict, reg: dict, ranger
             return statut       # sera retenté au prochain passage
     etat["importes"][f["id"]] = f.get("md5Checksum") or f.get("size")
     return statut
+
+
+def creer_banque(tag: str) -> None:
+    """Crée la Release privée banque-<artiste> si elle n'existe pas (artiste invité nouveau)."""
+    import subprocess
+    from .deposer import release_existe
+    if not release_existe(tag):
+        subprocess.run(["gh", "release", "create", tag, "--title", tag, "--notes",
+                        "Vidéos de l'artiste déposées par le propriétaire (Drive > Artistes)"], capture_output=True)
 
 
 def chemin_depot(cid: str, sous: str = "Audio") -> str | None:
@@ -266,6 +322,8 @@ def main(argv=None) -> int:
         s = importer(api, f, camp, etat, reg, ranger=ranger, apres=sources.apres(ranger))
         stats[s] = stats.get(s, 0) + 1
     medias.sauver(reg)
+    # banques d'artistes à réindexer (lu par le workflow ; noms jamais affichés dans le journal public)
+    Path("banques_a_indexer.txt").write_text("\n".join(etat.pop("banques_a_indexer", [])) + "\n")
     etat["dernier_passage"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     ecrire(ETAT, etat)
     print(f"Drive : {r['crees']} dossier(s) de campagne créé(s), {r['archives']} archivé(s) ; fichiers : "

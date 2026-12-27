@@ -83,7 +83,45 @@ def verifier_clip_artiste(nom_fichier: str, cle_artiste: str) -> None:
             f"l'artiste du son (« {cle}_… »). Les images du clip d'un autre artiste sont interdites.")
 
 
-def plans_banque(cle_artiste: str, sources: list[str], tags: list[str] | None = None) -> list[dict]:
+def slug(nom: str) -> str:
+    import unicodedata
+    n = unicodedata.normalize("NFKD", (nom or "").lower())
+    return "".join(ch for ch in n if ch.isalnum())
+
+
+def noms_invites(texte: str) -> list[str]:
+    """« LECRIME FT NIAKS - DAY-DATE » → ["niaks"] : artistes cités après ft / feat / featuring / avec / x / &."""
+    import re
+    t = (texte or "").split(" - ")[0]
+    m = re.split(r"(?i)\b(?:ft|feat|featuring|avec)\b\.?|\s[x&]\s", t)
+    out = []
+    for part in m[1:]:
+        for nom in re.split(r"(?i)\s*(?:,|&|\bx\b|\bet\b|\bft\b|\bfeat\b)\s*", part):
+            if slug(nom):
+                out.append(slug(nom))
+    return out
+
+
+def invites_du_son(cle_artiste: str, titre: str, campagnes: dict | None = None) -> list[str]:
+    """Artistes invités (featuring) d'un son, d'après son titre et le titre de sa campagne. Leurs vidéos
+    (banque-<invité> : vidéos TikTok / Instagram déposées par le propriétaire) peuvent être collées avec celles
+    de l'artiste principal (demande du 27/12). Seulement des banques qui existent."""
+    if campagnes is None:
+        from .commun import DATA, lire
+        campagnes = (lire(DATA / "campagnes.json", {}) or {}).get("campagnes") or {}
+    t, cle = slug(titre), slug(cle_artiste)
+    textes = [titre or ""]
+    for c in campagnes.values():
+        ti = str(c.get("titre") or "")
+        if t and t in slug(ti) and cle and cle in slug(ti):
+            textes.append(ti)
+    banques = set(bq.lire_index())
+    return sorted({n for x in textes for n in noms_invites(x)
+                   if n != cle and bq.banque_artiste(n) in banques})
+
+
+def plans_banque(cle_artiste: str, sources: list[str], tags: list[str] | None = None,
+                 invites: list[str] | None = None) -> list[dict]:
     """Plans autorisés pour CET artiste.
 
     sources : parmi "artiste" (banque-<cle>), "generale" (banque-generale), "reacts" (banque-reacts,
@@ -94,7 +132,8 @@ def plans_banque(cle_artiste: str, sources: list[str], tags: list[str] | None = 
     plans = []
     for banque, fichiers in index.items():
         t = bq.type_banque(banque)
-        if t == "artiste" and ("artiste" not in sources or banque != bq.banque_artiste(cle)):
+        autorisees = {bq.banque_artiste(cle)} | {bq.banque_artiste(x) for x in (invites or [])}
+        if t == "artiste" and ("artiste" not in sources or banque not in autorisees):
             continue
         if t == "generale" and "generale" not in sources:
             continue

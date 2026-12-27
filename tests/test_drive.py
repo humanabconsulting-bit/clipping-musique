@@ -25,6 +25,33 @@ CAMP = {"a": {"titre": "LECRIME FT NIAKS - DAY-DATE", "statut": "REJOINTE"},
         "b": {"titre": "LA2S - LETO", "statut": "TERMINEE"}}
 
 
+ART = [{"cle": "lecrime", "nom": "Lecrime", "accord": True}, {"cle": "mousk", "nom": "Mous-K", "accord": True},
+       {"cle": "demo", "nom": "Démo", "accord": False}]
+
+
+class BanqueArtiste(unittest.TestCase):
+    def test_dossiers_artistes_et_invite(self):
+        api, etat = FauxDrive(), {}
+        drive.preparer(api, "R", {}, {}, etat, ART)
+        self.assertEqual(sorted(etat["artistes"]), ["lecrime", "mousk"])
+        # le propriétaire crée lui-même « Niaks » (invité du featuring) : repris au passage suivant
+        api.creer_dossier("Niaks", etat["base"]["Artistes"])
+        drive.preparer(api, "R", {}, {}, etat, ART)
+        self.assertEqual(sorted(etat["artistes"]), ["lecrime", "mousk", "niaks"])
+        self.assertEqual(drive.cle_artiste("Mous-K", ART), "mousk")
+
+    def test_invites_du_featuring(self):
+        from musique import visuels
+        self.assertEqual(visuels.noms_invites("LECRIME FT NIAKS - DAY-DATE"), ["niaks"])
+        self.assertEqual(visuels.noms_invites("DAY-DATE"), [])
+        visuels.bq.lire_index, ancien = (lambda: {"banque-lecrime": {}, "banque-niaks": {}}), visuels.bq.lire_index
+        try:
+            camp = {"a": {"titre": "LECRIME FT NIAKS - DAY-DATE"}, "b": {"titre": "LECRIME FT ZZZ - AUTRE"}}
+            self.assertEqual(visuels.invites_du_son("lecrime", "DAY-DATE", camp), ["niaks"])
+        finally:
+            visuels.bq.lire_index = ancien
+
+
 class Depot(unittest.TestCase):
     def test_dossiers_et_archive(self):
         api, etat = FauxDrive(), {}
