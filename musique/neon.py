@@ -12,6 +12,9 @@ from .kinetique import PETITS, _ass_couleur, _maj, _nettoie, _norm, _t, choisir_
 VARIANTES = {
     "A": {"coeur": "#FF9442", "orange": "#FF7A20", "neon": "#FF5E00", "halo2": "#FF4500",
           "neon_op": 40, "neon_flou": 3, "halo_op": 15, "halo_flou": 10, "taille": 62, "taille_forte": 97},
+    # A2 (28/12) : style M0137 VALIDÉ, avec un orange PUR et uniforme dans la lettre (aucun blanc / beige / jaune)
+    "A2": {"coeur": "#FF7900", "orange": "#FF7900", "neon": "#FF6600", "halo2": "#FF5100",
+           "neon_op": 40, "neon_flou": 3, "halo_op": 15, "halo_flou": 10, "taille": 62, "taille_forte": 97},
     "B": {"coeur": "#FFB066", "orange": "#FF7A20", "neon": "#FF5E00", "halo2": "#FF4500",
           "neon_op": 50, "neon_flou": 4, "halo_op": 20, "halo_flou": 13, "taille": 65, "taille_forte": 101},
     "C": {"coeur": "#FFC88E", "orange": "#FF7A20", "neon": "#FF5E00", "halo2": "#FF4500",
