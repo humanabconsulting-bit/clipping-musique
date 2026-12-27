@@ -18,8 +18,8 @@ PETITS = set("""a à au aux de du des d en et l la le les un une un' ou où y je
 te t se s ce c ça ca ma mon mes ta ton tes sa son ses qui que qu ne n pas plus pour par sur dans avec sans est
 c'est j'ai t'as y'a cest jai tas mais si comme quand the i you it to of and in on is my""".split())
 
-DEFAUT = {"police": "Montserrat ExtraBold", "police_forte": "Montserrat Black", "couleur": "#FFFFFF",
-          "couleur_forte": "#F05A12", "taille": 62, "taille_forte": 124, "y": 960, "ombre": 2,
+DEFAUT = {"police": "Montserrat Black", "police_forte": "Montserrat Black", "couleur": "#FFFFFF",
+          "couleur_forte": "#D9480F", "taille": 66, "taille_forte": 128, "y": 960, "ombre": 2,
           "frequence": 0.16, "ecart_min": 1.6, "fondu_ms": 80, "assombrissement": "sombre"}
 
 
@@ -141,6 +141,9 @@ def styles(r: dict) -> list[str]:
 
 
 def evenements(mots: list[dict], duree: float, reglage: dict | None = None, energie=None, x: int = 540) -> list[str]:
+    """Chronologie STRICTE (28/12) : un seul affichage à la fois, chaque texte disparaît avant le suivant
+    (jamais un mot écrit sur un autre). Mot fort en fin de phrase → seul, en grand ; mot fort au milieu d'une
+    phrase → en orange DANS la phrase, avec les mots blancs (ex. 2 blancs + le 3e orange)."""
     r = {**DEFAUT, **(reglage or {})}
     ms = []
     for w in mots:
@@ -149,49 +152,48 @@ def evenements(mots: list[dict], duree: float, reglage: dict | None = None, ener
             ms.append({**w, "mot": m})
     forts = choisir_forts(ms, energie, r["frequence"], r["ecart_min"])
     fondu = int(r["fondu_ms"])
+    orange = _ass_couleur(r["couleur_forte"])
     pos = f"\\an5\\pos({x},{r['y']})"
-    lignes = []
-    # groupes : vers découpés en 2–6 mots ; un mot fort ferme le groupe en cours et s'affiche seul
-    groupes, g = [], []
-    for v in vers(ms):
-        for w in v:
-            i = ms.index(w)
-            if i in forts:
-                if g:
-                    groupes.append(("normal", g))
-                    g = []
-                groupes.append(("fort", [w]))
-                continue
-            g.append(w)
-            if len(g) >= 6:
-                groupes.append(("normal", g))
-                g = []
-        if g and (len(g) >= 2 or not groupes):
-            groupes.append(("normal", g))
-            g = []
-    if g:
-        groupes.append(("normal", g))
-    for k, (genre, g) in enumerate(groupes):
-        suivant = groupes[k + 1][1][0]["debut"] if k + 1 < len(groupes) else min(duree, g[-1]["fin"] + 0.6)
-        fin_groupe = min(suivant, max(g[-1]["fin"] + 0.35, g[-1]["debut"] + 0.4), duree)
-        if genre == "fort":
-            w = g[0]
-            fin = max(min(suivant, duree), w["debut"] + 0.45)
-            lignes.append(f"Dialogue: 2,{_t(w['debut'])},{_t(min(fin, duree))},KinFort,,0,0,0,,"
-                          f"{{{pos}\\fs{_taille_forte(w['mot'], r['taille_forte'])}\\fad({fondu},40)}}{_maj(w['mot'])}")
-            continue
-        coupe = len(g) if len(g) <= 3 else -(-len(g) // 2)        # 2 lignes maximum, équilibrées
-        for j, w in enumerate(g):
-            fin = g[j + 1]["debut"] if j + 1 < len(g) else fin_groupe
+    taille_inline = int(r["taille"] * 1.18)
+    # groupes de 2–6 mots par vers ; un mot fort en FIN de groupe part seul en grand
+    groupes = []
+    for v in vers(ms):                      # vers trop long : morceaux équilibrés de 6 mots au plus
+        n = -(-len(v) // 6)
+        t = -(-len(v) // n)
+        groupes += [v[i:i + t] for i in range(0, len(v), t)]
+    affichages = []   # (debut, style, texte)
+    for g in groupes:
+        idx = [ms.index(w) for w in g]
+        seul = idx[-1] in forts and len(g) >= 2
+        corps = g[:-1] if seul else g
+        coupe = len(corps) if len(corps) <= 3 else -(-len(corps) // 2)
+        for j, w in enumerate(corps):
             morceaux = []
-            for q, x2 in enumerate(g[: j + 1]):
+            for q, x2 in enumerate(corps[: j + 1]):
                 t = _maj(x2["mot"])
+                if ms.index(x2) in forts:
+                    t = f"{{\\c{orange}\\fs{taille_inline}}}{t}{{\\c{_ass_couleur(r['couleur'])}\\fs{r['taille']}}}"
                 if q == j:
                     t = f"{{\\alpha&HFF&\\t(0,{fondu},\\alpha&H00&)}}{t}"
                 morceaux.append(t + ("\\N" if q == coupe - 1 and q < j else " "))
-            texte = "".join(morceaux).strip()
-            # sortie de phrase : léger fondu au dernier mot du groupe
-            sortie = "\\fad(0,60)" if j == len(g) - 1 else ""
-            lignes.append(f"Dialogue: 1,{_t(w['debut'])},{_t(max(fin, w['debut'] + 0.05))},KinNormal,,0,0,0,,"
-                          f"{{{pos}{sortie}}}{texte}")
+            affichages.append((w["debut"], "KinNormal", f"{{{pos}}}" + "".join(morceaux).strip(), w))
+        if seul:
+            w = g[-1]
+            affichages.append((w["debut"], "KinFort",
+                               f"{{{pos}\\fs{_taille_forte(w['mot'], r['taille_forte'])}\\fad({fondu},0)}}{_maj(w['mot'])}", w))
+        affichages.append((None, None, None, g[-1]))           # fin du groupe
+    lignes = []
+    vrais = [a for a in affichages if a[0] is not None]
+    for k, (deb, style, texte, w) in enumerate(affichages):
+        if deb is None:
+            continue
+        suivant = next((a[0] for a in affichages[k + 1:] if a[0] is not None), duree)
+        fin_groupe = next((a[3] for a in affichages[k + 1:] if a[0] is None), w)
+        # le texte reste jusqu'au mot suivant ; en fin de groupe il disparaît après le mot (ou au suivant)
+        dernier = affichages[k + 1][0] is None if k + 1 < len(affichages) else True
+        fin = min(suivant, max(w["fin"] + 0.35, deb + 0.45)) if dernier else suivant
+        fin = min(fin, suivant, duree)
+        if fin - deb < 0.04:
+            continue
+        lignes.append(f"Dialogue: 1,{_t(deb)},{_t(fin)},{style},,0,0,0,,{texte}")
     return lignes
