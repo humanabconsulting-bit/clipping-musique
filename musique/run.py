@@ -504,8 +504,8 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
     # (@clipsgamebybon1) seulement si activé, ou demandé exprès (--identite) pour un essai ; sinon style habituel.
     ident = identite_du_compte(cfg, params.get("compte", ""), params.get("identite", ""))
     texte.IDENTITE, texte.ENERGIE = {}, None
-    if c["mode"] != "react" and ident.get("profil") == "orange_kinetic":
-        style = "orange_kinetic"
+    if c["mode"] != "react" and ident.get("profil") in ("orange_kinetic", "neon_rouge"):
+        style = ident["profil"]
         texte.IDENTITE = {k: v for k, v in ident.items() if k not in ("profil", "actif")}
         texte.ENERGIE = energie_voix(audio_p)
     c["compte_cible"] = params.get("compte", "") or c.get("compte_cible", "")
@@ -720,8 +720,8 @@ def identite_du_compte(cfg: dict, compte: str, force: str = "") -> dict:
         fiche.update((lire(DATA / "identites.json", {}) or {}).get(compte) or {})
     except Exception:  # noqa: BLE001
         pass
-    if force:
-        return {**fiche, "profil": force}
+    if force:      # un autre profil que celui du compte : ses propres réglages par défaut, pas ceux du compte
+        return {**fiche, "profil": force} if fiche.get("profil") == force else {"profil": force}
     if fiche.get("actif") is True and fiche.get("profil"):
         return fiche
     return {"profil": "calligraphie_rose"}
@@ -775,7 +775,7 @@ def main() -> int:
     p.add_argument("--duree-libre", dest="duree_libre", action="store_true",
                    help="vidéo déjà montée (bibliothèque 2424, brief qui l'autorise) : garder sa durée d'origine")
     p.add_argument("--compte", default="", help="compte TikTok de destination (choisit l'identité visuelle)")
-    p.add_argument("--identite", default="", choices=["", "calligraphie_rose", "orange_kinetic"],
+    p.add_argument("--identite", default="", choices=["", "calligraphie_rose", "orange_kinetic", "neon_rouge"],
                    help="forcer un profil graphique (essais)")
     p.add_argument("--essai", action="store_true", help="vidéo de démonstration : jamais publiée")
     p.add_argument("--demo", action="store_true")

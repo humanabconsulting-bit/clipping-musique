@@ -303,7 +303,12 @@ def fichier_ass(chemin: Path, duree: float, accroche: str = "", credit: str = ""
     if credit:
         lignes.append(f"Dialogue: 0,{_t(0)},{_t(duree)},Credit,,0,0,0,,{{\\an8\\pos({CENTRE_X},{y_credit})}}"
                       f"{nettoyer(credit)}")
-    if mots and style_paroles == "orange_kinetic":
+    if mots and style_paroles == "neon_rouge":
+        from . import neon
+        i = lignes.index("[Events]") - 1
+        lignes[i:i] = neon.styles({**neon.DEFAUT, **(IDENTITE or {})})
+        lignes += neon.evenements(mots, duree, IDENTITE, ENERGIE, x=CENTRE_X)
+    elif mots and style_paroles == "orange_kinetic":
         from . import kinetique
         i = lignes.index("[Events]") - 1
         lignes[i:i] = kinetique.styles({**kinetique.DEFAUT, **(IDENTITE or {})})
