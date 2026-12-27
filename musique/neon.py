@@ -1,22 +1,36 @@
-"""Profil « neon_rouge » (28/12) — copie fidèle du modèle vidéo du propriétaire :
-UN mot (ou un petit groupe de 2 mots courts) à la fois, au centre de l'image, sur une seule ligne ;
-mots forts en ROUGE NÉON (#E8281A, halo rouge doux) et en plus grand ; petits mots en blanc, plus petits ;
-apparition / disparition douces ; jamais un mot écrit sur un autre (chaque texte s'efface avant le suivant)."""
+"""Profil « neon_rouge » → néon ORANGE V2 (28/12, demande du propriétaire) — modèle vidéo du propriétaire :
+UN mot (ou un petit groupe de 2 mots courts) à la fois, au centre, sur une seule ligne ; mots forts en néon
+orange (cœur lumineux NET + liseré orange net, néon proche et halo extérieur flous DERRIÈRE la lettre),
+petits mots en blanc ; jamais un mot écrit sur un autre ; légère impulsion 95 % → 103 % → 100 % à l'apparition.
+Couches (de l'arrière vers l'avant) : 0 ombre noire de séparation · 1 halo extérieur · 2 néon proche · 3 lettre nette.
+Le flou n'est JAMAIS appliqué à la couche 3."""
 from __future__ import annotations
 
 from .kinetique import PETITS, _ass_couleur, _maj, _nettoie, _norm, _t, choisir_forts
 
-DEFAUT = {"police": "Montserrat ExtraBold", "couleur": "#FFFFFF", "couleur_forte": "#E8281A",
-          "halo": "#C81408", "taille": 54, "taille_forte": 84, "y": 940, "frequence": 0.45,
-          "ecart_min": 0.55, "fondu_ms": 70}
+# variantes de l'essai A / B / C (B = recommandée). Opacités en % ; flous en px (1080p).
+VARIANTES = {
+    "A": {"coeur": "#FF9442", "orange": "#FF7A20", "neon": "#FF5E00", "halo2": "#FF4500",
+          "neon_op": 40, "neon_flou": 3, "halo_op": 15, "halo_flou": 10, "taille": 62, "taille_forte": 97},
+    "B": {"coeur": "#FFB066", "orange": "#FF7A20", "neon": "#FF5E00", "halo2": "#FF4500",
+          "neon_op": 50, "neon_flou": 4, "halo_op": 20, "halo_flou": 13, "taille": 65, "taille_forte": 101},
+    "C": {"coeur": "#FFC88E", "orange": "#FF7A20", "neon": "#FF5E00", "halo2": "#FF4500",
+          "neon_op": 55, "neon_flou": 5, "halo_op": 25, "halo_flou": 16, "taille": 65, "taille_forte": 101},
+}
+DEFAUT = {"police": "Montserrat ExtraBold", "couleur": "#FFFFFF", "variante": "B", **VARIANTES["B"],
+          "espacement": 4, "ombre_op": 45, "y": 940, "frequence": 0.45, "ecart_min": 0.55, "fondu_ms": 70,
+          "largeur_max": 918}           # 85 % de 1080
+
+
+def _a(op: float) -> str:
+    """opacité % → alpha ASS (00 opaque, FF transparent)"""
+    return f"&H{int(round(255 * (1 - max(0, min(100, op)) / 100))):02X}&"
 
 
 def styles(r: dict) -> list[str]:
-    noir = _ass_couleur("#000000", "80")
-    return [f"Style: NeonBlanc,{r['police']},{r['taille']},{_ass_couleur(r['couleur'])},{_ass_couleur(r['couleur'])},"
-            f"&H00000000,{noir},0,0,0,0,100,100,0.5,0,1,0,1,5,40,40,0,1",
-            f"Style: NeonHalo,{r['police']},{r['taille_forte']},{_ass_couleur(r['halo'], '30')},"
-            f"{_ass_couleur(r['halo'], '30')},{_ass_couleur(r['halo'], '30')},&HFF000000,0,0,0,0,100,100,0.5,0,1,5,0,5,40,40,0,1"]
+    s = f"Style: Neon,{r['police']},{r['taille']},&H00FFFFFF,&H00FFFFFF,&H00000000,&HFF000000,0,0,0,0,100,100," \
+        f"{r['espacement']},0,1,0,0,5,40,40,0,1"
+    return [s]
 
 
 def _petit(m: str) -> bool:
@@ -24,12 +38,14 @@ def _petit(m: str) -> bool:
     return n in PETITS or len(n) <= 2
 
 
-def _taille(mot: str, base: int) -> int:
-    return int(min(base, 900 / max(1, len(mot) * 0.72)))       # un long mot reste dans l'image
+def _taille(texte: str, base: int, esp: float, largeur: int) -> int:
+    # largeur approx. Montserrat ExtraBold majuscules ≈ 0,74 × taille par lettre (+ espacement)
+    n = max(1, len(texte))
+    return int(min(base, (largeur - esp * n) / (n * 0.74)))
 
 
 def evenements(mots: list[dict], duree: float, reglage: dict | None = None, energie=None, x: int = 540) -> list[str]:
-    r = {**DEFAUT, **(reglage or {})}
+    r = {**DEFAUT, **VARIANTES.get((reglage or {}).get("variante", "B"), {}), **(reglage or {})}
     ms = []
     for w in mots:
         m = _nettoie(w.get("mot", ""))
@@ -38,7 +54,6 @@ def evenements(mots: list[dict], duree: float, reglage: dict | None = None, ener
     if not ms:
         return []
     forts = choisir_forts(ms, energie, r["frequence"], r["ecart_min"])
-    # groupes : un mot fort part seul ; un petit mot s'accroche au mot suivant (« LE RESTE ») si rien ne les sépare
     groupes, i = [], 0
     while i < len(ms):
         g = [i]
@@ -48,7 +63,7 @@ def evenements(mots: list[dict], duree: float, reglage: dict | None = None, ener
         groupes.append(g)
         i = g[-1] + 1
     f = int(r["fondu_ms"])
-    rouge, blanc = _ass_couleur(r["couleur_forte"]), _ass_couleur(r["couleur"])
+    C = {k: _ass_couleur(r[k]) for k in ("coeur", "orange", "neon", "halo2", "couleur")}
     lignes = []
     for k, g in enumerate(groupes):
         deb = ms[g[0]]["debut"]
@@ -57,24 +72,35 @@ def evenements(mots: list[dict], duree: float, reglage: dict | None = None, ener
         if fin - deb < 0.06:
             continue
         seul_fort = len(g) == 1 and g[0] in forts
-        pos = f"\\an5\\pos({x},{r['y']})\\fad({f},{min(f, int((fin - deb) * 300))})"
-        if seul_fort:
-            mot = _maj(ms[g[0]]["mot"])
-            t = _taille(mot, r["taille_forte"])
-            # halo (couche 0, flou) + lettre nette (couche 1) : rouge néon comme le modèle
-            lignes.append(f"Dialogue: 0,{_t(deb)},{_t(fin)},NeonHalo,,0,0,0,,{{{pos}\\fs{t}\\blur9}}{mot}")
-            lignes.append(f"Dialogue: 1,{_t(deb)},{_t(fin)},NeonBlanc,,0,0,0,,{{{pos}\\fs{t}\\c{rouge}\\3c{rouge}"
-                          f"\\bord0}}{mot}")
-        else:
-            # 28/12 : TOUT mot rouge a son halo, aussi dans un groupe (couche 0 : seuls les mots rouges, floutés)
-            nets, halos = [], []
-            for j in g:
-                mot = _maj(ms[j]["mot"])
-                est_rouge = j in forts or (len(g) > 1 and not _petit(ms[j]["mot"]))
-                nets.append(f"{{\\c{rouge if est_rouge else blanc}}}{mot}")
-                halos.append(f"{{\\alpha&H00&}}{mot}" if est_rouge else f"{{\\alpha&HFF&}}{mot}")
-            if any(j in forts or (len(g) > 1 and not _petit(ms[j]["mot"])) for j in g):
-                lignes.append(f"Dialogue: 0,{_t(deb)},{_t(fin)},NeonHalo,,0,0,0,,{{{pos}\\fs{r['taille']}\\blur7}}"
-                              + " ".join(halos))
-            lignes.append(f"Dialogue: 1,{_t(deb)},{_t(fin)},NeonBlanc,,0,0,0,,{{{pos}}}" + " ".join(nets))
+        parts = [(_maj(ms[j]["mot"]), j in forts or (len(g) > 1 and not _petit(ms[j]["mot"]))) for j in g]
+        texte = " ".join(p for p, _ in parts)
+        taille = _taille(texte, r["taille_forte"] if seul_fort else r["taille"], r["espacement"], r["largeur_max"])
+        orange = any(o for _, o in parts)
+        # impulsion : 95 % → 103 % → 100 % en ~140 ms (mots orange seulement), apparition / disparition douces
+        anim = "\\fscx95\\fscy95\\t(0,70,\\fscx103\\fscy103)\\t(70,140,\\fscx100\\fscy100)" if orange else ""
+        base = f"\\an5\\pos({x},{r['y']})\\fs{taille}\\fsp{r['espacement']}" \
+               f"\\fad({f},{min(f, int((fin - deb) * 300))}){anim}"
+
+        def ligne(couche: int, tags: str, mot_tag) -> str:
+            corps = " ".join(f"{{{mot_tag(o)}}}{p}" for p, o in parts)
+            return f"Dialogue: {couche},{_t(deb)},{_t(fin)},Neon,,0,0,0,,{{{base}{tags}}}{corps}"
+
+        cache = "\\alpha&HFF&"
+        # 0 — séparation du fond : ombre noire douce derrière TOUT le texte
+        lignes.append(ligne(0, f"\\bord5\\blur8\\c&H000000&\\3c&H000000&",
+                            lambda o: f"\\1a{_a(r['ombre_op'])}\\3a{_a(r['ombre_op'])}"))
+        if orange:
+            # 1 — halo extérieur (très flou, discret) ; impulsion lumineuse à l'apparition
+            ha, hb = _a(min(100, r['halo_op'] * 1.6)), _a(r['halo_op'])
+            lignes.append(ligne(1, f"\\bord{max(4, r['halo_flou'] // 2)}\\blur{r['halo_flou']}"
+                                   f"\\c{C['halo2']}\\3c{C['halo2']}",
+                                lambda o: (f"\\1a{ha}\\3a{ha}\\t(0,180,\\1a{hb}\\3a{hb})" if o else cache)))
+            # 2 — néon proche (flou court)
+            na = _a(r['neon_op'])
+            lignes.append(ligne(2, f"\\bord3\\blur{r['neon_flou']}\\c{C['neon']}\\3c{C['neon']}",
+                                lambda o: (f"\\1a{na}\\3a{na}" if o else cache)))
+        # 3 — lettre NETTE : cœur lumineux + fin liseré orange net (aucun flou)
+        lignes.append(ligne(3, "\\bord1.4\\blur0",
+                            lambda o: (f"\\1a&H00&\\3a&H00&\\c{C['coeur']}\\3c{C['orange']}" if o
+                                       else f"\\1a&H00&\\3a&HFF&\\c{C['couleur']}")))
     return lignes
