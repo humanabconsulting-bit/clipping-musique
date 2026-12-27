@@ -47,6 +47,15 @@ jobs:
           if [ "$I_ACTION" = "decouper" ]; then python -m musique.banque decouper ${I_BANQUE:+--banque "$I_BANQUE"}
           elif [ "$I_ACTION" = "nettoyer" ]; then python -m musique.banque nettoyer --banque "$I_BANQUE" --sous "$I_SOUS"
           else python -m musique.banque indexer ${I_BANQUE:+--banque "$I_BANQUE"}; fi
+      - name: "👁️ Analyser ce que montrent les nouvelles vidéos (OpenCLIP gratuit, processeur)"
+        if: ${{ (inputs.action || 'indexer') == 'indexer' }}
+        continue-on-error: true
+        env:
+          I_BANQUE: ${{ inputs.banque }}
+        run: |
+          pip install -q --index-url https://download.pytorch.org/whl/cpu torch torchvision
+          pip install -q open_clip_torch
+          python -m musique.banque voir ${I_BANQUE:+--banque "$I_BANQUE"}
       - name: "📊 Sauvegarde"
         env:
           MESSAGE: "Banque mise à jour"
