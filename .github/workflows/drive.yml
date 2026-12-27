@@ -70,7 +70,7 @@ jobs:
         run: |
           [ -f banques_a_indexer.txt ] || exit 0
           while read -r b; do
-            [ -n "$b" ] && gh workflow run banque.yml -R "$GITHUB_REPOSITORY" -f action=indexer -f banque="$b" > /dev/null
+            if [ -n "$b" ]; then gh workflow run banque.yml -R "$GITHUB_REPOSITORY" -f action=indexer -f banque="$b" > /dev/null; fi
           done < banques_a_indexer.txt
       - name: "🗂️ Indexer la banque lifestyle"
         if: steps.drive.outputs.lifestyle == '1'
