@@ -15,6 +15,13 @@ VARIANTES = {
     # A2 (28/12) : style M0137 VALIDÉ, avec un orange PUR et uniforme dans la lettre (aucun blanc / beige / jaune)
     "A2": {"coeur": "#FF7900", "orange": "#FF7900", "neon": "#FF6600", "halo2": "#FF5100",
            "neon_op": 40, "neon_flou": 3, "halo_op": 15, "halo_flou": 10, "taille": 62, "taille_forte": 97},
+    # A3/A4/A5 (28/12) : A2 avec un orange plus profond et électrique (seule la couleur change)
+    "A3": {"coeur": "#FF6600", "orange": "#FF6600", "neon": "#FF5500", "halo2": "#FF4800",
+           "neon_op": 40, "neon_flou": 3, "halo_op": 15, "halo_flou": 10, "taille": 62, "taille_forte": 97},
+    "A4": {"coeur": "#FF5900", "orange": "#FF5900", "neon": "#FF4C00", "halo2": "#FF4000",
+           "neon_op": 40, "neon_flou": 3, "halo_op": 15, "halo_flou": 10, "taille": 62, "taille_forte": 97},
+    "A5": {"coeur": "#FF4D00", "orange": "#FF4D00", "neon": "#FF4000", "halo2": "#FF3300",
+           "neon_op": 40, "neon_flou": 3, "halo_op": 15, "halo_flou": 10, "taille": 62, "taille_forte": 97},
     "B": {"coeur": "#FFB066", "orange": "#FF7A20", "neon": "#FF5E00", "halo2": "#FF4500",
           "neon_op": 50, "neon_flou": 4, "halo_op": 20, "halo_flou": 13, "taille": 65, "taille_forte": 101},
     "C": {"coeur": "#FFC88E", "orange": "#FF7A20", "neon": "#FF5E00", "halo2": "#FF4500",
