@@ -714,6 +714,12 @@ def identite_du_compte(cfg: dict, compte: str, force: str = "") -> dict:
     """Profil graphique : --identite (essai) > profil du compte s'il est ACTIF > style habituel."""
     profils = cfg.get("identites") or {}
     fiche = dict(profils.get(compte) or {})
+    # réglages modifiés dans Clipping Studio (data/identites.json) : ils passent devant config/reglages.json
+    try:
+        from .commun import DATA, lire
+        fiche.update((lire(DATA / "identites.json", {}) or {}).get(compte) or {})
+    except Exception:  # noqa: BLE001
+        pass
     if force:
         return {**fiche, "profil": force}
     if fiche.get("actif") is True and fiche.get("profil"):
