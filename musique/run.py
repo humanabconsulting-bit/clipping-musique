@@ -341,6 +341,8 @@ def _visuels_pour(c: dict, params: dict, cfg: dict, fiche: dict, log) -> list[di
         titre = c.get("titre_son") or ""
         plans = visuels.plans_banque(fiche["cle"], sources, tags, invites, titre) or \
             visuels.plans_banque(fiche["cle"], sources, invites=invites, titre=titre)
+        from . import univers   # 28/12 : une seule série par vidéo, jamais celle d'une autre variante du morceau
+        plans = univers.filtrer(plans, fiche["cle"], titre, graine=f"{c.get('debut', '')}|{c.get('compte_cible', '')}|{params.get('graine', '')}", log=log)
         if not plans:
             raise visuels.VisuelsRefuses(
                 f"aucune vidéo pour {fiche['nom']} dans : {', '.join(sources)}. Dépose des vidéos dans les Releases "

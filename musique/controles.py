@@ -86,6 +86,11 @@ def avant_salle(c: dict, cfg: dict | None = None) -> dict:
         motifs.append("aucun extrait ajouté (vidéo de base seule)")
     if c.get("nudite"):
         motifs.append("nudité certaine")
+    try:   # 28/12 : cohérence des univers (une seule série, pas de football + lifestyle…), 2e contrôle
+        from . import univers
+        motifs += univers.controle(c)
+    except Exception:  # noqa: BLE001
+        pass
     try:   # 28/12 (audit Gims) : jamais un artiste étranger au morceau
         from . import artistes_sources
         motifs += artistes_sources.controle(c)
