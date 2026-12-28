@@ -720,6 +720,11 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
                                                            c.get("titre_son", ""), c["code"]))
             choix = visuels.choisir_plans(plans, segs, c["id"], mots, cfg.get("themes_paroles"),
                                            _plans_recents(), deja)
+            if c["mode"] != "react":     # 28/12 : jamais une vidéo sans l'artiste (cas M0122)
+                from . import formats
+                fmt = formats.normaliser(params.get("format") or "") or "B1"
+                choix = formats.appliquer(fmt, choix, plans, segs, c["id"], log)
+                c["format_artistique"] = fmt
         chemins = [visuels.chemin_plan(x["plan"]) for x in choix]
         c["visuels_source"] = choix[0]["origine"] if choix else ""
         c["plans"] = [{"nom": x["nom"], "depart": x["depart"], "duree": x["duree"], "origine": x["origine"],
@@ -947,6 +952,7 @@ def main() -> int:
     p.add_argument("--joueur", default="", help="footballeur imposé (nom ou surnom) ; sinon choisi seul")
     p.add_argument("--refaire", default="", help="code d'une vidéo : mêmes images, paroles corrigées (bibliothèque)")
     p.add_argument("--essai", action="store_true", help="vidéo de démonstration : jamais publiée")
+    p.add_argument("--format", default="", help="format artistique A, B1, B2, C, D, E, F, G (H1/H2/I : --football)")
     p.add_argument("--demande", default="", help="identifiant unique de la demande (variante, concept, version)")
     p.add_argument("--variante", default="", help="numéro de variante (lancement à la main de variantes différentes)")
     p.add_argument("--demo", action="store_true")

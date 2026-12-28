@@ -77,7 +77,9 @@ def verifier_clip_artiste(nom_fichier: str, cle_artiste: str) -> None:
     """Le clip doit être celui du même artiste : son nom de fichier commence par la clé de l'artiste."""
     base = Path(nom_fichier).name.lower()
     cle = (cle_artiste or "").lower()
-    if not cle or not (base.startswith(cle + "_") or base.startswith(cle + "-") or base.startswith(cle + ".")):
+    from .commun import est_de_artiste
+    if not cle or not (base.startswith(cle + "_") or base.startswith(cle + "-") or base.startswith(cle + ".")
+                       or est_de_artiste(base, cle)):
         raise VisuelsRefuses(
             f"« {nom_fichier} » : pour utiliser un clip comme visuel, son nom doit commencer par la clé de "
             f"l'artiste du son (« {cle}_… »). Les images du clip d'un autre artiste sont interdites.")

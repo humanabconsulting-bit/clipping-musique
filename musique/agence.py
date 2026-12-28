@@ -171,7 +171,7 @@ def a_refaire(clips: list[dict], decisions: dict) -> list[dict]:
 
 
 def charger_commandes() -> list:
-    from .commun import DATA, lire
+    from .commun import est_de_artiste, DATA, lire
     # + décisions envoyées par Clipping Studio (fichier écrit par l'appli seulement)
     return [x for f in ("commandes.json", "commandes_studio.json")
             for x in (lire(DATA / f, {"commandes": []}) or {}).get("commandes", [])]
@@ -711,7 +711,7 @@ def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en
                        "images": {}, "audio_trop_courts": [], "source": "bibliotheque_2424", "une_par_base": True}
         ev["inventaire"] = inv
         if inv["statut"] in (production.EN_ATTENTE_AUDIO_COMPLET, production.EN_ATTENTE_AUDIO_ET_VIDEO,
-                             production.EN_ATTENTE_VIDEO_ARTISTE):
+                             production.EN_ATTENTE_VIDEO_ARTISTE, production.EN_ATTENTE_VISUEL_ARTISTE):
             ev["statut_production"] = inv["statut"]
             ev.setdefault("motifs", []).append(
                 {"audio": "son complet (≥ 30 s continu) introuvable : récupération en attente",
@@ -1216,7 +1216,7 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
                                             campagne_rejointe=ev.get("decision") == "PRODUIRE")
                 m = strategie.matiere(ev["artiste"], titre_morceau(campagnes[cid]), [], banque or {}, lambda *x: "")
                 vids = len(assets.get(f"banque-{ev['artiste']}", [])) + sum(
-                    1 for n in assets.get("entrees", []) if n.lower().startswith(ev["artiste"] + "_")
+                    1 for n in assets.get("entrees", []) if est_de_artiste(n, ev["artiste"])
                     and Path(n).suffix.lower() in {".mp4", ".mov", ".m4v", ".webm"})
                 images = f"images prêtes ({vids} vidéo(s) de l'artiste, {m['images_lifestyle']} lifestyle) : seul le SON manque"
                 ev["recuperation"] = {"statut": r["statut"], "source": r.get("source"), "journal": r["journal"],

@@ -294,14 +294,48 @@ def nettoyer(banque: str, minimum: int) -> None:
     print(f"{banque} : {len(a_supprimer)} vidéo(s) sous {minimum}p supprimée(s), {len(fiches)} restante(s)")
 
 
+def copier(de: str, prefixe: str, vers: str, cle: str) -> int:
+    """28/12 (cas M0122) : des vidéos d'un artiste déposées dans `de` sous un autre préfixe (« mous-k_ » au lieu de
+    « mousk_ ») n'étaient jamais vues par le moteur. Copie UNE PAR UNE dans la banque de l'artiste sous le bon nom
+    (<clé>_…) ; les originaux restent intacts, un fichier déjà présent n'est jamais recopié."""
+    import tempfile
+    if not re.fullmatch(r"banque-[a-z0-9-]+", vers) or not re.fullmatch(r"[a-z0-9]+", cle):
+        raise SystemExit("banque ou clé invalide")
+    sources = [n for n in fichiers_release(de) if n.lower().startswith(prefixe.lower())]
+    if subprocess.run(["gh", "release", "view", vers], capture_output=True).returncode != 0:
+        subprocess.run(["gh", "release", "create", vers, "--title", vers, "--notes", "Banque de l'artiste"], check=True,
+                       capture_output=True)
+    deja = set(fichiers_release(vers))
+    n = 0
+    for nom in sources:
+        cible = f"{cle}_{nom[len(prefixe):]}".lower()
+        if cible in deja:
+            continue
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run(["gh", "release", "download", de, "-p", nom, "-D", d], check=True, capture_output=True)
+            f = Path(d) / nom
+            f.rename(Path(d) / cible)
+            subprocess.run(["gh", "release", "upload", vers, str(Path(d) / cible)], check=True, capture_output=True)
+        n += 1
+        print(f"✔ copiée ({n}/{len(sources)})")
+    return n
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
-    p.add_argument("action", choices=["indexer", "liste", "nettoyer", "voir", "decouper"],
+    p.add_argument("action", choices=["indexer", "liste", "nettoyer", "voir", "decouper", "copier"],
                    help="voir : ajoute ce que MONTRE chaque vidéo déjà indexée (OpenCLIP, étape 5)")
     p.add_argument("--sous", type=int, default=720, help="nettoyer : supprime les vidéos sous cette qualité (px)")
     p.add_argument("--banque", default="")
     p.add_argument("--dossier", type=Path)
+    p.add_argument("--de", default="entrees", help="copier : release d'origine")
+    p.add_argument("--prefixe", default="", help="copier : préfixe des fichiers à copier (ex. mous-k_)")
+    p.add_argument("--cle", default="", help="copier : clé de l'artiste (nouveau préfixe)")
     a = p.parse_args()
+    if a.action == "copier":
+        copier(a.de, a.prefixe, a.banque, a.cle)
+        indexer(a.banque, None)
+        raise SystemExit(0)
     if a.banque == "banque-football":          # 28/12 : banque Football indépendante (passages par joueur)
         from . import football
         if a.action in ("indexer", "voir"):
