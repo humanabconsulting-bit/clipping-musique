@@ -115,9 +115,10 @@ def _plans_communs(a: list[dict], b: list[dict]) -> float:
     """Part des plans identiques (même source, même moment à 0,5 s près) entre deux vidéos."""
     if not a or not b:
         return 0.0
-    cles_b = [(p.get("nom"), float(p.get("depart") or 0)) for p in b]
-    communs = sum(1 for p in a if any(p.get("nom") == n and abs(float(p.get("depart") or 0) - d) < 0.5
-                                      for n, d in cles_b))
+    # 28/12 : un passage football est identifié par son id (tous les passages d'un joueur viennent du même fichier)
+    cles_b = [(p.get("nom"), p.get("passage"), float(p.get("depart") or 0)) for p in b]
+    communs = sum(1 for p in a if any(p.get("nom") == n and p.get("passage") == q
+                                      and abs(float(p.get("depart") or 0) - d) < 0.5 for n, q, d in cles_b))
     return communs / max(len(a), len(b))
 
 
@@ -142,8 +143,9 @@ def comparer(c: dict, emp: dict, clips_son: list[dict]) -> dict:
 def controler(video: Path, duree: float, c: dict, clips: list[dict], log=print) -> dict:
     """Empreinte + signalements, avec un message dans le journal. Ne bloque jamais le montage."""
     try:
-        r = comparer(c, empreinte(video, duree), meme_son(clips, c.get("artiste", ""), c.get("titre_son", ""),
-                                                          c.get("code", "")))
+        autres = [x for x in meme_son(clips, c.get("artiste", ""), c.get("titre_son", ""), c.get("code", ""))
+                  if not x.get("ecartee") and not x.get("remplacee_par")]   # 28/12 : une vidéo écartée ne compte plus
+        r = comparer(c, empreinte(video, duree), autres)
     except Exception as e:  # un contrôle qui échoue ne doit pas faire perdre la vidéo
         log(f"   empreinte impossible ({e})", "alerte")
         return {}
