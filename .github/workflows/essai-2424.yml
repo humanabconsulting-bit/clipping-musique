@@ -1,0 +1,90 @@
+name: Essai 2424 (lecture seule, 72 h)
+
+# Essai d'autonomie décidé le 28/12 : GitHub lit la liste des campagnes 2424media toutes les 3 h, EN PARALLÈLE de la
+# tâche Claude (qui reste active), et compare les résultats.
+# - LECTURE SEULE : navigateur en lecture seule (liste blanche de outils/2424/filtre.js), aucune participation,
+#   soumission ni publication ; data/campagnes.json n'est PAS modifié. Seul écrit : le dossier essai/ de la branche
+#   `essai-2424` du dépôt de données privé (jamais main).
+# - Session : secret SESSION_2424 de CE dépôt, en mémoire seulement. GitHub masque les secrets dans les journaux,
+#   et les secrets ne sont jamais donnés aux workflows lancés depuis un fork (aucun déclencheur pull_request ici).
+# - Journal public : compteurs seulement (aucun titre, lien ni identifiant de campagne).
+# - Arrêt automatique 72 h après le 1er passage (outils/essai_2424.py) ; sans le secret, rien ne démarre.
+# - Alerte : échec du workflow (e-mail GitHub) + essai/etat.json lu par l'appli Studio (notification).
+on:
+  schedule:
+    - cron: "55 1-23/3 * * *"   # ≈ 1 h après la tâche Claude (:47), 15 min après la consolidation (:40)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: essai-2424
+  cancel-in-progress: false
+
+jobs:
+  essai:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SECRET_PRESENT: ${{ secrets.SESSION_2424 != '' }}
+    steps:
+      - name: "🔐 Secret présent ?"
+        run: |
+          if [ "$SECRET_PRESENT" != "true" ]; then echo "SESSION_2424 absent : essai pas encore démarré"; fi
+      - uses: actions/checkout@v4
+        if: env.SECRET_PRESENT == 'true'
+      - name: "📥 Données (lecture) + branche d'essai"
+        if: env.SECRET_PRESENT == 'true'
+        env:
+          JETON: ${{ secrets.DONNEES_TOKEN }}
+        run: |
+          git clone -q --depth 1 "https://x-access-token:${JETON}@github.com/humanabconsulting-bit/clipping-musique-donnees" donnees
+          git clone -q --depth 1 "https://x-access-token:${JETON}@github.com/humanabconsulting-bit/clipping-musique-donnees" essai
+          cd essai
+          if git ls-remote --exit-code --heads origin essai-2424 > /dev/null; then
+            git fetch -q --depth 1 origin essai-2424 && git checkout -q -B essai-2424 FETCH_HEAD
+          else
+            git checkout -q --orphan essai-2424 && git rm -rq --cached . && find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          fi
+      - uses: actions/setup-node@v4
+        if: env.SECRET_PRESENT == 'true'
+        with:
+          node-version: "20"
+      - name: "🧰 Navigateur"
+        if: env.SECRET_PRESENT == 'true'
+        run: |
+          cd outils/2424 && npm install --silent --no-save --no-package-lock playwright@1 > /dev/null
+          npx playwright install --with-deps chromium > /dev/null
+      - name: "👀 Lecture des campagnes (lecture seule)"
+        if: env.SECRET_PRESENT == 'true'
+        env:
+          SESSION_2424: ${{ secrets.SESSION_2424 }}
+          DONNEES: ${{ github.workspace }}/donnees
+          ESSAI_SORTIE: ${{ runner.temp }}/lu.json
+        # le journal détaillé (chemins de pages) reste dans le dossier temporaire : seules les lignes [essai] s'affichent
+        run: |
+          node outils/2424/essai/lire-essai.js > "$RUNNER_TEMP/journal.txt" 2>&1 || true
+          grep '^\[essai\]' "$RUNNER_TEMP/journal.txt" || echo "[essai] aucun résultat"
+      - name: "⚖️ Comparaison avec la tâche Claude"
+        if: env.SECRET_PRESENT == 'true'
+        id: comparer
+        run: |
+          set +e
+          python3 outils/essai_2424.py "$RUNNER_TEMP/lu.json" donnees/data/campagnes.json essai/essai
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+      - name: "💾 Relevé (branche essai-2424 seulement)"
+        if: env.SECRET_PRESENT == 'true'
+        run: |
+          cd essai
+          git config user.name "clipping-musique-bot"
+          git config user.email "clipping-musique-bot@users.noreply.github.com"
+          git add essai/ && git diff --cached --quiet && exit 0
+          git commit -q -m "Essai 2424 : relevé"
+          for i in 1 2 3 4; do git push -q origin HEAD:essai-2424 && exit 0; sleep $((i * 5)); git pull -q --rebase origin essai-2424; done
+          exit 1
+      - name: "🚨 Alerte"
+        if: env.SECRET_PRESENT == 'true' && steps.comparer.outputs.code != '0'
+        run: |
+          python3 -c "import json;a=json.load(open('essai/essai/etat.json')).get('alerte') or {};print(a.get('titre'));print(a.get('texte'))"
+          exit 1
