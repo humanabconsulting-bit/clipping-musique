@@ -147,6 +147,8 @@ def plans_banque(cle_artiste: str, sources: list[str], tags: list[str] | None = 
                 continue
             if f.get("doublon_de"):
                 continue
+            if f.get("a_valider_droits") and not f.get("droits_valides"):
+                continue        # 28/12 : extrait de série (Snowfall, MobLand…) jamais choisi seul avant validation
             if t == "reacts" and f.get("artiste") != cle:  # jamais le react d'un autre artiste
                 continue
             if tags and not set(x.lower() for x in tags) & set(f.get("tags", []) + f.get("tags_auto", [])):
