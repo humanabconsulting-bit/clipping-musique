@@ -102,7 +102,7 @@ def passage(ranger=None, connecteur=None, a_deposer: Path | None = None) -> dict
     import subprocess
     import tempfile
     from datetime import datetime, timezone
-    from . import medias
+    from . import medias, transfert
     racine = Path(__file__).resolve().parent.parent
     camp = (lire(DATA / "campagnes.json", {}) or {}).get("campagnes") or {}
     evals = ((lire(DATA / "agence.json", {}) or {}).get("evaluations")) or {}
@@ -110,7 +110,19 @@ def passage(ranger=None, connecteur=None, a_deposer: Path | None = None) -> dict
     reg = medias.charger()
     maintenant = datetime.now(timezone.utc).isoformat(timespec="seconds")
     bilan = {}
+    # 28/12 : des fichiers déjà téléchargés attendent encore leur rangement (musique/transfert.py) → pas de nouveau
+    # téléchargement pour cette campagne ; tout reprend seul dès qu'ils sont rangés.
+    attente = {}
+    try:
+        for x in transfert.en_attente(DATA.parent, reg):
+            for c in x["fiche"].get("campagnes") or []:
+                attente[c] = attente.get(c, 0) + 1
+    except RuntimeError:                       # état des branches illisible : ne rien télécharger à l'aveugle
+        return {"_erreur": "branches illisibles : aucun téléchargement"}
     for cid in a_visiter(camp, evals, reg, etat, maintenant):
+        if attente.get(cid):
+            bilan[cid] = f"{attente[cid]} fichier(s) déjà récupéré(s), rangement en attente"
+            continue
         with tempfile.TemporaryDirectory(prefix="biblio-") as d:
             cmd = ["node", str(racine / "outils/2424/bibliotheque/connecteur.js"), cid, "--telecharger", str(PAR_PASSAGE), "--dossier", d]
             r = (connecteur or (lambda c: subprocess.run(c, capture_output=True, text=True, timeout=1800)))(cmd)

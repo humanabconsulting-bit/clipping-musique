@@ -50,9 +50,9 @@ function remuneration(texte) {
   const t = String(texte || '').replace(/\u00a0|\u202f/g, ' ');
   let m = t.match(/(\d+(?:[.,]\d+)?)\s*€(?:\s*HT)?\s*(?:\/|\n?\s*pour)\s*1\s?000\s*vues/i);
   if (m) return { type: 'vues', montant: nombreFr(m[1]), pour_vues: 1000 };
-  m = t.match(/(\d+(?:[.,]\d+)?)\s*€\s*\/\s*vid[ée]o/i);
+  m = t.match(/(\d+(?:[.,]\d+)?)\s*€(?:\s*HT)?\s*\/\s*vid[ée]o/i); // « 1,00 € / vidéo » (liste) ou « 1,00 € HT / vidéo » (fiche)
   if (m) {
-    const seuil = t.match(/d[èe]s\s+(\d[\d ]*)\s*vues/i);
+    const seuil = t.match(/d[èe]s\s+(?:qu['’]elle atteint\s+)?(\d[\d ]*)\s*vues/i);
     return { type: 'video', montant: nombreFr(m[1]), seuil_vues: seuil ? nombreFr(seuil[1]) : null };
   }
   return null;

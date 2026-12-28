@@ -257,3 +257,17 @@ chaque campagne et chaque publication » :
   `source` + `debut` / `fin` dans `data/banque.json` (la fiche d'origine est marquée `decoupee`). Pas de reconnaissance faciale.
 - Fait à l'indexation des nouvelles vidéos ; pour les anciennes : `python -m musique.banque decouper`.
 - Le montage (et la rallonge) lisent le plan dans le fichier d'origine au bon moment.
+
+## Transfert des bibliothèques et passage 2424 sans répétition (28/12)
+- **Autorisation du propriétaire (28/12)** : les fichiers des bibliothèques 2424 peuvent être écrits directement sur `main` du dépôt
+  PRIVÉ, seulement pour leur récupération, leur classement et leur indexation. Validation des publications et soumission : inchangées.
+- La session planifiée laisse les vidéos et leur fiche sur sa branche `claude/*` ; ne plus faire de « retrait provisoire ».
+  `musique/transfert.py` (workflow `deposer.yml`, toutes les 3 h, sans Claude) contrôle l'empreinte, écarte les doublons, envoie dans
+  la Release, RELIT la Release (taille + sha256), puis seulement inscrit la fiche et le « déjà téléchargé » sur `main`.
+  Anciens commits à reprendre : champ `commits` du workflow. Mémoire des erreurs : `data/blocages.json`.
+- `outils/consolider_branches.py` accepte `a-deposer/` et les fiches de bibliothèque ; tout autre fichier inattendu arrête encore la consolidation.
+- Pas de nouveau téléchargement pour une campagne tant que des fichiers attendent leur rangement.
+- `outils/2424/passage.py` : tout le passage planifié en UNE commande ; message final + `NOTIFIER oui|non`. Un blocage est annoncé une
+  seule fois (`blocage_signale` / `blocage_resolu` dans le journal), réessayé en silence, clos seul.
+- Page de campagne illisible (`PAGE_CHANGEE`) : un essai par jour avec le même lecteur ; reprise immédiate si le programme est corrigé.
+- Campagne payée à la vidéo (ex. Fabregas, 1 € dès 500 vues) : lue, mais laissée `A_EXAMINER` (critères écrits seulement pour un prix aux 1000 vues).

@@ -10,6 +10,9 @@ Fusion champ par champ, jamais aveugle, rien n'est écrasé :
   (autorisation, score…) restent ceux de main ; l'historique est l'union ; un titre qui ressemble à un
   libellé de statut (« En attente de décision ») n'est jamais repris ; un statut ne recule jamais
   (REJOINTE/TERMINEE lus sur le site priment).
+- data/bibliotheque_2424.json : dernière visite de chaque bibliothèque ; `telecharges` reste celui de main
+  (complété par musique/transfert.py, seulement quand le fichier est réellement rangé) ;
+- a-deposer/ et les fiches de bibliothèque de data/medias.json : laissés à musique/transfert.py (deposer.yml).
 Tout autre fichier modifié sur une branche est signalé, pas fusionné.
 
 Usage (lecture seule par défaut) :
@@ -26,7 +29,9 @@ import sys
 from pathlib import Path
 
 FICHIERS = ("data/journal_2424.json", "data/assets_artifact.json", "data/decisions.json", "data/campagnes.json",
-            "data/agence.json")
+            "data/agence.json", "data/bibliotheque_2424.json")
+# fichiers de bibliothèque : rangés dans la Release puis inscrits sur main par musique/transfert.py
+RE_BIBLIOTHEQUE = re.compile(r"^a-deposer/(entrees|banque-[a-z0-9-]+)/[a-z0-9][a-z0-9_-]*\.(mp4|mov|m4v|webm|mkv)$")
 CHAMPS_SITE = ("titre", "artiste_ou_streamer", "type", "remuneration", "budget_total", "budget_restant",
                "pourcentage_utilise", "date_fin", "brief", "brief_complet", "mise_en_ligne", "seuil_par_video",
                "plafond_par_video", "plateformes", "ressources", "statut_site", "derniere_verification")
@@ -133,6 +138,28 @@ def agence(base: dict, autres: list[dict]) -> dict:
     return res
 
 
+def bibliotheque(base: dict | None, autres: list[dict]) -> dict:
+    """Dernière visite de chaque bibliothèque. Jamais `telecharges` : un fichier resté sur une branche n'est pas rangé."""
+    res = json.loads(json.dumps(base or {"version": 1, "campagnes": {}}))
+    camps = res.setdefault("campagnes", {})
+    for a in autres:
+        for cid, x in ((a or {}).get("campagnes") or {}).items():
+            m = camps.setdefault(cid, {})
+            if (x.get("absente_le") or "") > (m.get("absente_le") or ""):
+                m["absente_le"] = x["absente_le"]
+            if (x.get("lu_le") or "") > (m.get("lu_le") or ""):
+                m.update({k: v for k, v in x.items() if k not in ("telecharges", "absente_le")})
+    return res
+
+
+def medias_hors_bibliotheque(main: dict | None, branche: dict | None, depart: dict | None) -> bool:
+    """La branche change-t-elle le registre autrement qu'en ajoutant des fiches de bibliothèque ?"""
+    avant, b = (depart or {}).get("medias") or {}, (branche or {}).get("medias") or {}
+    m = (main or {}).get("medias") or {}
+    return any(b.get(k) != v and b.get(k) != m.get(k) for k, v in avant.items()) or \
+        any(v.get("type") != "bibliotheque_2424" and v != m.get(k) for k, v in b.items() if k not in avant)
+
+
 def consolider(dossier: Path, ecrire: bool = False, fetch: bool = True) -> dict:
     if fetch:
         git(dossier, "fetch", "-q", "--prune", "origin")
@@ -143,7 +170,12 @@ def consolider(dossier: Path, ecrire: bool = False, fetch: bool = True) -> dict:
         mb = git(dossier, "merge-base", "origin/main", b).strip()
         changes = git(dossier, "diff", "--name-only", mb, b).split()
         rapport["branches"][b] = changes
-        rapport["autres_fichiers"] += [f"{b}: {f}" for f in changes if f not in FICHIERS]
+        for f in changes:
+            if f in FICHIERS or RE_BIBLIOTHEQUE.match(f):
+                continue
+            if f == "data/medias.json" and not medias_hors_bibliotheque(*(lire(dossier, r, f) for r in ("origin/main", b, mb))):
+                continue
+            rapport["autres_fichiers"].append(f"{b}: {f}")
     base = {f: lire(dossier, "origin/main", f) for f in FICHIERS}
     br = {f: [lire(dossier, b, f) for b in branches if f in rapport["branches"][b]] for f in FICHIERS}
     res = {
@@ -154,6 +186,7 @@ def consolider(dossier: Path, ecrire: bool = False, fetch: bool = True) -> dict:
                                           rapport["conflits"], "decisions"),
         "data/campagnes.json": campagnes(base["data/campagnes.json"], br["data/campagnes.json"], rapport["conflits"]),
         "data/agence.json": agence(base["data/agence.json"], br["data/agence.json"]),
+        "data/bibliotheque_2424.json": bibliotheque(base["data/bibliotheque_2424.json"], br["data/bibliotheque_2424.json"]),
     }
     rapport["avant_apres"] = {
         "journal_entrees": [len(base["data/journal_2424.json"]["entrees"]), len(res["data/journal_2424.json"]["entrees"])],

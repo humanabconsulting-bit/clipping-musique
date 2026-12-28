@@ -3,43 +3,89 @@ name: Déposer des fichiers (WeTransfer, Drive…)
 # Lancé par Claude : le lien WeTransfer / Google Drive / Dropbox (ou les fichiers) est d'abord écrit dans le
 # dépôt PRIVÉ (a-deposer/<dossier>/), jamais dans un champ ici (les journaux de ce dépôt public sont visibles).
 # Les fichiers vont dans le dossier choisi, puis les banques sont indexées automatiquement.
+#
+# 28/12 : range AUSSI, tout seul toutes les 3 h (sans Claude), les vidéos de bibliothèque 2424 que la tâche planifiée
+# laisse sur une branche `claude/*` (musique/transfert.py : contrôle, envoi, relecture, registre de main).
+# Un blocage fait échouer le passage UNE fois (e-mail GitHub), puis il est réessayé en silence.
 on:
+  schedule:
+    - cron: "7 2-23/3 * * *"
   workflow_dispatch:
     inputs:
       dossier:
-        description: "Dossier : sons | entrees | banque-generale | banque-reacts | banque-<artiste> (ex. banque-lafouine)"
+        description: "Dossier : sons | entrees | banque-generale | banque-reacts | banque-<artiste> ; transfert = bibliothèques seulement"
         default: "entrees"
       artiste:
         description: "Clé de l'artiste (ajoutée au début des noms de fichiers si elle manque), ex. lafouine"
         default: ""
+      commits:
+        description: "Transfert : anciens commits du dépôt privé à reprendre (séparés par des virgules) ; vide = normal"
+        default: ""
 
 permissions:
   contents: read
-
-concurrency:
-  group: musique-donnees
-  cancel-in-progress: false
 
 env:
   DEPOT_DONNEES: humanabconsulting-bit/clipping-musique-donnees
   DONNEES: donnees
   GH_REPO: humanabconsulting-bit/clipping-musique-donnees
   GH_TOKEN: ${{ secrets.DONNEES_TOKEN }}
-  I_DOSSIER: ${{ inputs.dossier }}
+  I_DOSSIER: ${{ inputs.dossier || 'transfert' }}
   I_ARTISTE: ${{ inputs.artiste }}
+  I_COMMITS: ${{ inputs.commits }}
 
 jobs:
-  deposer:
+  # Coup d'œil hors de la file « musique-donnees » : un passage planifié sans rien à ranger n'y prend jamais une place.
+  verifier:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 10
+    outputs:
+      attente: ${{ steps.liste.outputs.attente }}
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/historique
+        with:
+          jeton: ${{ secrets.DONNEES_TOKEN }}
+      - id: liste
+        run: |
+          python -m musique.transfert lister --commits "$I_COMMITS" | tee liste.txt
+          echo "attente=$(awk '/^EN_ATTENTE/ {print $2}' liste.txt)" >> "$GITHUB_OUTPUT"
+
+  deposer:
+    needs: verifier
+    if: ${{ needs.verifier.outputs.attente != '0' || (inputs.dossier && inputs.dossier != 'transfert') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    concurrency:
+      group: musique-donnees
+      cancel-in-progress: false
+    env:
+      ATTENTE: ${{ needs.verifier.outputs.attente }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: "📚 Historique du dépôt privé"
+        if: ${{ needs.verifier.outputs.attente != '0' }}
+        uses: ./.github/actions/historique
+        with:
+          jeton: ${{ secrets.DONNEES_TOKEN }}
+          dossier: donnees-transfert
+      - name: "🚚 Bibliothèques 2424 : ranger et vérifier"
+        id: transfert
+        if: ${{ needs.verifier.outputs.attente != '0' }}
+        continue-on-error: true      # signalé à la dernière étape : ne doit pas bloquer un dépôt demandé à la main
+        env:
+          DONNEES: donnees-transfert
+        run: python -m musique.transfert ranger --commits "$I_COMMITS"
       - uses: ./.github/actions/preparer
         with:
           jeton: ${{ secrets.DONNEES_TOKEN }}
           lourd: ${{ startsWith(inputs.dossier, 'banque-') && 'true' || 'false' }}
       - name: "📥 Récupérer et déposer"
+        if: ${{ inputs.dossier && inputs.dossier != 'transfert' }}
         run: |
+          if [ ! -d "donnees/a-deposer/$I_DOSSIER" ] && [ "$ATTENTE" != "0" ]; then
+            echo "Rien d'autre à déposer (fichiers des branches traités par le transfert)"; exit 0
+          fi
           pip install -q gdown
           python -m musique.deposer --dossier "$I_DOSSIER" --artiste "$I_ARTISTE"
       - name: "🗂️ Indexer la banque"
@@ -55,3 +101,6 @@ jobs:
           git commit -q -m "Fichiers déposés dans $I_DOSSIER"
           for i in 1 2 3 4; do git pull -q --rebase && git push -q && exit 0; sleep $((i * 5)); done
           exit 1
+      - name: "🔴 Nouveau blocage du transfert (signalé une seule fois)"
+        if: ${{ steps.transfert.outcome == 'failure' }}
+        run: exit 1

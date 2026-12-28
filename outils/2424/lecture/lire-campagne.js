@@ -10,6 +10,25 @@ const { analyserDetail, corrigerDateFin } = require('../analyse');
 const { fusionnerCampagnes, vide } = require('../donnees');
 const { executer } = require('../lancer');
 
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+
+/** Empreinte du lecteur de page : elle change dès que le programme est corrigé → la lecture reprend aussitôt. */
+const LECTEUR = ['analyse.js', 'navigation.js', 'lecture/lire-campagne.js'].reduce((h, f) =>
+  h.update(fs.readFileSync(path.join(__dirname, '..', f))), crypto.createHash('sha256')).digest('hex').slice(0, 12);
+const REESSAI_MS = 23 * 36e5; // même lecteur, même page illisible : un seul essai par jour
+
+/** Dernière PAGE_CHANGEE de cette campagne avec CE lecteur, si aucune lecture n'a réussi depuis ; sinon null. */
+function blocageConnu(entrees, id, lecteur = LECTEUR) {
+  let bloc = null;
+  for (const { t, evenement, details: d } of entrees || []) {
+    if (evenement === 'campagne_lue' && d && d.id === id) bloc = null;
+    if (evenement === 'erreur' && d && d.campagne === id && d.code === 'PAGE_CHANGEE' && d.lecteur === lecteur) bloc = t;
+  }
+  return bloc;
+}
+
 const RE_ID = /^[a-z0-9]{12,40}$/i;
 
 async function lireCampagne(id, { journal, env, chromium, reference = new Date() }) {
@@ -49,7 +68,19 @@ async function lireCampagne(id, { journal, env, chromium, reference = new Date()
 
 async function principal({ argv, env, sortie, chromium, sortir } = {}) {
   return executer('lire-campagne', async ({ opts, journal }) => {
-    const lu = await lireCampagne(opts._[0], { journal, env, chromium });
+    const id = opts._[0];
+    const bloc = blocageConnu(C.lireJSON(C.FICHIERS.journal(), {}).entrees, id);
+    if (bloc && opts.planifie && Date.now() - Date.parse(bloc) < REESSAI_MS) {
+      journal('lecture_suspendue', { campagne: id, code: 'PAGE_CHANGEE', depuis: bloc });
+      return { suspendue: true };
+    }
+    let lu;
+    try {
+      lu = await lireCampagne(id, { journal, env, chromium });
+    } catch (e) {
+      if (e instanceof C.PageChangee) e.contexte = { campagne: id, lecteur: LECTEUR };
+      throw e;
+    }
     const { campagne, requetes_bloquees } = lu;
     journal('campagne_lue', { id: campagne.id, statut_site: campagne.statut_site, brief_complet: campagne.brief_complet,
       requetes_bloquees });
@@ -63,4 +94,4 @@ async function principal({ argv, env, sortie, chromium, sortir } = {}) {
 }
 
 if (require.main === module) principal();
-module.exports = { lireCampagne, principal };
+module.exports = { LECTEUR, blocageConnu, lireCampagne, principal };
