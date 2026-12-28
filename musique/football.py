@@ -53,6 +53,8 @@ ACTIONS = {
     "dribble": ["a close-up of a football player dribbling the ball", "a footballer doing a skill move with the ball"],
     "acceleration": ["a football player sprinting fast with the ball", "a footballer running at full speed"],
     "frappe": ["a football player shooting the ball", "a football player scoring a goal", "the ball in the back of the net"],
+    "but": ["a football goal being scored, the ball crossing the line into the net",
+            "the goalkeeper beaten and the ball in the back of the net"],
     "celebration": ["a football player celebrating a goal", "a footballer celebrating with arms wide open",
                     "a footballer kissing the badge"],
     "regard": ["a close-up of a football player's face", "a focused footballer looking ahead"],
@@ -64,10 +66,10 @@ ACTIONS = {
     "texte": ["a screen with large text and graphics", "a tv graphic with names and numbers"],
     "foule": ["football fans in the stands", "a crowd of supporters"],
 }
-UTILES = ("dribble", "acceleration", "frappe", "celebration", "regard", "entree", "trophee", "emotion", "entrainement")
+UTILES = ("dribble", "acceleration", "frappe", "but", "celebration", "regard", "entree", "trophee", "emotion", "entrainement")
 # progression visuelle autour du joueur (début → fin du montage)
 PHASES = [(0.0, ("regard", "entree", "entrainement")), (0.2, ("dribble", "acceleration")),
-          (0.65, ("frappe", "acceleration", "dribble")), (0.85, ("celebration", "trophee", "emotion", "frappe"))]
+          (0.65, ("but", "frappe", "dribble")), (0.85, ("celebration", "but", "trophee", "emotion"))]
 FORMATS = ("A1", "A2", "B")
 
 
@@ -165,6 +167,62 @@ def fenetres(a: float, b: float) -> list[tuple[float, float]]:
     return [(round(a + i * pas, 2), round(a + (i + 1) * pas, 2)) for i in range(n)]
 
 
+DECOUPE = 2            # 28/12 : version du découpage (2 = actions complètes = suites de plans de la compilation)
+SEQ_MIN, SEQ_MAX = 2.5, 8.0
+
+
+def sequences(scenes: list[dict], nom: str, joueur: str, fin_utile: float | None = None) -> list[dict]:
+    """Actions complètes : une suite de plans CONSÉCUTIFS de la compilation, qui commence au début d'un plan et finit
+    à la fin d'un plan (2,5 à 8 s). Le monteur de la compilation a déjà coupé autour de l'action (dribble entier,
+    but jusqu'au filet) : on garde ses coupes au lieu de trancher au milieu d'un plan.
+    scenes : [{a, b, nettete, verdure, luminosite, mouvement}] dans l'ordre."""
+    out = []
+    for i, s0 in enumerate(scenes):
+        if s0["b"] - s0["a"] < 0.4:                    # un plan-flash ne commence jamais une action
+            continue
+        for j in range(i, len(scenes)):
+            a, b = s0["a"], scenes[j]["b"]
+            L = b - a
+            if L > SEQ_MAX + 1e-6 or (fin_utile and b > fin_utile):
+                break
+            if L < SEQ_MIN:
+                continue
+            groupe = scenes[i:j + 1]
+            if min(x.get("nettete", 99) for x in groupe) < 25:
+                break                                   # un plan flou (transition) coupe l'action
+            ver = [x.get("verdure", 0) for x in groupe]
+            vmoy = sum(v * (x["b"] - x["a"]) for v, x in zip(ver, groupe)) / L
+            out.append({"id": hashlib.sha1(f"{nom}:seq:{a:.2f}:{b:.2f}".encode()).hexdigest()[:10], "source": nom,
+                        "joueur": joueur, "debut": round(a, 2), "fin": round(b, 2), "duree": round(L, 2),
+                        "max": round(L, 2), "plans": j - i + 1, "verdure": round(vmoy, 3),
+                        "verdure_max": round(max(ver), 3), "luminosite": round(sum(x.get("luminosite", 0.5) for x in groupe) / len(groupe), 3),
+                        "mouvement": round(sum(x.get("mouvement", 0.5) for x in groupe) / len(groupe), 3),
+                        "nettete": round(min(x.get("nettete", 99) for x in groupe), 1), "decoupe": DECOUPE})
+            p = out[-1]
+            p["score"] = round(min(1.0, p["nettete"] / 200) * 0.4 + p["mouvement"] * 0.3 + (1 - abs(p["luminosite"] - 0.5)) * 0.3, 3)
+            p["gros_plan"] = round(min(1.0, max(0.0, 1 - (vmoy - 0.15) / 0.6)), 3)
+            if vmoy >= 0.78 or max(ver) >= 0.92:
+                p["ecarte"], p["ecarte_motif"] = True, "plan trop large : le joueur et le ballon sont trop petits"
+    return out
+
+
+def mesurer_scenes(video: Path) -> list[dict]:
+    import cv2
+    from . import plans as pl
+    cap = cv2.VideoCapture(str(video))
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    duree = (cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0) / fps
+    out = []
+    for a, b in pl.scenes(video, duree):
+        m = pl.mesurer(cap, fps, a, b) or {}
+        cap.set(cv2.CAP_PROP_POS_MSEC, (a + b) / 2 * 1000)
+        ok, img = cap.read()
+        out.append({"a": round(a, 3), "b": round(b, 3), "nettete": m.get("nettete", 0), "luminosite": m.get("luminosite", 0.5),
+                    "mouvement": m.get("mouvement", 0.5), "verdure": round(verdure(img), 3) if ok else 0.0})
+    cap.release()
+    return out
+
+
 def decouper(video: Path, nom: str, joueur: str) -> list[dict]:
     """Passages exploitables d'une vidéo (sans les étiquettes d'action : voir `etiqueter`)."""
     import cv2
@@ -259,8 +317,10 @@ def etiqueter(video: Path, passages: list[dict]) -> int:
         p["plan_large"], p["texte"], p["foule"] = sc["plan_large"], sc["texte"], sc["foule"]
         p["gros_plan"] = round(1 - sc["plan_large"] - 0.5 * sc["foule"], 3)
         p["action"] = max(UTILES, key=lambda u: sc[u])
-        p["ecarte"] = bool(sc["plan_large"] >= 0.45 or sc["texte"] >= 0.4 or sc["foule"] >= 0.5)
-        appliquer_verdure(p, sum(verts) / len(verts))
+        p["ecarte"] = bool(p.get("ecarte") or sc["texte"] >= 0.4 or sc["foule"] >= 0.5
+                           or (p.get("decoupe") != DECOUPE and sc["plan_large"] >= 0.45))
+        if p.get("decoupe") != DECOUPE:
+            appliquer_verdure(p, sum(verts) / len(verts))
         n += 1
     cap.release()
     return n
@@ -283,7 +343,7 @@ def indexer(dossier: Path | None = None, etiquettes: bool = False) -> dict:
             print(f"✘ {e}")
             return idx
     for nom, f in noms:
-        if nom in vids and (vids[nom].get("etiquete") or not etiquettes):
+        if nom in vids and vids[nom].get("decoupe") == DECOUPE and (vids[nom].get("etiquete") or not etiquettes):
             continue
         j = joueur_du_fichier(nom, connus)
         if not j:
@@ -291,13 +351,17 @@ def indexer(dossier: Path | None = None, etiquettes: bool = False) -> dict:
             continue
         try:
             chemin = f or bq.chemin_local(BANQUE, nom)
-            if nom not in vids:
-                nouveaux = decouper(chemin, nom, j)
+            if nom not in vids or vids[nom].get("decoupe") != DECOUPE:
+                ancien = vids.get(nom, {})
+                for p in passages:     # anciens passages gardés (vidéos déjà faites), plus jamais choisis
+                    if p["source"] == nom and p.get("decoupe") != DECOUPE:
+                        p["ancienne_decoupe"] = True
+                nouveaux = sequences(mesurer_scenes(chemin), nom, j, ancien.get("fin_utile"))
                 passages += nouveaux
-                vids[nom] = {"joueur": j, "ajoute_le": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                             "passages": len(nouveaux), "son": "coupé"}
+                vids[nom] = {**ancien, "joueur": j, "ajoute_le": ancien.get("ajoute_le") or datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                             "passages": len(nouveaux), "son": "coupé", "decoupe": DECOUPE, "etiquete": False}
             if etiquettes:
-                k = etiqueter(chemin, [p for p in passages if p["source"] == nom])
+                k = etiqueter(chemin, [p for p in passages if p["source"] == nom and not p.get("ancienne_decoupe")])
                 vids[nom]["etiquete"] = k > 0
             if not f and chemin.exists():
                 chemin.unlink()
@@ -385,9 +449,11 @@ def _distance_hash(a: str | None, b: str | None) -> int:
 
 def passages_du_joueur(idx: dict, joueur: str) -> list[dict]:
     """Passages utilisables : ni écartés, ni après la fin utile de la vidéo (générique, texte de fin incrusté…)."""
-    fin = {k: v.get("fin_utile") for k, v in (idx.get("videos") or {}).items()}
-    return [p for p in idx.get("passages", []) if p["joueur"] == joueur and not p.get("ecarte")
-            and not (fin.get(p["source"]) and p["fin"] > fin[p["source"]])]
+    vids = idx.get("videos") or {}
+    fin = {k: v.get("fin_utile") for k, v in vids.items()}
+    return [dict(p, masques=vids.get(p["source"], {}).get("masques") or [])
+            for p in idx.get("passages", []) if p["joueur"] == joueur and not p.get("ecarte")
+            and not p.get("ancienne_decoupe") and not (fin.get(p["source"]) and p["fin"] > fin[p["source"]])]
 
 
 def choisir_joueur(idx: dict, mots_paroles: str = "", impose: str = "", deja_pour_le_son: list[str] | None = None,
@@ -455,7 +521,7 @@ def composer(fmt: str, segs: list[tuple], passages: list[dict], debut_son: float
         return {"nom": p["source"], "plan": {"banque": BANQUE, "source": p["source"], "nom": p["source"],
                                              "debut": p["debut"], "empreinte": p.get("empreinte")},
                 "depart": depart, "duree": round(d, 3), "origine": "football", "joueur": p["joueur"],
-                "action": p.get("action"), "passage": p["id"]}
+                "action": p.get("action"), "passage": p["id"], "masques": p.get("masques") or []}
 
     # 28/12 : un plan football ne déborde jamais de sa scène : segment trop long pour la matière → coupé en deux
     plus_long = max((p.get("max", p["duree"]) for p in passages), default=PLAN_MAX)
@@ -476,6 +542,85 @@ def composer(fmt: str, segs: list[tuple], passages: list[dict], debut_son: float
     if len(js) > 1:   # garde-fou : jamais deux footballeurs dans la même vidéo
         raise RuntimeError("règle « un seul footballeur » violée")
     return choix
+
+
+def composer_actions(fmt: str, temps: list[float], duree: float, passages: list[dict], debut_son: float,
+                     graine: str, clip: dict | None = None, ouvertures_interdites: list[str] | None = None,
+                     deja_utilises: set | None = None) -> tuple[list[dict], list[tuple]]:
+    """28/12 (retour du propriétaire : « on voit bien Lamine, le ballon, les dribbles, les buts complets ») :
+    chaque plan football est une ACTION COMPLÈTE jouée depuis son début, et la coupe tombe sur un temps de la
+    musique situé juste avant (ou pile à) la fin de l'action — jamais après, pour ne pas montrer le plan suivant
+    de la compilation. Les longueurs des plans s'adaptent donc aux actions, pas l'inverse.
+    temps : temps de la musique (s, relatifs au début du passage). Renvoie (choix, segments)."""
+    if fmt not in FORMATS:
+        raise ValueError(f"format football inconnu : {fmt}")
+    if fmt in ("A1", "A2") and not clip:
+        raise MatiereInsuffisante("format Football × Artiste sans clip de l'artiste")
+    temps = sorted({round(x, 3) for x in temps if 0 < x < duree} | {round(duree, 3)})
+    h = int(hashlib.sha1(graine.encode()).hexdigest(), 16)
+    deja = deja_utilises or set()
+    interdits = list(ouvertures_interdites or [])
+    pris: list[dict] = []
+    choix, segs = [], []
+
+    def chevauche(p):
+        return any(p["source"] == q["source"] and p["debut"] < q["fin"] and q["debut"] < p["fin"] for q in pris)
+
+    def artiste(a, b):
+        return {"nom": clip["nom"], "plan": {"chemin": clip["chemin"], "debut": 0.0, "nom": clip["nom"]},
+                "depart": round(max(0.0, debut_son + a + clip.get("decalage", 0.0)), 3), "duree": round(b - a, 3),
+                "origine": "artiste", "filtre": "eq=brightness=0.05:contrast=1.04"}
+
+    def coupe_artiste(t, lo, hi, vise):
+        c = [x for x in temps if t + lo <= x <= t + hi and duree - x >= PLAN_MIN]
+        return min(c, key=lambda x: abs(x - (t + vise))) if c else min(duree, t + vise)
+
+    t, k = 0.0, 0
+    while duree - t > 0.3:
+        tour_artiste = (fmt == "A1" and k == 0) or (fmt == "A2" and k % 2 == 0)
+        if tour_artiste:
+            b = coupe_artiste(t, 2.4, 3.6, 3.0) if fmt == "A1" else coupe_artiste(t, 2.0, 4.5, 3.0)
+            choix.append(artiste(t, b)); segs.append((round(t, 3), round(b, 3), 0.5))
+            t, k = b, k + 1
+            continue
+        reste = duree - t
+        dernier_possible = reste <= SEQ_MAX + 0.05
+        voulu = _phase((t + 2) / duree)
+        if t == 0:
+            voulu = ("regard", "celebration", "dribble")
+        meilleurs = []
+        for p in passages:
+            if p["id"] in {q["id"] for q in pris} or chevauche(p):
+                continue
+            if t == 0 and interdits and not all(_distance_hash(p.get("empreinte"), x) > ECART_OUVERTURE for x in interdits):
+                continue
+            L = p["duree"]
+            if dernier_possible and L >= reste - 0.05:
+                b, perte = duree, L - reste                  # dernier plan : l'action remplit la fin du morceau
+                v = ("celebration", "but", "emotion", "trophee")
+            else:
+                c = [x for x in temps if t + max(PLAN_MIN, L * 0.8) <= x <= t + L + 0.04 and duree - x >= PLAN_MIN]
+                if not c:
+                    continue
+                b = max(c)                                   # le plus près possible de la fin de l'action
+                perte, v = (t + L) - b, voulu
+            sc = note(p, v, b - t) - 2.0 * max(0.0, perte) - (0.9 if p["id"] in deja else 0) \
+                + ((int(p["id"], 16) ^ h) % 97) / 97 * 0.35
+            meilleurs.append((sc, p, b))
+        if not meilleurs:
+            raise MatiereInsuffisante("pas assez d'actions différentes de ce joueur pour toute la vidéo")
+        sc, p, b = max(meilleurs, key=lambda x: x[0])
+        pris.append(p)
+        choix.append({"nom": p["source"], "plan": {"banque": BANQUE, "source": p["source"], "nom": p["source"],
+                                                   "debut": p["debut"], "empreinte": p.get("empreinte")},
+                      "depart": 0.0, "duree": round(b - t, 3), "origine": "football", "joueur": p["joueur"],
+                      "action": p.get("action"), "passage": p["id"], "masques": p.get("masques") or [],
+                      "action_complete": round(min(1.0, (b - t) / p["duree"]), 2)})
+        segs.append((round(t, 3), round(b, 3), 0.5))
+        t, k = b, k + 1
+    if len({x["joueur"] for x in choix if x["origine"] == "football"}) > 1:
+        raise RuntimeError("règle « un seul footballeur » violée")
+    return choix, segs
 
 
 def verifier(choix: list[dict], fmt: str) -> list[str]:

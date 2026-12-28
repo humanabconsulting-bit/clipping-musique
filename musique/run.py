@@ -415,7 +415,7 @@ def _choix_base(c: dict, source: Path, segs: list, params: dict, cfg: dict, fich
 
 
 def _choix_football(c: dict, params: dict, cfg: dict, source: Path, segs_beat: list, mots: list, duree: float,
-                    etat: dict, log) -> tuple[list[dict], list]:
+                    etat: dict, log, beats: list | None = None) -> tuple[list[dict], list]:
     """28/12 — formats Football (méthode TIMAR) : A1 (artiste ~3 s puis un seul joueur), A2 (alternance artiste /
     joueur sur les phrases), B (football intégral). Jamais de lifestyle, jamais deux footballeurs."""
     from . import football
@@ -439,7 +439,12 @@ def _choix_football(c: dict, params: dict, cfg: dict, source: Path, segs_beat: l
     segs = football.segments(segs_beat, mots, duree, premier)
     interdits = [x.get("ouverture_empreinte") for x in meme if x.get("ouverture_empreinte")]
     deja_vus = {pl.get("passage") for x in meme for pl in (x.get("plans") or []) if pl.get("passage")}
-    choix = football.composer(fmt, segs, passages, c["debut"], c["id"], clip, interdits, deja_vus)
+    if any(p.get("decoupe") == football.DECOUPE for p in passages):   # 28/12 : actions complètes
+        temps = [round(x - c["debut"], 3) for x in (beats or []) if c["debut"] < x < c["debut"] + duree]
+        choix, segs = football.composer_actions(fmt, temps or [b for _, b, _ in segs], duree, passages, c["debut"],
+                                                c["id"], clip, interdits, deja_vus)
+    else:
+        choix = football.composer(fmt, segs, passages, c["debut"], c["id"], clip, interdits, deja_vus)
     pb = football.verifier(choix, fmt)
     if pb:
         raise RuntimeError("contrôle football : " + " ; ".join(pb))
@@ -476,7 +481,7 @@ def _choix_refaire(code: str, source: Path, log) -> tuple[list[dict], list]:
         else:
             raise RuntimeError(f"{code} : extrait {p['nom']} introuvable dans les banques")
         choix.append({"nom": p["nom"], "plan": plan, "depart": p["depart"], "duree": p["duree"],
-                      "origine": p.get("origine", ""), **{k: p[k] for k in ("joueur", "action", "passage") if p.get(k)}})
+                      "origine": p.get("origine", ""), **{k: p[k] for k in ("joueur", "action", "passage", "masques", "filtre") if p.get(k)}})
         segs.append((round(t, 3), round(t + p["duree"], 3), 0.5))
         t += p["duree"]
     log(f"   correction de {code} : {len(choix)} plans repris à l'identique, seul le texte change")
@@ -701,7 +706,7 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
             choix, segs = _choix_refaire(params["refaire"], source, log)
             c["corrige_de"] = params["refaire"]
         elif params.get("football"):
-            choix, segs = _choix_football(c, params, cfg, source, segs, mots, duree, etat, log)
+            choix, segs = _choix_football(c, params, cfg, source, segs, mots, duree, etat, log, analyse.get("beats"))
         elif c["mode"] == "base":
             choix = _choix_base(c, source, segs, params, cfg, fiche, qmin, log, mots,
                                 lire(CLIPS, []) + etat.get("prets", []))
@@ -715,7 +720,7 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
         chemins = [visuels.chemin_plan(x["plan"]) for x in choix]
         c["visuels_source"] = choix[0]["origine"] if choix else ""
         c["plans"] = [{"nom": x["nom"], "depart": x["depart"], "duree": x["duree"], "origine": x["origine"],
-                       **{k: x[k] for k in ("joueur", "action", "passage") if x.get(k)}} for x in choix]
+                       **{k: x[k] for k in ("joueur", "action", "passage", "masques", "filtre", "action_complete") if x.get(k)}} for x in choix]
         credits = sorted({x["plan"].get("credit") for x in choix if x["plan"].get("credit")})
         if credits:
             c["credits_visuels"] = credits

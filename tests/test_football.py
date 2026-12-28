@@ -120,3 +120,40 @@ def test_plan_trop_long_coupe_et_fin_utile():
     assert [x["origine"] for x in a2] == ["artiste", "football", "football"]
     idx = {"videos": {"yamal_x.mp4": {"fin_utile": 30}}, "passages": passages}
     assert max(p["fin"] for p in f.passages_du_joueur(idx, "yamal")) <= 30
+
+
+def _scenes(longueurs, verdure=0.3):
+    t, out = 0.0, []
+    for L in longueurs:
+        out.append({"a": t, "b": t + L, "nettete": 120, "verdure": verdure, "luminosite": 0.5, "mouvement": 0.6})
+        t += L
+    return out
+
+
+def test_sequences_actions_completes():
+    from musique import football as f
+    seq = f.sequences(_scenes([1.2, 1.5, 0.3, 2.0, 4.0, 9.0]), "yamal_x.mp4", "yamal")
+    assert seq and all(2.5 <= p["duree"] <= 8.0 for p in seq)
+    bornes = {0.0, 1.2, 2.7, 3.0, 5.0, 9.0, 18.0}
+    assert all(round(p["debut"], 2) in {round(x, 2) for x in bornes} and round(p["fin"], 2) in {round(x, 2) for x in bornes}
+               for p in seq)                          # commence et finit TOUJOURS sur une coupe de la compilation
+    assert not any(p["debut"] == 2.7 for p in seq)    # jamais sur un plan-flash
+    large = f.sequences(_scenes([3.0, 3.0], verdure=0.9), "yamal_x.mp4", "yamal")
+    assert all(p.get("ecarte") for p in large)
+
+
+def test_composer_actions_coupe_avant_la_fin_de_l_action():
+    from musique import football as f
+    seq = [p for p in f.sequences(_scenes([3.1, 4.3, 2.9, 5.2, 3.7, 4.4, 3.3, 6.1, 2.8, 4.9, 3.6, 5.5] * 2),
+                                  "yamal_x.mp4", "yamal")]
+    for i, p in enumerate(seq):
+        p["actions"] = {"dribble": 0.5, "celebration": 0.3 if i % 3 else 0.8}
+    temps = [round(0.5 * i, 2) for i in range(1, 91)]
+    choix, segs = f.composer_actions("B", temps, 45.0, seq, 10.0, "g")
+    assert abs(segs[-1][1] - 45.0) < 1e-6 and segs[0][0] == 0
+    for (a, b, _), x in zip(segs, choix):
+        p = next(q for q in seq if q["id"] == x["passage"])
+        assert x["depart"] == 0.0 and b - a <= p["duree"] + 0.05     # jamais au-delà de la fin de l'action
+        assert b in temps or b == 45.0                                # coupe sur un temps de la musique
+    a1, segs1 = f.composer_actions("A1", temps, 45.0, seq, 10.0, "g", clip={"nom": "c.mp4", "chemin": "c.mp4"})
+    assert a1[0]["origine"] == "artiste" and 2.4 <= segs1[0][1] <= 3.6
