@@ -257,3 +257,11 @@ chaque campagne et chaque publication » :
   `source` + `debut` / `fin` dans `data/banque.json` (la fiche d'origine est marquée `decoupee`). Pas de reconnaissance faciale.
 - Fait à l'indexation des nouvelles vidéos ; pour les anciennes : `python -m musique.banque decouper`.
 - Le montage (et la rallonge) lisent le plan dans le fichier d'origine au bon moment.
+
+## Soumission automatique 2424media (28/12, « Règle générale soumission automatique » — demandée par le propriétaire)
+- REMPLACE les anciennes règles « jamais soumettre un lien sans accord » : chaque vidéo publiée, rattachée à une campagne
+  REJOINTE, est soumise seule par `outils/2424/actions/soumettre-auto.js` (`agence.soumission_auto: true`, 10 par passage).
+  Couper : remettre `agence.soumission_auto` à `false`.
+- Contrôles gardés : vidéo publique sur l'un de NOS comptes, pas de doublon, campagne rejointe, `DRY_RUN=false`.
+- Une vidéo n'est notée SOUMISE qu'après l'avoir vue dans « Mes vidéos ». Non confirmée → signaler, vérifier avant tout nouvel envoi.
+- « Soumissions suspendues » (budget épuisé) → la vidéo reste en attente, jamais forcée.

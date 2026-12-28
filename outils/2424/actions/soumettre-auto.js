@@ -2,7 +2,7 @@
 // ACTION VERROUILLÉE — soumettre seul les liens TikTok de la file « à soumettre » (remplie par musique/suivi.py).
 // Usage : node outils/2424/actions/soumettre-auto.js [--max N]
 //
-// COUPÉ PAR DÉFAUT : config/reglages.json → agence.soumission_auto doit valoir true (décision du propriétaire).
+// ACTIVÉ le 28/12 par le propriétaire (« Règle générale soumission automatique »). Réglage agence.soumission_auto manquant = coupé.
 // Coupé → rien n'est soumis, la file est seulement listée dans le journal.
 // Pour chaque vidéo de data/decisions.json avec soumission_2424 = "A_SOUMETTRE" :
 //   1. le lien a la forme d'un lien de vidéo TikTok, la vidéo n'est pas marquée doublon ;
@@ -80,9 +80,14 @@ async function soumettreAuto({ opts, journal, simulation, env, chromium, fetcher
     return { coupee: true, file: liste };
   }
   const faits = [];
-  for (const x of liste.filter((y) => !y.motifs.length).slice(0, Number(opts.max || regl.max))) {
+  const suspendues = new Set();   // campagne suspendue par 2424media : une seule visite par passage
+  let essais = 0;
+  for (const x of liste.filter((y) => !y.motifs.length)) {
+    if (essais >= Number(opts.max || regl.max)) break;
+    if (suspendues.has(x.campagne)) { journal('soumission_reportee', { code: x.code, motif: 'campagne suspendue par 2424media' }); continue; }
     const v = await publique(x.lien, fetcher);
     if (!v.ok) { journal('soumission_reportee', { code: x.code, motif: `pas encore visible : ${v.raison}` }); continue; }
+    essais++;
     const c = C.lireJSON(C.FICHIERS.campagnes(), vide.campagnes());
     const fiche = c.campagnes[x.campagne];
     if (!fiche.autorisation_soumission && !simulation) {
@@ -104,6 +109,7 @@ async function soumettreAuto({ opts, journal, simulation, env, chromium, fetcher
     } catch (e) {
       journal('soumission_echec', { code: x.code, erreur: e.code || e.name, message: String(e.message).slice(0, 200) });
       if (e instanceof C.SessionExpiree) throw e;
+      if (/soumissions suspendues/i.test(e.message)) { suspendues.add(x.campagne); essais--; }
     }
   }
   for (const x of liste.filter((y) => y.motifs.length)) journal('soumission_ignoree', { code: x.code, motif: x.motifs.join(', ') });

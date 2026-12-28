@@ -26,7 +26,7 @@ import sys
 from pathlib import Path
 
 FICHIERS = ("data/journal_2424.json", "data/assets_artifact.json", "data/decisions.json", "data/campagnes.json",
-            "data/agence.json")
+            "data/agence.json", "data/publications_2424.json")
 CHAMPS_SITE = ("titre", "artiste_ou_streamer", "type", "remuneration", "budget_total", "budget_restant",
                "pourcentage_utilise", "date_fin", "brief", "brief_complet", "mise_en_ligne", "seuil_par_video",
                "plafond_par_video", "plateformes", "ressources", "statut_site", "derniere_verification")
@@ -136,6 +136,18 @@ def agence(base: dict, autres: list[dict]) -> dict:
     return res
 
 
+def publications(base: dict, autres: list[dict]) -> dict:
+    """Vidéos soumises sur 2424media : union par lien (28/12), main conservé pour un lien déjà connu."""
+    res = dict(base or {"version": 1, "maj": None})
+    pubs = dict(res.get("publications") or {})
+    for a in autres:
+        for lien, v in ((a or {}).get("publications") or {}).items():
+            pubs.setdefault(lien, v)
+    res["publications"] = pubs
+    res["maj"] = max([x for x in [res.get("maj"), *[(a or {}).get("maj") for a in autres]] if x], default=None)
+    return res
+
+
 def consolider(dossier: Path, ecrire: bool = False, fetch: bool = True) -> dict:
     if fetch:
         git(dossier, "fetch", "-q", "--prune", "origin")
@@ -157,6 +169,7 @@ def consolider(dossier: Path, ecrire: bool = False, fetch: bool = True) -> dict:
                                           rapport["conflits"], "decisions"),
         "data/campagnes.json": campagnes(base["data/campagnes.json"], br["data/campagnes.json"], rapport["conflits"]),
         "data/agence.json": agence(base["data/agence.json"], br["data/agence.json"]),
+        "data/publications_2424.json": publications(base["data/publications_2424.json"], br["data/publications_2424.json"]),
     }
     rapport["avant_apres"] = {
         "journal_entrees": [len(base["data/journal_2424.json"]["entrees"]), len(res["data/journal_2424.json"]["entrees"])],
