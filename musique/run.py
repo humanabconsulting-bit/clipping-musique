@@ -654,6 +654,9 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
     # 27/12 : identité visuelle du COMPTE de destination (connu avant le montage). Profil « orange_kinetic »
     # (@clipsgamebybon1) seulement si activé, ou demandé exprès (--identite) pour un essai ; sinon style habituel.
     ident = identite_du_compte(cfg, params.get("compte", ""), params.get("identite", ""))
+    if params.get("style_variante") and (params.get("essai") or params.get("identite")):
+        ident = {**ident, "variante": params["style_variante"]}   # 28/12 : essai d'une variante (A6…) sans l'activer
+        c["style_variante"] = params["style_variante"]
     texte.IDENTITE, texte.ENERGIE = {}, None
     if c["mode"] != "react" and ident.get("profil") in ("orange_kinetic", "neon_rouge"):
         style = ident["profil"]
@@ -948,6 +951,8 @@ def main() -> int:
     p.add_argument("--duree-libre", dest="duree_libre", action="store_true",
                    help="vidéo déjà montée (bibliothèque 2424, brief qui l'autorise) : garder sa durée d'origine")
     p.add_argument("--compte", default="", help="compte TikTok de destination (choisit l'identité visuelle)")
+    p.add_argument("--style-variante", dest="style_variante", default="",
+                   help="essai seulement : variante du profil d'écriture (ex. A6 pour neon_rouge)")
     p.add_argument("--identite", default="", choices=["", "calligraphie_rose", "orange_kinetic", "neon_rouge"],
                    help="forcer un profil graphique (essais)")
     p.add_argument("--football", default="", choices=["", "A1", "A2", "B"],
