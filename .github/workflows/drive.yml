@@ -52,13 +52,16 @@ jobs:
         run: |
           python -m musique.drive --ranger | tee sortie.txt
           grep -q "LIFESTYLE_DEPOSE" sortie.txt && echo "lifestyle=1" >> "$GITHUB_OUTPUT" || true
+      - name: "✏️ Paroles corrigées dans Clipping Studio : vidéos à refaire (mêmes images)"
+        if: steps.ok.outputs.go == '1'
+        run: python -m musique.demandes_paroles
       - name: "📊 Sauvegarde"
         if: steps.ok.outputs.go == '1'
         run: |
           cd donnees
           git config user.name "clipping-musique-bot"
           git config user.email "clipping-musique-bot@users.noreply.github.com"
-          git add data/drive.json data/medias.json data/acquisitions.json 2>/dev/null || true
+          git add data/drive.json data/medias.json data/acquisitions.json data/demandes_paroles.json 2>/dev/null || true
           git diff --cached --quiet && exit 0
           git commit -q -m "Dépôt Drive : nouveaux fichiers / dossiers"
           for i in 1 2 3 4; do git pull -q --rebase && git push -q && exit 0; sleep $((i * 5)); done
@@ -72,6 +75,17 @@ jobs:
           while read -r b; do
             if [ -n "$b" ]; then gh workflow run banque.yml -R "$GITHUB_REPOSITORY" -f action=indexer -f banque="$b" > /dev/null; fi
           done < banques_a_indexer.txt
+      - name: "🎬 Lancer les vidéos à refaire (paroles corrigées)"
+        if: steps.ok.outputs.go == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -s demandes_paroles.jsonl ] || exit 0
+          while read -r l; do
+            gh workflow run musique.yml -R "$GITHUB_REPOSITORY" -f mode="$(echo "$l" | jq -r .mode)" -f source="$(echo "$l" | jq -r .source)" \
+              -f artiste="$(echo "$l" | jq -r .artiste)" -f titre="$(echo "$l" | jq -r .titre)" -f nb_clips=1 -f visuels=banque \
+              -f options="$(echo "$l" | jq -r .options)" > /dev/null
+          done < demandes_paroles.jsonl
       - name: "🗂️ Indexer la banque lifestyle"
         if: steps.drive.outputs.lifestyle == '1'
         env:
