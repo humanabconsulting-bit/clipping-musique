@@ -37,6 +37,13 @@ class Suivi(unittest.TestCase):
         r = suivi.verifier(posts, clips, dec, camps, {L1: {}}, T)
         self.assertEqual((r["publiees"], r["a_soumettre"]), ([], []))
 
+    def test_lien_sans_www_remis_en_forme(self):
+        court = L1.replace("www.", "")
+        dec = {"iM1": {"campagne": "a", "lien_tiktok": court, "buffer": {"b": {"post": "p1"}}}}
+        posts = {"p1": {"status": "sent", "externalLink": court + "?utm_source=x", "sentAt": "2026-12-23T14:30:00Z"}}
+        r = suivi.verifier(posts, [clip("M1")], dec, {"a": {"statut": "REJOINTE"}}, {}, T)
+        self.assertEqual((dec["iM1"]["lien_tiktok"], r["a_soumettre"][0]["lien"]), (L1, L1))
+
     def test_doublons(self):
         clips = [clip("M1"), clip("M2")]
         dec = {"iM1": {"campagne": "a", "buffer": {"b": {"post": "p1"}}},

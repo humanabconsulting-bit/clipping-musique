@@ -24,6 +24,7 @@ on:
 
 permissions:
   contents: read
+  actions: read          # voir si un autre passage attend déjà son tour
 
 env:
   DEPOT_DONNEES: humanabconsulting-bit/clipping-musique-donnees
@@ -38,9 +39,9 @@ jobs:
   # Coup d'œil hors de la file « musique-donnees » : un passage planifié sans rien à ranger n'y prend jamais une place.
   verifier:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     outputs:
-      attente: ${{ steps.liste.outputs.attente }}
+      attente: ${{ steps.place.outputs.attente || steps.liste.outputs.attente }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/historique
@@ -50,6 +51,20 @@ jobs:
         run: |
           python -m musique.transfert lister --commits "$I_COMMITS" | tee liste.txt
           echo "attente=$(awk '/^EN_ATTENTE/ {print $2}' liste.txt)" >> "$GITHUB_OUTPUT"
+      # GitHub ne garde qu'UN passage en attente par file : en arrivant, on annulerait celui qui attend (chef d'agence,
+      # publication…). On lui laisse donc la place ; si la file reste occupée, le transfert est remis au passage suivant.
+      - name: "⏳ Laisser passer ceux qui attendent"
+        id: place
+        if: ${{ steps.liste.outputs.attente != '0' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 60); do
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?status=pending&per_page=100" -q "[.workflow_runs[]|select(.id != $GITHUB_RUN_ID)]|length")
+            [ "$n" = "0" ] && exit 0
+            sleep 20
+          done
+          echo "File occupée : transfert remis au prochain passage"; echo "attente=0" >> "$GITHUB_OUTPUT"
 
   deposer:
     needs: verifier
