@@ -107,3 +107,16 @@ def test_part_football():
              {"compte_cible": "@a", "cree_le": "2026-12-02"}, {"compte_cible": "@a", "cree_le": "2026-12-03"},
              {"compte_cible": "@a", "cree_le": "2026-12-04", "format_montage": "football_A1", "football_impose": True}]
     assert fb.part_football(clips, "@a", "2026-12") == 0.25
+
+
+def test_plan_trop_long_coupe_et_fin_utile():
+    from musique import football as f
+    passages = [{"id": f"{i:02x}aa", "source": "yamal_x.mp4", "joueur": "yamal", "debut": i * 5.0, "fin": i * 5.0 + 4,
+                 "duree": 4.0, "max": 4.0, "actions": {"celebration": 0.9}, "score": 0.5} for i in range(12)]
+    segs = [(0.0, 4.0, 0.5), (4.0, 13.0, 0.5)]
+    ch = f.composer("B", segs, passages, 0.0, "g")
+    assert len(ch) == 3 and all(x["duree"] <= 4.6 for x in ch)
+    a2 = f.composer("A2", segs, passages, 0.0, "g", clip={"nom": "c.mp4", "chemin": "c.mp4"})
+    assert [x["origine"] for x in a2] == ["artiste", "football", "football"]
+    idx = {"videos": {"yamal_x.mp4": {"fin_utile": 30}}, "passages": passages}
+    assert max(p["fin"] for p in f.passages_du_joueur(idx, "yamal")) <= 30

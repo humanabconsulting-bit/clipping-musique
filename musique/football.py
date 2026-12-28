@@ -384,7 +384,10 @@ def _distance_hash(a: str | None, b: str | None) -> int:
 
 
 def passages_du_joueur(idx: dict, joueur: str) -> list[dict]:
-    return [p for p in idx.get("passages", []) if p["joueur"] == joueur and not p.get("ecarte")]
+    """Passages utilisables : ni écartés, ni après la fin utile de la vidéo (générique, texte de fin incrusté…)."""
+    fin = {k: v.get("fin_utile") for k, v in (idx.get("videos") or {}).items()}
+    return [p for p in idx.get("passages", []) if p["joueur"] == joueur and not p.get("ecarte")
+            and not (fin.get(p["source"]) and p["fin"] > fin[p["source"]])]
 
 
 def choisir_joueur(idx: dict, mots_paroles: str = "", impose: str = "", deja_pour_le_son: list[str] | None = None,
@@ -454,13 +457,21 @@ def composer(fmt: str, segs: list[tuple], passages: list[dict], debut_son: float
                 "depart": depart, "duree": round(d, 3), "origine": "football", "joueur": p["joueur"],
                 "action": p.get("action"), "passage": p["id"]}
 
-    for k, (a, b, _) in enumerate(segs):
-        if fmt == "A1":
-            choix.append(artiste(a, b, k) if k == 0 else joueur_plan(a, b, k))
-        elif fmt == "A2":
-            choix.append(artiste(a, b, k) if k % 2 == 0 else joueur_plan(a, b, k))
+    # 28/12 : un plan football ne déborde jamais de sa scène : segment trop long pour la matière → coupé en deux
+    plus_long = max((p.get("max", p["duree"]) for p in passages), default=PLAN_MAX)
+    coupes = []
+    for k, (a, b, e) in enumerate(segs):
+        football_ici = not ((fmt == "A1" and k == 0) or (fmt == "A2" and k % 2 == 0))
+        while football_ici and b - a > min(plus_long, 6.0) * 1.15 and (b - a) / 2 >= PLAN_MIN:
+            m = round(a + (b - a) / 2, 3)
+            coupes.append((a, m, football_ici))
+            a = m
+        coupes.append((a, b, football_ici))
+    for k, (a, b, foot) in enumerate(coupes):
+        if not foot:
+            choix.append(artiste(a, b, k))
         else:
-            choix.append(joueur_plan(a, b, k, ouverture=(k == 0)))
+            choix.append(joueur_plan(a, b, k, ouverture=(fmt == "B" and k == 0)))
     js = {x["joueur"] for x in choix if x["origine"] == "football"}
     if len(js) > 1:   # garde-fou : jamais deux footballeurs dans la même vidéo
         raise RuntimeError("règle « un seul footballeur » violée")
