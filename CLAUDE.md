@@ -42,6 +42,21 @@
 10. **Début / miniature (20/12)** : deux vidéos ne doivent JAMAIS commencer par la même image (la 1re image sert de miniature
    TikTok). Le 1er plan de chaque vidéo est un extrait DIFFÉRENT de toutes les vidéos déjà faites pour le même son.
 
+11. **Texte de référence @clipgamebybon4 (28/12) : M0176 (Mous-K · GANDHI)**, validé par le propriétaire pour sa
+   qualité (netteté, lisibilité, fluidité). Ce n'est PAS un nouveau réglage : c'est l'ensemble déjà en place, désormais
+   figé par `tests/test_reference_texte.py` (empreinte des événements ASS + police) — tout changement fait échouer les
+   tests et doit être validé par le propriétaire avant de mettre l'empreinte à jour. Les éléments :
+   - style « calligraphie » du 16/12 (M0050) : police Monsieur La Doulaise (fichier `polices/`, empreinte vérifiée),
+     un mot à la fois au centre (\an5, x 540, y 880), taille ajustée pour tenir dans ~660 px (jusqu'à \fs230),
+     espacement \fsp1, majuscule ornée, petits mots sur la même ligne ;
+   - 3 couches par mot : ombre noire douce (\bord5\blur6, alpha 60), grand halo rose #FFB6D5 (\bord10\blur20,
+     alpha C8), halo serré #DA76A2 (\bord4\blur4, alpha 88), puis les LETTRES nettes (\c #FFB6D5, \bord1.6, \blur0,
+     \shad0) ; apparition en 80 ms (107 % → 100 %), pas de reflet ;
+   - super-échantillonnage ×2 (23/12) : texte dessiné en 2160×3840 puis réduit (moyenne 2×2) → bords lisses
+     (`texte_superechantillonnage: 2`) ; l'assombrissement « sombre » est appliqué AVANT le texte (lettres jamais assombries) ;
+   - un seul encodage avec perte (23/12) : intermédiaires sans perte (-qp 0), maître libx264 CRF 17 preset slow, tune film,
+     ~13 Mo/s sur M0176 (les sources 4K de Mous-K donnent un fond plus détaillé) ; Buffer reçoit le maître (règle 9).
+
 ## Règle d'or (demandée par le propriétaire)
 **Rien de payant sans son accord explicite, AVANT de le faire.** Aucune API d'IA payante, aucun abonnement,
 aucune option payante (Buffer, Pexels, GitHub, hébergeurs…). En cas de doute : demander d'abord, ne rien lancer.
