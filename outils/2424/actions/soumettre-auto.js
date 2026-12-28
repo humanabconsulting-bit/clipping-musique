@@ -39,7 +39,7 @@ function file(decisions, campagnes, pubs, regl) {
   const out = [];
   for (const [cid, d] of Object.entries(decisions)) {
     if (d.soumission_2424 !== 'A_SOUMETTRE') continue;
-    const lien = String(d.lien_tiktok || '').split(/[?#]/)[0];  // sans paramètres de suivi
+    const lien = String(d.lien_tiktok || '').split(/[?#]/)[0].replace(/^https:\/\/tiktok\.com\//, 'https://www.tiktok.com/');  // sans paramètres de suivi
     const motifs = [];
     if (!RE_TIKTOK.test(lien)) motifs.push('lien TikTok invalide');
     if (d.doublon) motifs.push(`doublon (${d.doublon})`);

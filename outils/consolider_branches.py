@@ -71,6 +71,9 @@ def union_dict(base: dict, autres: list[dict], conflits: list, nom: str) -> dict
             elif res[k] != v and nom == "decisions" and isinstance(res[k], dict) and isinstance(v, dict):
                 # champ par champ : on AJOUTE ce qui manque sur main (notifie_le, décision rapatriée…), jamais
                 # une valeur différente (main conservé, signalé)
+                # 28/12 : une soumission confirmée sur 2424media ne redevient jamais « à soumettre »
+                if v.get("soumission_2424") == "SOUMISE" and res[k].get("soumission_2424") == "A_SOUMETTRE":
+                    res[k] = {**res[k], "soumission_2424": "SOUMISE"}
                 differents = [kk for kk, vv in v.items() if kk in res[k] and res[k][kk] != vv]
                 res[k] = {**v, **res[k]}
                 if differents:

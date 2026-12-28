@@ -49,7 +49,10 @@ async function cliquerOnglet(page, nom) {
     .or(page.getByRole('button', { name: nom, exact: true }))
     .or(page.getByRole('link', { name: nom, exact: true }));
   if (!(await cible.count())) throw new PageChangee(`onglet « ${nom} » introuvable`);
+  // 28/12 : les onglets sont des liens (/videos, /submit) ; sans attendre la nouvelle adresse, on lit la page en plein changement.
+  const href = await cible.first().getAttribute('href').catch(() => null);
   await cible.first().click();
+  if (href && href.startsWith('/')) await page.waitForURL((u) => u.pathname === href.split(/[?#]/)[0], { timeout: 20000 }).catch(() => {});
   await page.waitForLoadState('networkidle').catch(() => {});
   await masquerFenetreBibliotheque(page);
 }
