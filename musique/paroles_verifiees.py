@@ -1,0 +1,104 @@
+"""Bibliothèque PRIVÉE de paroles vérifiées (28/12) : data/paroles_verifiees.json.
+
+Une entrée par version audio d'un morceau (artiste + titre + fichier son) ; chaque mot garde son instant dans
+le MORCEAU (pas dans la vidéo), son texte, sa provenance et son statut :
+  - « auto »   : transcrit / aligné par le moteur (jamais réutilisé tel quel comme vérité) ;
+  - « valide » : corrigé ou confirmé par le propriétaire dans Clipping Studio → réutilisé par TOUTES les vidéos
+                 suivantes du même morceau (même fichier son), sans nouvelle transcription.
+Une correction n'invente rien : seuls les mots saisis par le propriétaire deviennent « valide ».
+"""
+from __future__ import annotations
+
+import re
+import unicodedata
+from datetime import datetime, timezone
+
+from .commun import DATA, lire, ecrire
+
+FICHIER = DATA / "paroles_verifiees.json"
+
+
+def _slug(t: str) -> str:
+    n = unicodedata.normalize("NFKD", (t or "").lower())
+    return re.sub(r"[^a-z0-9]+", "-", "".join(ch for ch in n if not unicodedata.combining(ch))).strip("-")
+
+
+def cle(artiste: str, titre: str, source: str) -> str:
+    return f"{_slug(artiste)}|{_slug(re.sub(r'[(].*?[)]', '', titre or ''))}|{source}"
+
+
+def _maintenant() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def mots_valides(k: str, debut: float, fin: float, base: dict | None = None) -> list[dict] | None:
+    """Mots VALIDÉS couvrant tout le passage [debut, fin] (instants relatifs au passage), sinon None."""
+    e = (base if base is not None else lire(FICHIER, {}) or {}).get(k)
+    if not e:
+        return None
+    dedans = [m for m in e.get("mots", []) if debut - 0.05 <= m["t"] < fin]
+    if not dedans or any(m.get("statut") != "valide" for m in dedans):
+        return None
+    zones = e.get("zones_valides") or []
+    if not any(a <= debut + 0.5 and b >= fin - 0.5 for a, b in zones):
+        return None
+    out = []
+    for i, m in enumerate(dedans):
+        f = m.get("f") or (dedans[i + 1]["t"] if i + 1 < len(dedans) else m["t"] + 0.5)
+        out.append({"debut": round(m["t"] - debut, 3), "fin": round(min(f, fin) - debut, 3), "mot": m["mot"],
+                    "confiance": "elevee", "affiche": True, "phrase": bool(m.get("phrase"))})
+    return out
+
+
+def enregistrer_auto(k: str, debut: float, mots: list[dict], origine: str, base: dict | None = None) -> dict:
+    """Garde la transcription d'une vidéo (statut « auto ») sans jamais écraser un mot validé."""
+    b = base if base is not None else (lire(FICHIER, {}) or {})
+    e = b.setdefault(k, {"mots": [], "zones_valides": [], "historique": []})
+    zones = e.get("zones_valides") or []
+    neufs = [{"t": round(debut + w["debut"], 3), "f": round(debut + w["fin"], 3), "mot": w["mot"], "statut": "auto",
+              "source": origine, "confiance": w.get("confiance")} for w in mots]
+    a, z = (neufs[0]["t"], neufs[-1]["f"]) if neufs else (0, 0)
+    garde = [m for m in e["mots"] if m.get("statut") == "valide" or not (a - 0.05 <= m["t"] <= z + 0.05)]
+    neufs = [m for m in neufs if not any(za <= m["t"] <= zb for za, zb in zones)]
+    e["mots"] = sorted(garde + neufs, key=lambda m: m["t"])
+    e["maj"] = _maintenant()
+    if base is None:
+        ecrire(FICHIER, b)
+    return b
+
+
+def corriger(k: str, debut: float, fin: float, mots: list[list], qui: str = "proprietaire",
+             base: dict | None = None) -> dict:
+    """Correction du propriétaire pour le passage [debut, fin] du morceau : mots = [[instant relatif, mot], …].
+    Les mots du passage sont remplacés et deviennent « valide » ; la zone est notée comme vérifiée."""
+    b = base if base is not None else (lire(FICHIER, {}) or {})
+    e = b.setdefault(k, {"mots": [], "zones_valides": [], "historique": []})
+    avant = [m["mot"] for m in e["mots"] if debut - 0.05 <= m["t"] < fin]
+    hors = [m for m in e["mots"] if not (debut - 0.05 <= m["t"] < fin)]
+    nouveaux = []
+    for i, (t, mot) in enumerate(mots):
+        mot = re.sub(r"\s+", " ", str(mot)).strip()[:40]
+        if not mot:
+            continue
+        nouveaux.append({"t": round(debut + float(t), 3), "mot": mot, "statut": "valide", "source": qui})
+    for i, m in enumerate(nouveaux):
+        m["f"] = nouveaux[i + 1]["t"] if i + 1 < len(nouveaux) else round(min(m["t"] + 0.6, fin), 3)
+    e["mots"] = sorted(hors + nouveaux, key=lambda m: m["t"])
+    e["zones_valides"] = _fusion((e.get("zones_valides") or []) + [[round(debut, 3), round(fin, 3)]])
+    e["historique"] = (e.get("historique") or [])[-49:] + [{"le": _maintenant(), "qui": qui, "debut": debut,
+                                                             "fin": fin, "avant": " ".join(avant)[:500],
+                                                             "apres": " ".join(m["mot"] for m in nouveaux)[:500]}]
+    e["maj"] = _maintenant()
+    if base is None:
+        ecrire(FICHIER, b)
+    return b
+
+
+def _fusion(zones: list[list[float]]) -> list[list[float]]:
+    out: list[list[float]] = []
+    for a, z in sorted(zones):
+        if out and a <= out[-1][1] + 0.05:
+            out[-1][1] = max(out[-1][1], z)
+        else:
+            out.append([a, z])
+    return out

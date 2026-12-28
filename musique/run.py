@@ -449,6 +449,37 @@ def _choix_football(c: dict, params: dict, cfg: dict, source: Path, segs_beat: l
     return choix, segs
 
 
+def _choix_refaire(code: str, source: Path, log) -> tuple[list[dict], list]:
+    """28/12 — correction des paroles : MÊMES plans, mêmes instants, même ordre que la vidéo `code` ; seul le texte
+    change (nouveau numéro de série, l'ancienne vidéo n'est jamais écrasée)."""
+    from . import banque as bq, football
+    ancien = next((x for x in lire(CLIPS, []) if x.get("code") == code), None)
+    if not ancien or not ancien.get("plans"):
+        raise RuntimeError(f"{code} : plans introuvables, correction impossible sans refaire le montage")
+    index = {n: (b, f) for b, fs in bq.lire_index().items() for n, f in fs.items()}
+    foot = {p["id"]: p for p in (lire(football.INDEX, {}) or {}).get("passages", [])}
+    choix, segs, t = [], [], 0.0
+    for p in ancien["plans"]:
+        if p.get("origine") == "base":
+            plan = {"chemin": str(source), "nom": source.name}
+        elif p.get("origine") == "football" and p.get("passage") in foot:
+            f = foot[p["passage"]]
+            plan = {"banque": football.BANQUE, "source": f["source"], "nom": f["source"], "debut": f["debut"]}
+        elif p.get("origine") == "artiste" and not index.get(p["nom"]):
+            plan = {"chemin": str(entrees.recuperer(p["nom"])), "nom": p["nom"]}
+        elif p["nom"] in index:
+            b, f = index[p["nom"]]
+            plan = dict(f, nom=p["nom"], banque=b)
+        else:
+            raise RuntimeError(f"{code} : extrait {p['nom']} introuvable dans les banques")
+        choix.append({"nom": p["nom"], "plan": plan, "depart": p["depart"], "duree": p["duree"],
+                      "origine": p.get("origine", ""), **{k: p[k] for k in ("joueur", "action", "passage") if p.get(k)}})
+        segs.append((round(t, 3), round(t + p["duree"], 3), 0.5))
+        t += p["duree"]
+    log(f"   correction de {code} : {len(choix)} plans repris à l'identique, seul le texte change")
+    return choix, segs
+
+
 def _clips_frais() -> list[dict]:
     """clips.json relu depuis le dépôt de données (les montages lancés en même temps ont pu finir avant)."""
     try:
@@ -548,7 +579,15 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
                 f_paroles = entrees.recuperer(params["paroles"])
             except Exception as e:
                 log(f"   fichier de paroles introuvable ({e}) : transcription Whisper", "alerte")
-        if c.get("demo"):
+        from . import paroles_verifiees as pv
+        k_par = pv.cle(c["artiste"], c.get("titre_son", ""), Path(c.get("source", "")).name)
+        verifiees = None if (c.get("demo") or params.get("paroles_exactes")) else \
+            pv.mots_valides(k_par, c["debut"], c["fin"])
+        if verifiees:
+            # 28/12 : paroles déjà VÉRIFIÉES par le propriétaire pour ce morceau (même fichier son) : réutilisées
+            mots, origine, langue = verifiees, "paroles_verifiees", "fr"
+            log(f"   paroles vérifiées réutilisées ({len(mots)} mots, bibliothèque)")
+        elif c.get("demo"):
             mots = [{"debut": 0.8 + 0.6 * i, "fin": 1.3 + 0.6 * i, "mot": m, "phrase": i % 4 == 0}
                     for i, m in enumerate("ceci est un test du mode démo sans paroles réelles".split())]
             origine, langue = "demo", "fr"
@@ -576,6 +615,12 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
                     w["debut"] = max(0.0, w["debut"] + decal)
                     w["fin"] = max(w["debut"] + 0.05, w["fin"] + decal)
                 log(f"   paroles décalées de {decal:+.2f} s")
+        if not verifiees and not c.get("demo") and mots:
+            try:
+                pv.enregistrer_auto(k_par, c["debut"], mots, origine)
+            except Exception as e:  # noqa: BLE001
+                log(f"   bibliothèque de paroles non mise à jour ({e})", "alerte")
+        c["paroles_cle"] = k_par
         # ÉTAPE 4 (23/12) : confiance mot par mot ; seuls les mots sûrs sont écrits, jamais de mot inventé
         if not any("confiance" in w for w in mots):
             mots = paroles.filtrer_confiance(mots, origine, cfg, log)
@@ -649,7 +694,10 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
         segs = montage_beat.coupes(analyse, c["debut"], c["fin"], pas_max=1 if c["mode"] == "base" else 2)
         qmin = params.get("qualite_min")
         qmin = int(qmin if qmin not in (None, "") else cfg.get("qualite_min_px", 720))
-        if params.get("football"):
+        if params.get("refaire"):
+            choix, segs = _choix_refaire(params["refaire"], source, log)
+            c["corrige_de"] = params["refaire"]
+        elif params.get("football"):
             choix, segs = _choix_football(c, params, cfg, source, segs, mots, duree, etat, log)
         elif c["mode"] == "base":
             choix = _choix_base(c, source, segs, params, cfg, fiche, qmin, log, mots,
@@ -727,7 +775,7 @@ def etape_montage() -> None:
                      taille_mo=round(fini.stat().st_size / 1e6, 2), format="1080x1920")
             # vidéos vraiment différentes (étape 2, 23/12) : empreinte + comparaison avec le même son
             # 28/12 : vidéos du même son terminées ENTRE-TEMPS (montages en parallèle) relues avant le contrôle
-            deja_faits = _clips_frais() + etat["prets"]
+            deja_faits = [x for x in _clips_frais() + etat["prets"] if not c.get("corrige_de") or x.get("code") != c["corrige_de"]]
             c.update(variantes.controler(fini, c["duree"], c, deja_faits, log))
             if c.get("meme_debut") and c.get("_rendu"):
                 # miniature en double : on remplace SEULEMENT l'ouverture (≈ 0,5 s), le reste du montage est gardé
@@ -885,6 +933,7 @@ def main() -> int:
     p.add_argument("--football", default="", choices=["", "A1", "A2", "B"],
                    help="format Football : A1 artiste puis joueur, A2 alternance, B football intégral (mode son)")
     p.add_argument("--joueur", default="", help="footballeur imposé (nom ou surnom) ; sinon choisi seul")
+    p.add_argument("--refaire", default="", help="code d'une vidéo : mêmes images, paroles corrigées (bibliothèque)")
     p.add_argument("--essai", action="store_true", help="vidéo de démonstration : jamais publiée")
     p.add_argument("--demo", action="store_true")
     # options supplémentaires du workflow (champ « options »), ex. --paroles jefe.lrc --debut 1:12 --fin 1:40
