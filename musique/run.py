@@ -448,6 +448,63 @@ def _choix_football(c: dict, params: dict, cfg: dict, source: Path, segs_beat: l
     return choix, segs
 
 
+def _clips_frais() -> list[dict]:
+    """clips.json relu depuis le dépôt de données (les montages lancés en même temps ont pu finir avant)."""
+    try:
+        subprocess.run(["git", "-C", str(DATA.parent), "pull", "-q", "--rebase", "--autostash"], capture_output=True,
+                       timeout=60)
+    except Exception:  # noqa: BLE001 — sans réseau, la version locale suffit
+        pass
+    return lire(CLIPS, [])
+
+
+OUVERTURE_REMPLACEE = 0.5      # s (règle du 28/12 : 0,3 à 0,7 s)
+
+
+def _corriger_ouverture(c: dict, fini: Path, deja: list[dict], log) -> Path | None:
+    """Remplace les ~0,5 premières secondes par un autre moment fort DU MÊME montage (de préférence un plan où
+    l'artiste est visible), puis refait seulement l'habillage final (paroles, étalonnage, son inchangés)."""
+    r = c["_rendu"]
+    d = Path(r["dossier"])
+    images, ass, audio = d / "segments" / "images.mp4", d / "texte.ass", d / "passage.wav"
+    if not (images.exists() and ass.exists() and audio.exists()):
+        return None
+    duree = r["segs"][-1][1]
+    plans = c.get("plans") or []
+    debuts = [s[0] for s in r["segs"]]
+    ordre = sorted(range(1, min(len(plans), len(debuts))),
+                   key=lambda k: (plans[k].get("origine") not in ("artiste", "base"), -(r["segs"][k][2] if len(r["segs"][k]) > 2 else 0), k))
+    premier_mot = min((m[0] for m in c.get("paroles_mots") or []), default=9.0)
+    coupe = round(max(0.3, min(OUVERTURE_REMPLACEE, premier_mot - 0.05)), 2)
+    for k in ordre[:4]:
+        t = debuts[k] + 0.3
+        if t + coupe > duree - 0.5:
+            continue
+        neuf = d / f"images_ouverture_{k}.mp4"
+        sortie = d / f"{fini.stem}_o{k}{fini.suffix}"
+        try:
+            montage.executer(["ffmpeg", "-y", "-loglevel", "error", "-i", str(images), "-filter_complex",
+                              f"[0:v]trim={t:.3f}:{t + coupe:.3f},setpts=PTS-STARTPTS[a];"
+                              f"[0:v]trim={coupe:.3f},setpts=PTS-STARTPTS[b];[a][b]concat=n=2:v=1:a=0[v]",
+                              "-map", "[v]", *montage.OPTIONS_INTERMEDIAIRES, str(neuf)])
+            montage.executer(["ffmpeg", "-y", "-loglevel", "error", "-i", str(neuf), "-i", str(audio),
+                              "-filter_complex", f"[0:v]{montage.sous_titres(ass, r['etalonnage'])}[v]", "-map", "[v]",
+                              "-map", "1:a", "-t", f"{duree:.3f}",
+                              "-af", f"afade=t=out:st={max(duree - 0.4, 0):.2f}:d=0.4",
+                              *montage.options_encodage(duree), str(sortie)])
+        except Exception as e:  # noqa: BLE001
+            log(f"   correction de la miniature impossible ({e})", "alerte")
+            return None
+        c.pop("meme_debut", None)
+        verif = variantes.controler(sortie, duree, c, deja, log)
+        if not verif.get("meme_debut"):
+            c.update(verif, ouverture_corrigee={"depuis_plan": k, "secondes": coupe})
+            log(f"   ✔ miniature corrigée : ouverture ({coupe} s) prise dans le plan {k + 1}, reste du montage inchangé")
+            return sortie
+        c["meme_debut"] = verif["meme_debut"]
+    return None
+
+
 def _plans_recents(n: int = 4) -> dict:
     """Vidéos lifestyle / extraits utilisés dans les n dernières vidéos QUI EN ONT (nom → nombre), pour varier."""
     compte: dict = {}
@@ -633,10 +690,11 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
             log(f"   react : {r['nom']} ({credit}, " + ("caméra du streamer trouvée" if cadre else
                 "pas de caméra fixe : react entier recadré") + ")")
         else:
+            etal = c.get("etalonnage") or (cfg.get("etalonnage") or {}).get(c["mode"], "sombre" if style == "neon" else "")
             montage_beat.monter(choix, chemins, segs, audio_p, ass, fichier, d / "segments",
                                 zoom=cfg.get("zooms", True), fondu=float(cfg.get("transition_fondu", 0) or 0),
-                                etalonnage=c.get("etalonnage") or (cfg.get("etalonnage") or {}).get(
-                                    c["mode"], "sombre" if style == "neon" else ""))
+                                etalonnage=etal)
+            c["_rendu"] = {"dossier": str(d), "etalonnage": etal, "segs": [list(x) for x in segs]}
     return fichier
 
 
@@ -667,7 +725,14 @@ def etape_montage() -> None:
             c.update(fichier=fini.name, chemin=str(fini), duree=round(montage.duree_video(fini), 1),
                      taille_mo=round(fini.stat().st_size / 1e6, 2), format="1080x1920")
             # vidéos vraiment différentes (étape 2, 23/12) : empreinte + comparaison avec le même son
-            c.update(variantes.controler(fini, c["duree"], c, lire(CLIPS, []) + etat["prets"], log))
+            # 28/12 : vidéos du même son terminées ENTRE-TEMPS (montages en parallèle) relues avant le contrôle
+            deja_faits = _clips_frais() + etat["prets"]
+            c.update(variantes.controler(fini, c["duree"], c, deja_faits, log))
+            if c.get("meme_debut") and c.get("_rendu"):
+                # miniature en double : on remplace SEULEMENT l'ouverture (≈ 0,5 s), le reste du montage est gardé
+                fini = _corriger_ouverture(c, fini, deja_faits, log) or fini
+                c.update(fichier=fini.name, chemin=str(fini), taille_mo=round(fini.stat().st_size / 1e6, 2))
+            c.pop("_rendu", None)
             c["duree_libre"] = bool(params.get("duree_libre"))
             qc = controles.avant_salle(c, cfg)
             c["controle_qualite"] = qc
