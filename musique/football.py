@@ -204,6 +204,25 @@ def _textes_clip():
     return c
 
 
+VERT_LARGE = 0.65      # 28/12 : part de pelouse au-delà de laquelle un passage est un plan large de match (écarté)
+
+
+def verdure(img_bgr) -> float:
+    """Part de pelouse verte dans l'image (0–1). Un plan large de match est surtout vert ; un gros plan, peu.
+    Mesure locale et gratuite : OpenCLIP classait presque tous les plans de match en « gros plan »."""
+    import cv2
+    h = cv2.cvtColor(cv2.resize(img_bgr, (160, 284)), cv2.COLOR_BGR2HSV)
+    return float(((h[..., 0] >= 33) & (h[..., 0] <= 90) & (h[..., 1] > 60) & (h[..., 2] > 50)).mean())
+
+
+def appliquer_verdure(p: dict, v: float) -> None:
+    p["verdure"] = round(v, 3)
+    p["gros_plan"] = round(min(1.0, max(0.0, 1 - (v - 0.15) / 0.5)) * (1 - 0.5 * p.get("foule", 0)), 3)
+    if v >= VERT_LARGE:
+        p["ecarte"] = True
+        p["ecarte_motif"] = "plan large de match"
+
+
 def etiqueter(video: Path, passages: list[dict]) -> int:
     """Actions vues dans chaque passage (3 images par passage). Sans OpenCLIP : rien (le montage marche quand même)."""
     from . import semantique
@@ -219,11 +238,12 @@ def etiqueter(video: Path, passages: list[dict]) -> int:
     cap = cv2.VideoCapture(str(video))
     n = 0
     for p in passages:
-        imgs = []
+        imgs, verts = [], []
         for f in (0.2, 0.5, 0.8):
             cap.set(cv2.CAP_PROP_POS_MSEC, (p["debut"] + (p["fin"] - p["debut"]) * f) * 1000)
             ok, img = cap.read()
             if ok:
+                verts.append(verdure(img))
                 imgs.append(Image.fromarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB)))
         if not imgs:
             continue
@@ -240,6 +260,7 @@ def etiqueter(video: Path, passages: list[dict]) -> int:
         p["gros_plan"] = round(1 - sc["plan_large"] - 0.5 * sc["foule"], 3)
         p["action"] = max(UTILES, key=lambda u: sc[u])
         p["ecarte"] = bool(sc["plan_large"] >= 0.45 or sc["texte"] >= 0.4 or sc["foule"] >= 0.5)
+        appliquer_verdure(p, sum(verts) / len(verts))
         n += 1
     cap.release()
     return n
@@ -389,7 +410,8 @@ def choisir_joueur(idx: dict, mots_paroles: str = "", impose: str = "", deja_pou
 
 
 def composer(fmt: str, segs: list[tuple], passages: list[dict], debut_son: float, graine: str,
-             clip: dict | None = None, ouvertures_interdites: list[str] | None = None) -> list[dict]:
+             clip: dict | None = None, ouvertures_interdites: list[str] | None = None,
+             deja_utilises: set | None = None) -> list[dict]:
     """Liste `choix` (même forme que le reste du moteur) : un élément par segment.
     clip = {"nom", "chemin", "decalage"} (temps du clip = temps du son + décalage) — A1 / A2 seulement."""
     if fmt not in FORMATS:
@@ -410,6 +432,8 @@ def composer(fmt: str, segs: list[tuple], passages: list[dict], debut_son: float
     def joueur_plan(a, b, k, ouverture=False):
         d = b - a
         voulu = ("regard", "celebration", "dribble") if ouverture else _phase((a + b) / 2 / duree)
+        if b >= duree - 0.05:      # 28/12 : la vidéo finit sur une célébration / émotion (méthode TIMAR : le bisou)
+            voulu = ("celebration", "emotion", "trophee")
         libres = [p for p in passages if p["id"] not in pris
                   and not any(p["source"] == q["source"] and p["debut"] < q["fin"] and q["debut"] < p["fin"]
                               for q in passages if q["id"] in pris)]
@@ -418,7 +442,10 @@ def composer(fmt: str, segs: list[tuple], passages: list[dict], debut_son: float
                                                for x in interdits)] or libres
         if not libres:
             raise MatiereInsuffisante("pas assez de passages différents de ce joueur pour toute la vidéo")
-        libres.sort(key=lambda p: (-note(p, voulu, d), (int(p["id"], 16) ^ h) % 97))
+        deja = deja_utilises or set()
+        # 28/12 : variantes d'un même son différentes (passages déjà vus pénalisés, petit tirage propre à la variante)
+        libres.sort(key=lambda p: -(note(p, voulu, d) - (0.9 if p["id"] in deja else 0)
+                                    + ((int(p["id"], 16) ^ h) % 97) / 97 * 0.35))
         p = libres[0]
         pris.add(p["id"])
         depart = round((p["duree"] - d) / 2, 3) if p["duree"] > d else 0.0   # centré ; sinon déborde dans la scène

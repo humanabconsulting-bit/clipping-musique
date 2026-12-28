@@ -438,7 +438,8 @@ def _choix_football(c: dict, params: dict, cfg: dict, source: Path, segs_beat: l
             premier = (2.4, 3.6)
     segs = football.segments(segs_beat, mots, duree, premier)
     interdits = [x.get("ouverture_empreinte") for x in meme if x.get("ouverture_empreinte")]
-    choix = football.composer(fmt, segs, passages, c["debut"], c["id"], clip, interdits)
+    deja_vus = {pl.get("passage") for x in meme for pl in (x.get("plans") or []) if pl.get("passage")}
+    choix = football.composer(fmt, segs, passages, c["debut"], c["id"], clip, interdits, deja_vus)
     pb = football.verifier(choix, fmt)
     if pb:
         raise RuntimeError("contrôle football : " + " ; ".join(pb))
