@@ -42,3 +42,15 @@ def test_format_b2_et_b1():
     import pytest
     with pytest.raises(formats.VisuelArtisteManquant):
         formats.appliquer("B1", choix, plans[3:], segs, "x", lambda *a: None)
+
+
+def test_b1_jamais_deux_artistes_colles():
+    from musique import formats
+    segs = [(i * 1.0, i * 1.0 + 1.0, 0.5) for i in range(30)]
+    plans = [{"nom": f"a{i}", "origine": "artiste", "duree": 20} for i in range(4)] + \
+            [{"nom": f"l{i}", "origine": "generale", "duree": 10} for i in range(40)]
+    choix = [{"nom": p["nom"], "plan": p, "depart": 0, "duree": 1, "origine": p["origine"]}
+             for p in (plans[:4] + plans[4:30])[:30]]
+    out = formats.appliquer("B1", choix, plans, segs, "y", lambda *a: None)
+    for k in range(1, len(out)):
+        assert not (out[k]["origine"] == "artiste" == out[k - 1]["origine"] and not out[k].get("continu"))

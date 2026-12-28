@@ -118,6 +118,11 @@ def appliquer(fmt: str, choix: list[dict], plans: list[dict], segs: list[tuple],
                 depuis = 0.0
             else:
                 k += 1
+    if fmt == "B1":      # dernier passage : jamais deux plans d'artiste DIFFÉRENTS collés (un plan continu, oui)
+        for k in range(1, len(out)):
+            if (out[k].get("origine") == "artiste" and out[k - 1].get("origine") == "artiste"
+                    and not out[k].get("continu")):
+                mettre_lifestyle(k)
     if not any(x.get("origine") in ORIGINES_ARTISTE for x in out):
         mettre_artiste(0)
     n = sum(1 for x in out if x.get("origine") in ORIGINES_ARTISTE)
