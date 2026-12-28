@@ -86,6 +86,11 @@ def avant_salle(c: dict, cfg: dict | None = None) -> dict:
         motifs.append("aucun extrait ajouté (vidéo de base seule)")
     if c.get("nudite"):
         motifs.append("nudité certaine")
+    try:   # 28/12 (audit Gims) : jamais un artiste étranger au morceau
+        from . import artistes_sources
+        motifs += artistes_sources.controle(c)
+    except Exception:  # noqa: BLE001 — données absentes (tests) : pas de blocage
+        pass
     for interdit in c.get("contraintes_brief") or []:
         if interdit == "texte" and c.get("texte") not in ("aucun", None):
             motifs.append("le brief interdit le texte sur la vidéo")

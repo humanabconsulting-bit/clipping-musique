@@ -338,8 +338,9 @@ def _visuels_pour(c: dict, params: dict, cfg: dict, fiche: dict, log) -> list[di
         invites = visuels.invites_du_son(fiche["cle"], c.get("titre_son") or "") if "artiste" in sources else []
         if invites:
             log(f"   featuring : vidéos de {', '.join(invites)} ajoutées à celles de {fiche['nom']}")
-        plans = visuels.plans_banque(fiche["cle"], sources, tags, invites) or \
-            visuels.plans_banque(fiche["cle"], sources, invites=invites)
+        titre = c.get("titre_son") or ""
+        plans = visuels.plans_banque(fiche["cle"], sources, tags, invites, titre) or \
+            visuels.plans_banque(fiche["cle"], sources, invites=invites, titre=titre)
         if not plans:
             raise visuels.VisuelsRefuses(
                 f"aucune vidéo pour {fiche['nom']} dans : {', '.join(sources)}. Dépose des vidéos dans les Releases "

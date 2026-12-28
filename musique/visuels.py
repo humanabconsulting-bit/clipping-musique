@@ -121,7 +121,7 @@ def invites_du_son(cle_artiste: str, titre: str, campagnes: dict | None = None) 
 
 
 def plans_banque(cle_artiste: str, sources: list[str], tags: list[str] | None = None,
-                 invites: list[str] | None = None) -> list[dict]:
+                 invites: list[str] | None = None, titre: str = "") -> list[dict]:
     """Plans autorisés pour CET artiste.
 
     sources : parmi "artiste" (banque-<cle>), "generale" (banque-generale), "reacts" (banque-reacts,
@@ -130,6 +130,9 @@ def plans_banque(cle_artiste: str, sources: list[str], tags: list[str] | None = 
     index = bq.lire_index()
     cle = (cle_artiste or "").lower()
     plans = []
+    # 28/12 (audit Gims) : un fichier qui montre un artiste étranger AU MORCEAU est exclu (clip d'un autre feat…)
+    from . import artistes_sources as asrc
+    permis, morceaux, clips, ann = asrc.contexte(cle, titre, invites) if titre else (set(), {}, [], {})
     for banque, fichiers in index.items():
         t = bq.type_banque(banque)
         autorisees = {bq.banque_artiste(cle)} | {bq.banque_artiste(x) for x in (invites or [])}
@@ -147,6 +150,9 @@ def plans_banque(cle_artiste: str, sources: list[str], tags: list[str] | None = 
             if t == "reacts" and f.get("artiste") != cle:  # jamais le react d'un autre artiste
                 continue
             if tags and not set(x.lower() for x in tags) & set(f.get("tags", []) + f.get("tags_auto", [])):
+                continue
+            if titre and t == "artiste" and asrc.exclu(asrc.profil_fichier(f.get("source") or nom, cle, clips,
+                                                                             morceaux, ann), permis):
                 continue
             p = dict(f, nom=nom, banque=banque, origine=t)
             if t == "reacts" and f.get("streamer"):
