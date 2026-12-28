@@ -157,3 +157,13 @@ def test_composer_actions_coupe_avant_la_fin_de_l_action():
         assert b in temps or b == 45.0                                # coupe sur un temps de la musique
     a1, segs1 = f.composer_actions("A1", temps, 45.0, seq, 10.0, "g", clip={"nom": "c.mp4", "chemin": "c.mp4"})
     assert a1[0]["origine"] == "artiste" and 2.4 <= segs1[0][1] <= 3.6
+
+
+def test_plans_larges_ecartes_sauf_buts():
+    from musique import football as fb
+    idx = {"videos": {"v.mp4": {}}, "passages": [
+        {"id": "a", "joueur": "yamal", "source": "v.mp4", "debut": 0, "fin": 4, "action": "dribble", "taille_joueur": 0.05},
+        {"id": "b", "joueur": "yamal", "source": "v.mp4", "debut": 4, "fin": 8, "action": "dribble", "taille_joueur": 0.4},
+        {"id": "c", "joueur": "yamal", "source": "v.mp4", "debut": 8, "fin": 12, "action": "but", "taille_joueur": 0.06},
+        {"id": "d", "joueur": "yamal", "source": "v.mp4", "debut": 12, "fin": 16, "action": "dribble"}]}
+    assert [p["id"] for p in fb.passages_du_joueur(idx, "yamal")] == ["b", "c", "d"]

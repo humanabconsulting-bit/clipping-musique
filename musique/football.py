@@ -326,6 +326,66 @@ def etiqueter(video: Path, passages: list[dict]) -> int:
     return n
 
 
+MODELE_PERSONNES_URL = ("https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/"
+                        "float16/1/efficientdet_lite0.tflite")
+TAILLE_MIN = 0.15     # hauteur du plus grand joueur / hauteur de l'image (cadre vertical) sous laquelle un plan est « large »
+
+
+def _detecteur_personnes():
+    """Détecteur de personnes MediaPipe (EfficientDet-Lite0, gratuit, Apache 2.0) ; None s'il ne démarre pas."""
+    try:
+        import urllib.request
+        from mediapipe.tasks import python as mpt
+        from mediapipe.tasks.python import vision
+        m = Path.home() / ".cache" / "clipping-musique" / "efficientdet_lite0.tflite"
+        if not m.exists():
+            m.parent.mkdir(parents=True, exist_ok=True)
+            urllib.request.urlretrieve(MODELE_PERSONNES_URL, m)
+        return vision.ObjectDetector.create_from_options(vision.ObjectDetectorOptions(
+            base_options=mpt.BaseOptions(model_asset_path=str(m)), score_threshold=0.3,
+            category_allowlist=["person"], max_results=15))
+    except Exception as e:  # noqa: BLE001
+        print(f"   taille des joueurs : mesure indisponible ({type(e).__name__})")
+        return None
+
+
+def mesurer_tailles(chemin: Path, passages: list[dict], det=None, n: int = 3) -> int:
+    """28/12 : `taille_joueur` = taille du plus grand joueur visible dans le cadre VERTICAL (centre 9:16), médiane
+    sur n images du passage. Distingue un vrai plan large (joueur minuscule, ~0,05) d'un plan rapproché (≥ 0,25),
+    ce que ni la part de pelouse ni OpenCLIP ne faisaient de façon fiable. Pas de reconnaissance faciale."""
+    import cv2
+    import mediapipe as mp
+    import numpy as np
+    det = det or _detecteur_personnes()
+    if det is None:
+        return 0
+    cap = cv2.VideoCapture(str(chemin))
+    k = 0
+    try:
+        for p in passages:
+            if p.get("taille_joueur") is not None:
+                continue
+            vals = []
+            for i in range(n):
+                t = p["debut"] + (p["fin"] - p["debut"]) * (i + 0.5) / n
+                cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000)
+                ok, img = cap.read()
+                if not ok:
+                    continue
+                h, w = img.shape[:2]
+                lv = min(w, int(h * 9 / 16))
+                x0 = (w - lv) // 2
+                crop = cv2.cvtColor(img[:, x0:x0 + lv], cv2.COLOR_BGR2RGB)
+                r = det.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=crop.copy()))
+                vals.append(max([d.bounding_box.height / h for d in r.detections] or [0.0]))
+            if vals:
+                p["taille_joueur"] = round(float(np.median(vals)), 3)
+                k += 1
+    finally:
+        cap.release()
+    return k
+
+
 def indexer(dossier: Path | None = None, etiquettes: bool = False) -> dict:
     """Nouvelles vidéos de `banque-football` → passages dans data/football.json. Rien n'est supprimé des fichiers ;
     une vidéo retirée de la Release sort seulement de l'index."""
@@ -343,7 +403,8 @@ def indexer(dossier: Path | None = None, etiquettes: bool = False) -> dict:
             print(f"✘ {e}")
             return idx
     for nom, f in noms:
-        if nom in vids and vids[nom].get("decoupe") == DECOUPE and (vids[nom].get("etiquete") or not etiquettes):
+        if nom in vids and vids[nom].get("decoupe") == DECOUPE and (vids[nom].get("etiquete") or not etiquettes) \
+                and vids[nom].get("tailles"):
             continue
         j = joueur_du_fichier(nom, connus)
         if not j:
@@ -363,6 +424,10 @@ def indexer(dossier: Path | None = None, etiquettes: bool = False) -> dict:
             if etiquettes:
                 k = etiqueter(chemin, [p for p in passages if p["source"] == nom and not p.get("ancienne_decoupe")])
                 vids[nom]["etiquete"] = k > 0
+            if not vids[nom].get("tailles"):
+                a_mesurer = [p for p in passages if p["source"] == nom and not p.get("ancienne_decoupe")]
+                mesurer_tailles(chemin, a_mesurer)
+                vids[nom]["tailles"] = all(p.get("taille_joueur") is not None for p in a_mesurer)
             if not f and chemin.exists():
                 chemin.unlink()
         except Exception as e:  # noqa: BLE001
@@ -451,9 +516,13 @@ def passages_du_joueur(idx: dict, joueur: str) -> list[dict]:
     """Passages utilisables : ni écartés, ni après la fin utile de la vidéo (générique, texte de fin incrusté…)."""
     vids = idx.get("videos") or {}
     fin = {k: v.get("fin_utile") for k, v in vids.items()}
+    def large(p):   # 28/12 : joueur minuscule → écarté, sauf un BUT (il faut voir la frappe et le filet)
+        t = p.get("taille_joueur")
+        return t is not None and t < TAILLE_MIN and p.get("action") != "but"
     return [dict(p, masques=vids.get(p["source"], {}).get("masques") or [])
             for p in idx.get("passages", []) if p["joueur"] == joueur and not p.get("ecarte")
-            and not p.get("ancienne_decoupe") and not (fin.get(p["source"]) and p["fin"] > fin[p["source"]])]
+            and not p.get("ancienne_decoupe") and not (fin.get(p["source"]) and p["fin"] > fin[p["source"]])
+            and not large(p)]
 
 
 def choisir_joueur(idx: dict, mots_paroles: str = "", impose: str = "", deja_pour_le_son: list[str] | None = None,
