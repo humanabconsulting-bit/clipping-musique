@@ -1,0 +1,525 @@
+"""Banque et montages FOOTBALL (28/12, demande du propriétaire).
+
+Banque indépendante des banques Artistes et Lifestyle, organisée par JOUEUR :
+- Drive : `Clipping Musique/Football/<Joueur>/` → Release privée `banque-football`, fichiers `<clé>_<nom>.mp4`
+  (la clé du joueur en préfixe : `yamal_…`, `benzema_…`) ;
+- index : `data/football.json` (joueurs + surnoms, vidéos analysées, PASSAGES exploitables).
+Une vidéo de la banque est découpée en passages de 2 à 10 s (changements de scène), mesurés (netteté, lumière,
+mouvement, empreinte d'image) puis, avec OpenCLIP (gratuit), classés par action : dribble, accélération, frappe/but,
+célébration, regard, entrée sur le terrain, trophée, émotion, entraînement. Plans larges, flous et écrans de texte
+sont écartés. Le son des vidéos de football n'est JAMAIS utilisé (seul le morceau est entendu).
+Aucune reconnaissance faciale : le joueur est celui du DOSSIER où le propriétaire a déposé la vidéo.
+
+Formats de montage (référence : vidéos TIMAR « SALE IMMIGRÉ », 16–19/12) :
+- A1 (M0065) : ~3 s du clip de l'artiste (calé sur sa voix), puis uniquement le même joueur, gros plans,
+  plans de 2 à 10 s (≈ 4 s), coupes sur les phrases, images assombries, fin sur un moment fort du joueur ;
+- A2 (M0066) : alternance clip de l'artiste (synchro, légèrement éclairci) / même joueur (assombri) sur les phrases ;
+- B : football intégral, un seul joueur, aucune image de l'artiste ni de lifestyle.
+UN SEUL footballeur par vidéo : jamais compléter avec un autre joueur ; matière insuffisante → `MatiereInsuffisante`.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import subprocess
+import sys
+import unicodedata
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .commun import DATA, lire, ecrire
+
+BANQUE = "banque-football"
+INDEX = DATA / "football.json"
+PLAN_MIN, PLAN_MAX, PLAN_CIBLE = 2.0, 10.0, 4.0
+OUVERTURE_ARTISTE = 3.0          # A1 : ~3 s du clip de l'artiste
+ECART_OUVERTURE = 10             # bits d'empreinte : en dessous, deux 1res images sont « la même »
+
+# Joueurs de départ (le propriétaire en ajoute depuis Clipping Studio ou en créant un dossier Drive).
+JOUEURS = {
+    "yamal": {"nom": "Lamine Yamal", "alias": ["lamine", "yamal", "lamine yamal", "lamine jamal", "yamal 19"]},
+    "benzema": {"nom": "Karim Benzema", "alias": ["benzema", "benz", "karim", "kb9", "big benz", "benzemà"]},
+    "neymar": {"nom": "Neymar", "alias": ["neymar", "ney", "njr", "neymar jr", "neymar junior"]},
+    "messi": {"nom": "Lionel Messi", "alias": ["messi", "leo messi", "la pulga", "lionel", "leo"]},
+    "ronaldo": {"nom": "Cristiano Ronaldo", "alias": ["ronaldo", "cr7", "cristiano", "cris ronaldo", "siuu"]},
+    "mbappe": {"nom": "Kylian Mbappé", "alias": ["mbappe", "kylian", "kmb", "donatello", "mbappé"]},
+    "dembele": {"nom": "Ousmane Dembélé", "alias": ["dembele", "dembouz", "ousmane", "dembélé"]},
+    "hakimi": {"nom": "Achraf Hakimi", "alias": ["hakimi", "achraf"]},
+}
+
+# Ce que montre un passage (OpenCLIP). « plan_large », « texte » et « foule » servent à ÉCARTER.
+ACTIONS = {
+    "dribble": ["a close-up of a football player dribbling the ball", "a footballer doing a skill move with the ball"],
+    "acceleration": ["a football player sprinting fast with the ball", "a footballer running at full speed"],
+    "frappe": ["a football player shooting the ball", "a football player scoring a goal", "the ball in the back of the net"],
+    "celebration": ["a football player celebrating a goal", "a footballer celebrating with arms wide open",
+                    "a footballer kissing the badge"],
+    "regard": ["a close-up of a football player's face", "a focused footballer looking ahead"],
+    "entree": ["football players walking onto the pitch from the tunnel", "a footballer walking out of the tunnel"],
+    "trophee": ["a footballer holding a trophy", "a footballer with the ballon d'or award", "players lifting a cup"],
+    "emotion": ["a footballer crying with emotion", "a footballer hugging his teammates"],
+    "entrainement": ["a football training session", "a footballer training on a practice pitch"],
+    "plan_large": ["a wide aerial view of a full football stadium", "a wide shot of the whole football pitch from far away"],
+    "texte": ["a screen with large text and graphics", "a tv graphic with names and numbers"],
+    "foule": ["football fans in the stands", "a crowd of supporters"],
+}
+UTILES = ("dribble", "acceleration", "frappe", "celebration", "regard", "entree", "trophee", "emotion", "entrainement")
+# progression visuelle autour du joueur (début → fin du montage)
+PHASES = [(0.0, ("regard", "entree", "entrainement")), (0.2, ("dribble", "acceleration")),
+          (0.65, ("frappe", "acceleration", "dribble")), (0.85, ("celebration", "trophee", "emotion", "frappe"))]
+FORMATS = ("A1", "A2", "B")
+
+
+class MatiereInsuffisante(RuntimeError):
+    """Pas assez de passages du joueur choisi : on n'invente rien, on ne mélange pas les joueurs."""
+
+
+# ------------------------------------------------------------------------------------------ joueurs
+def norm(t: str) -> str:
+    t = unicodedata.normalize("NFKD", (t or "").lower())
+    t = "".join(ch for ch in t if not unicodedata.combining(ch))
+    return re.sub(r"[^a-z0-9]+", " ", t).strip()
+
+
+def cle_libre(nom: str) -> str:
+    """Clé d'un nouveau joueur : nom de famille simplifié, sans espace ni « _ » (préfixe des fichiers)."""
+    mots = norm(nom).split()
+    return (mots[-1] if mots else "joueur")[:20]
+
+
+def distance(a: str, b: str) -> int:
+    if a == b:
+        return 0
+    prec = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cour = [i]
+        for j, cb in enumerate(b, 1):
+            cour.append(min(prec[j] + 1, cour[j - 1] + 1, prec[j - 1] + (ca != cb)))
+        prec = cour
+    return prec[-1]
+
+
+def joueurs(index: dict | None = None) -> dict:
+    """Joueurs connus (départ + ajoutés) : {clé: {nom, alias}}."""
+    out = {k: dict(v) for k, v in JOUEURS.items()}
+    for k, v in ((index if index is not None else lire(INDEX, {})) or {}).get("joueurs", {}).items():
+        base = out.setdefault(k, {"nom": v.get("nom") or k, "alias": []})
+        base["alias"] = sorted(set(base.get("alias", [])) | set(v.get("alias") or []) | {norm(v.get("nom", ""))})
+        base["nom"] = v.get("nom") or base["nom"]
+    return out
+
+
+def reconnaitre(texte: str, connus: dict | None = None, tolerance: bool = True) -> str | None:
+    """Clé du joueur pour un nom, un surnom ou une orthographe proche (« Lamine Jamal », « dembouz », « cr7 »)."""
+    connus = connus or joueurs()
+    n = norm(texte)
+    if not n:
+        return None
+    for k, v in connus.items():
+        noms = {norm(v["nom"]), k} | {norm(a) for a in v.get("alias", [])}
+        if n in noms or n.replace(" ", "") in {x.replace(" ", "") for x in noms}:
+            return k
+    if not tolerance:
+        return None
+    meilleur, d0 = None, 99
+    for k, v in connus.items():
+        for x in {norm(v["nom"]), k} | {norm(a) for a in v.get("alias", [])}:
+            if len(x) < 4:
+                continue
+            d = distance(n, x)
+            if d < d0 and d <= max(1, len(x) // 5):
+                meilleur, d0 = k, d
+    return meilleur
+
+
+def joueurs_cites(paroles: str, connus: dict | None = None) -> list[str]:
+    """Joueurs cités dans les paroles (priorité 2 : le rappeur cite un footballeur)."""
+    connus = connus or joueurs()
+    n = f" {norm(paroles)} "
+    out = []
+    for k, v in connus.items():
+        for x in {norm(v["nom"])} | {norm(a) for a in v.get("alias", []) if len(norm(a)) >= 4}:
+            if x and f" {x} " in n and k not in out:
+                out.append(k)
+    return out
+
+
+def joueur_du_fichier(nom: str, connus: dict | None = None) -> str | None:
+    pref = nom.split("_", 1)[0] if "_" in nom else ""
+    connus = connus or joueurs()
+    return pref if pref in connus else reconnaitre(Path(nom).stem.replace("-", " "), connus, tolerance=False)
+
+
+# ------------------------------------------------------------------------------------------ analyse
+def fenetres(a: float, b: float) -> list[tuple[float, float]]:
+    """Passages de 2 à 10 s dans une scène (longue scène → morceaux d'environ 5 s)."""
+    a, b = a + 0.15, b - 0.15
+    L = b - a
+    if L < PLAN_MIN:
+        return []
+    if L <= PLAN_MAX:
+        return [(round(a, 2), round(b, 2))]
+    n = max(2, round(L / 5.0))
+    pas = L / n
+    return [(round(a + i * pas, 2), round(a + (i + 1) * pas, 2)) for i in range(n)]
+
+
+def decouper(video: Path, nom: str, joueur: str) -> list[dict]:
+    """Passages exploitables d'une vidéo (sans les étiquettes d'action : voir `etiqueter`)."""
+    import cv2
+    from . import plans as pl
+    cap = cv2.VideoCapture(str(video))
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    duree = (cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0) / fps
+    out = []
+    for a, b in pl.scenes(video, duree):
+        for x, y in fenetres(a, b):
+            m = pl.mesurer(cap, fps, x, y)
+            if not m or m["nettete"] < 25:          # flou : écarté
+                continue
+            out.append({"id": hashlib.sha1(f"{nom}:{x}".encode()).hexdigest()[:10], "source": nom, "joueur": joueur,
+                        "debut": x, "fin": y, "duree": round(y - x, 2), "max": round(b - 0.15 - x, 2), **m,
+                        "score": pl.score(m)})
+    cap.release()
+    return out
+
+
+def _textes_clip():
+    from . import semantique
+    c = semantique._modele()
+    if "foot" not in c:
+        import open_clip
+        import torch
+        tok = open_clip.get_tokenizer(semantique.MODELE[0])
+        noms, textes = [], []
+        for k, phrases in ACTIONS.items():
+            for ph in phrases:
+                noms.append(k)
+                textes.append("a photo of " + ph)
+        with torch.no_grad():
+            t = c["m"].encode_text(tok(textes))
+            t = t / t.norm(dim=-1, keepdim=True)
+        c["foot"] = (noms, t)
+    return c
+
+
+def etiqueter(video: Path, passages: list[dict]) -> int:
+    """Actions vues dans chaque passage (3 images par passage). Sans OpenCLIP : rien (le montage marche quand même)."""
+    from . import semantique
+    if not semantique.disponible() or not passages:
+        return 0
+    import cv2
+    import numpy as np
+    import torch
+    from PIL import Image
+    c = _textes_clip()
+    noms, t = c["foot"]
+    uniques = list(ACTIONS)
+    cap = cv2.VideoCapture(str(video))
+    n = 0
+    for p in passages:
+        imgs = []
+        for f in (0.2, 0.5, 0.8):
+            cap.set(cv2.CAP_PROP_POS_MSEC, (p["debut"] + (p["fin"] - p["debut"]) * f) * 1000)
+            ok, img = cap.read()
+            if ok:
+                imgs.append(Image.fromarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB)))
+        if not imgs:
+            continue
+        with torch.no_grad():
+            v = c["m"].encode_image(torch.stack([c["prep"](im) for im in imgs]))
+            v = v / v.norm(dim=-1, keepdim=True)
+            sim = (100.0 * v @ t.T).numpy()
+        par = np.stack([sim[:, [j for j, x in enumerate(noms) if x == u]].max(axis=1) for u in uniques], axis=1)
+        e = np.exp(par - par.max(axis=1, keepdims=True))
+        prob = (e / e.sum(axis=1, keepdims=True)).mean(axis=0)
+        sc = {u: round(float(prob[k]), 3) for k, u in enumerate(uniques)}
+        p["actions"] = {u: sc[u] for u in UTILES}
+        p["plan_large"], p["texte"], p["foule"] = sc["plan_large"], sc["texte"], sc["foule"]
+        p["gros_plan"] = round(1 - sc["plan_large"] - 0.5 * sc["foule"], 3)
+        p["action"] = max(UTILES, key=lambda u: sc[u])
+        p["ecarte"] = bool(sc["plan_large"] >= 0.45 or sc["texte"] >= 0.4 or sc["foule"] >= 0.5)
+        n += 1
+    cap.release()
+    return n
+
+
+def indexer(dossier: Path | None = None, etiquettes: bool = False) -> dict:
+    """Nouvelles vidéos de `banque-football` → passages dans data/football.json. Rien n'est supprimé des fichiers ;
+    une vidéo retirée de la Release sort seulement de l'index."""
+    from . import banque as bq
+    idx = lire(INDEX, {}) or {}
+    idx.setdefault("joueurs", {})
+    vids, passages = idx.setdefault("videos", {}), idx.setdefault("passages", [])
+    connus = joueurs(idx)
+    if dossier:
+        noms = [(f.name, f) for f in sorted(dossier.iterdir()) if f.suffix.lower() in bq.EXTENSIONS]
+    else:
+        try:
+            noms = [(n, None) for n in bq.fichiers_release(BANQUE)]
+        except RuntimeError as e:
+            print(f"✘ {e}")
+            return idx
+    for nom, f in noms:
+        if nom in vids and (vids[nom].get("etiquete") or not etiquettes):
+            continue
+        j = joueur_du_fichier(nom, connus)
+        if not j:
+            print("✘ une vidéo sans joueur reconnu (préfixe <clé>_ attendu) : ignorée")
+            continue
+        try:
+            chemin = f or bq.chemin_local(BANQUE, nom)
+            if nom not in vids:
+                nouveaux = decouper(chemin, nom, j)
+                passages += nouveaux
+                vids[nom] = {"joueur": j, "ajoute_le": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                             "passages": len(nouveaux), "son": "coupé"}
+            if etiquettes:
+                k = etiqueter(chemin, [p for p in passages if p["source"] == nom])
+                vids[nom]["etiquete"] = k > 0
+            if not f and chemin.exists():
+                chemin.unlink()
+        except Exception as e:  # noqa: BLE001
+            print(f"✘ analyse impossible ({type(e).__name__})")
+            continue
+        print(f"✔ {connus[j]['nom']} : {vids[nom]['passages']} passage(s)"
+              + (" étiquetés" if vids[nom].get("etiquete") else ""))
+    if not dossier:
+        try:
+            presents = set(bq.fichiers_release(BANQUE))
+            for nom in [n for n in vids if n not in presents]:
+                vids.pop(nom)
+                idx["passages"] = passages = [p for p in passages if p["source"] != nom]
+        except RuntimeError:
+            pass
+    ecrire(INDEX, idx)
+    print("Football : " + ", ".join(f"{connus[j]['nom']} {sum(1 for p in passages if p['joueur'] == j)}"
+                                    for j in sorted({p['joueur'] for p in passages})) or "Football : vide")
+    return idx
+
+
+# ------------------------------------------------------------------------------------------ montage
+def debuts_phrases(mots: list[dict]) -> list[float]:
+    out, prec = [], None
+    for w in mots:
+        if prec is None or w.get("phrase") or w["debut"] - prec >= 0.32:
+            out.append(round(w["debut"], 2))
+        prec = w["fin"]
+    return out
+
+
+def segments(segs_beat: list[tuple], mots: list[dict], duree: float, premier: tuple[float, float] | None = None,
+             cible: float = PLAN_CIBLE) -> list[tuple[float, float, float]]:
+    """Plans de 2 à 10 s (≈ 4 s) dont les coupes tombent sur une mesure, de préférence au début d'une phrase.
+    `premier` : bornes voulues du 1er plan (A1 : ~3 s de l'artiste)."""
+    bornes = sorted({0.0, round(duree, 3)} | {round(a, 3) for a, _, _ in segs_beat if 0 < a < duree})
+    ener = {round(a, 3): e for a, _, e in segs_beat}
+    phrases = debuts_phrases(mots)
+
+    def pres_phrase(t):
+        return min((abs(t - p) for p in phrases), default=9.0)
+
+    out, t, k = [], 0.0, 0
+    while duree - t > 1e-3:
+        lo, hi = (premier if (k == 0 and premier) else (PLAN_MIN, PLAN_MAX))
+        reste = duree - t
+        if reste <= hi and reste >= lo:
+            out.append((round(t, 3), round(duree, 3), ener.get(round(t, 3), 0.5)))
+            break
+        cand = [b for b in bornes if t + lo - 1e-3 <= b <= t + hi + 1e-3 and duree - b >= PLAN_MIN - 1e-3]
+        if not cand:   # aucune mesure dans la fenêtre : coupe au plus près de la cible, sur une phrase si possible
+            b = min(duree - PLAN_MIN, t + cible)
+            b = min((p for p in phrases if t + lo <= p <= t + hi and duree - p >= PLAN_MIN), key=lambda p: abs(p - b),
+                    default=b)
+        else:
+            vise = t + ((lo + hi) / 2 if (k == 0 and premier) else cible)
+            b = min(cand, key=lambda x: abs(x - vise) * 0.35 + (0 if pres_phrase(x) < 0.4 else 1.2))
+        out.append((round(t, 3), round(b, 3), ener.get(round(t, 3), 0.5)))
+        t, k = b, k + 1
+    return out
+
+
+def _phase(f: float) -> tuple:
+    voulu = PHASES[0][1]
+    for seuil, acts in PHASES:
+        if f >= seuil:
+            voulu = acts
+    return voulu
+
+
+def note(p: dict, voulu: tuple, d: float) -> float:
+    acts = p.get("actions") or {}
+    s = 1.2 * max((acts.get(a, 0) for a in voulu), default=0) + 0.7 * p.get("gros_plan", 0.5) + 0.6 * p.get("score", 0.5)
+    if p.get("max", p["duree"]) + 0.05 < d:          # passage (jusqu'à la fin de sa scène) trop court pour la durée voulue : fortement déconseillé
+        s -= 1.5
+    return s
+
+
+def _distance_hash(a: str | None, b: str | None) -> int:
+    if not a or not b:
+        return 64
+    return bin(int(a, 16) ^ int(b, 16)).count("1")
+
+
+def passages_du_joueur(idx: dict, joueur: str) -> list[dict]:
+    return [p for p in idx.get("passages", []) if p["joueur"] == joueur and not p.get("ecarte")]
+
+
+def choisir_joueur(idx: dict, mots_paroles: str = "", impose: str = "", deja_pour_le_son: list[str] | None = None,
+                   besoin: float = 45.0) -> str:
+    """Priorité : joueur imposé (brief) → joueur cité dans les paroles → joueur pas encore pris pour ce son et
+    avec assez de matière. Jamais deux joueurs dans la même vidéo."""
+    def matiere(j):
+        return sum(p["duree"] for p in passages_du_joueur(idx, j))
+    if impose:
+        j = reconnaitre(impose, joueurs(idx))
+        if not j or matiere(j) < besoin * 0.8:
+            raise MatiereInsuffisante(f"joueur imposé « {impose} » : pas assez de passages dans la banque Football")
+        return j
+    candidats = sorted({p["joueur"] for p in idx.get("passages", [])}, key=lambda j: -matiere(j))
+    candidats = [j for j in candidats if matiere(j) >= besoin * 0.8]
+    if not candidats:
+        raise MatiereInsuffisante("banque Football : aucun joueur avec assez de passages")
+    cites = [j for j in joueurs_cites(mots_paroles, joueurs(idx)) if j in candidats]
+    if cites:
+        return cites[0]
+    neufs = [j for j in candidats if j not in (deja_pour_le_son or [])]
+    return (neufs or candidats)[0]
+
+
+def composer(fmt: str, segs: list[tuple], passages: list[dict], debut_son: float, graine: str,
+             clip: dict | None = None, ouvertures_interdites: list[str] | None = None) -> list[dict]:
+    """Liste `choix` (même forme que le reste du moteur) : un élément par segment.
+    clip = {"nom", "chemin", "decalage"} (temps du clip = temps du son + décalage) — A1 / A2 seulement."""
+    if fmt not in FORMATS:
+        raise ValueError(f"format football inconnu : {fmt}")
+    if fmt in ("A1", "A2") and not clip:
+        raise MatiereInsuffisante("format Football × Artiste sans clip de l'artiste")
+    interdits = list(ouvertures_interdites or [])
+    duree = segs[-1][1]
+    pris: set = set()
+    choix = []
+    h = int(hashlib.sha1(graine.encode()).hexdigest(), 16)
+
+    def artiste(a, b, k):
+        return {"nom": clip["nom"], "plan": {"chemin": clip["chemin"], "debut": 0.0, "nom": clip["nom"]},
+                "depart": round(max(0.0, debut_son + a + clip.get("decalage", 0.0)), 3), "duree": round(b - a, 3),
+                "origine": "artiste", "filtre": "eq=brightness=0.05:contrast=1.04"}
+
+    def joueur_plan(a, b, k, ouverture=False):
+        d = b - a
+        voulu = ("regard", "celebration", "dribble") if ouverture else _phase((a + b) / 2 / duree)
+        libres = [p for p in passages if p["id"] not in pris
+                  and not any(p["source"] == q["source"] and p["debut"] < q["fin"] and q["debut"] < p["fin"]
+                              for q in passages if q["id"] in pris)]
+        if ouverture:
+            libres = [p for p in libres if all(_distance_hash(p.get("empreinte"), x) > ECART_OUVERTURE
+                                               for x in interdits)] or libres
+        if not libres:
+            raise MatiereInsuffisante("pas assez de passages différents de ce joueur pour toute la vidéo")
+        libres.sort(key=lambda p: (-note(p, voulu, d), (int(p["id"], 16) ^ h) % 97))
+        p = libres[0]
+        pris.add(p["id"])
+        depart = round((p["duree"] - d) / 2, 3) if p["duree"] > d else 0.0   # centré ; sinon déborde dans la scène
+        return {"nom": p["source"], "plan": {"banque": BANQUE, "source": p["source"], "nom": p["source"],
+                                             "debut": p["debut"], "empreinte": p.get("empreinte")},
+                "depart": depart, "duree": round(d, 3), "origine": "football", "joueur": p["joueur"],
+                "action": p.get("action"), "passage": p["id"]}
+
+    for k, (a, b, _) in enumerate(segs):
+        if fmt == "A1":
+            choix.append(artiste(a, b, k) if k == 0 else joueur_plan(a, b, k))
+        elif fmt == "A2":
+            choix.append(artiste(a, b, k) if k % 2 == 0 else joueur_plan(a, b, k))
+        else:
+            choix.append(joueur_plan(a, b, k, ouverture=(k == 0)))
+    js = {x["joueur"] for x in choix if x["origine"] == "football"}
+    if len(js) > 1:   # garde-fou : jamais deux footballeurs dans la même vidéo
+        raise RuntimeError("règle « un seul footballeur » violée")
+    return choix
+
+
+def verifier(choix: list[dict], fmt: str) -> list[str]:
+    """Contrôle final : un seul joueur, pas de lifestyle, pas d'artiste en format B, durées 2–10 s."""
+    pb = []
+    js = {x.get("joueur") for x in choix if x["origine"] == "football"}
+    if len(js) != 1:
+        pb.append(f"{len(js)} footballeurs dans la vidéo (1 attendu)")
+    if any(x["origine"] not in ("football", "artiste") for x in choix):
+        pb.append("images hors football / artiste")
+    if fmt == "B" and any(x["origine"] == "artiste" for x in choix):
+        pb.append("image de l'artiste en football intégral")
+    if any(x["duree"] > PLAN_MAX + 0.05 for x in choix[1:]):
+        pb.append("plan de plus de 10 s")
+    return pb
+
+
+def decalage_clip(clip: Path, son: Path, debut: float, duree: float) -> float:
+    """Où se trouve le passage du SON dans le clip de l'artiste (temps clip = temps son + décalage), par
+    corrélation des attaques. 0 si le clip ne contient pas le morceau (le clip n'est alors pas « synchro »)."""
+    import librosa
+    import numpy as np
+    sr, hop = 11025, 256
+    def charger(f, debut=0.0, duree=None):     # ffmpeg lit tous les formats (m4a, mp4…)
+        cmd = ["ffmpeg", "-v", "error", "-ss", f"{debut:.3f}", "-i", str(f)] + (["-t", f"{duree:.3f}"] if duree else [])
+        r = subprocess.run(cmd + ["-vn", "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"], capture_output=True)
+        return np.frombuffer(r.stdout, dtype=np.float32)
+    a = charger(son, max(0.0, debut), min(duree, 30))
+    b = charger(clip)
+    if len(a) < sr * 3 or len(b) < len(a):
+        return 0.0
+    ea = librosa.onset.onset_strength(y=a, sr=sr, hop_length=hop)
+    eb = librosa.onset.onset_strength(y=b, sr=sr, hop_length=hop)
+    ea = (ea - ea.mean()) / (ea.std() + 1e-6)
+    eb = (eb - eb.mean()) / (eb.std() + 1e-6)
+    corr = np.correlate(eb, ea, mode="valid") / len(ea)
+    k = int(np.argmax(corr))
+    if corr[k] < 0.25:
+        return 0.0
+    return round(k * hop / sr - debut, 3)
+
+
+# ------------------------------------------------------------------------------------------ décision et quotas
+MOTS_AMBIANCE = ("drill", "trap", "hardcore", "egotrip", "ego trip", "motivation", "ambition", "reussite", "agressif")
+
+
+def declenchement(brief: str = "", paroles: str = "", ambiance: str = "", energie: float = 0.0,
+                  part_ce_mois: float = 0.0, plafond: float = 0.15) -> dict:
+    """Faut-il proposer une variante Football ? 1) le brief le demande ; 2) un joueur est cité dans les paroles ;
+    3) ambiance énergique (drill, trap, ego trip…) ET quota mensuel du compte pas atteint (15 % par défaut)."""
+    b = norm(brief)
+    if re.search(r"\b(foot|football|soccer|footballeur|joueur de foot)\b", b) or joueurs_cites(brief):
+        return {"football": True, "raison": "brief", "joueur": (joueurs_cites(brief) or [""])[0], "obligatoire": True}
+    cites = joueurs_cites(paroles)
+    if cites:
+        return {"football": True, "raison": "paroles", "joueur": cites[0], "obligatoire": False}
+    amb = norm(ambiance)
+    if (any(m in amb for m in MOTS_AMBIANCE) or energie >= 0.66) and part_ce_mois < plafond:
+        return {"football": True, "raison": "ambiance", "joueur": "", "obligatoire": False}
+    return {"football": False, "raison": "", "joueur": "", "obligatoire": False}
+
+
+def part_football(clips: list[dict], compte: str, mois: str) -> float:
+    """Part des vidéos football spontanées (hors campagnes qui l'exigent) d'un compte sur un mois (AAAA-MM)."""
+    du = [c for c in clips if c.get("compte_cible") == compte and str(c.get("cree_le") or c.get("date") or "")[:7] == mois]
+    if not du:
+        return 0.0
+    foot = [c for c in du if str(c.get("format_montage", "")).startswith("football") and not c.get("football_impose")]
+    return len(foot) / len(du)
+
+
+def main(argv=None) -> int:
+    import argparse
+    p = argparse.ArgumentParser()
+    p.add_argument("action", choices=["indexer", "etiqueter", "joueurs"])
+    a = p.parse_args(argv)
+    if a.action == "joueurs":
+        print(json.dumps({k: v["nom"] for k, v in joueurs().items()}, ensure_ascii=False))
+        return 0
+    indexer(etiquettes=(a.action == "etiqueter"))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

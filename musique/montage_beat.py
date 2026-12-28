@@ -77,7 +77,8 @@ def coupes(analyse: dict, debut: float, fin: float, pas_max: int = 2) -> list[tu
 
 
 def rendre_segment(source: Path, depart: float, nb_images: int, sortie: Path, zoom: bool, sens: int,
-                   centre: float | None = None, largeur: int = LARGEUR, hauteur: int = HAUTEUR) -> Path:
+                   centre: float | None = None, largeur: int = LARGEUR, hauteur: int = HAUTEUR,
+                   filtre: str = "") -> Path:
     """Un plan recadré plein écran 1080×1920, sans son, exactement `nb_images` images.
     `centre` : position habituelle du visage (0–1) → le recadrage 9:16 se centre dessus (reacts, anciens clips)."""
     x = f"min(max(iw*{centre:.3f}-{largeur // 2},0),iw-{largeur})" if centre is not None else f"(iw-{largeur})/2"
@@ -87,7 +88,8 @@ def rendre_segment(source: Path, depart: float, nb_images: int, sortie: Path, zo
     avant = "hqdn3d=1.5:1.5:4:4," if petite else ""
     apres = ",unsharp=5:5:0.7:5:5:0.0" if petite else ""
     fill = (f"{avant}scale={largeur}:{hauteur}:force_original_aspect_ratio=increase:flags=lanczos,"
-            f"crop={largeur}:{hauteur}:'{x}':'(ih-{hauteur})/2'{apres},setsar=1,fps={IPS}")
+            f"crop={largeur}:{hauteur}:'{x}':'(ih-{hauteur})/2'{apres},setsar=1,fps={IPS}"
+            + (f",{filtre}" if filtre else ""))   # 28/12 : réglage propre au plan (ex. artiste éclairci)
     if zoom and not petite:                     # pas de zoom sur une source en définition réduite
         z = f"1+0.06*on/{max(nb_images, 1)}" if sens > 0 else f"1.06-0.06*on/{max(nb_images, 1)}"
         fill += (f",zoompan=z='{z}':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={largeur}x{hauteur}:fps={IPS}")
@@ -124,7 +126,8 @@ def images_sur_le_beat(choix: list[dict], chemins: list[Path], segs: list[tuple[
         nb = i1 - i0
         extra = t if (t and n < len(groupes) - 1) else 0
         morceaux.append(rendre_segment(src, c["depart"] + (c["plan"].get("debut") or 0.0), nb + extra, dossier / f"seg{k:03d}.mp4", zoom,
-                                       1 if k % 2 == 0 else -1, c["plan"].get("centre_visage"), largeur, hauteur))
+                                       1 if k % 2 == 0 else -1, c["plan"].get("centre_visage"), largeur, hauteur,
+                                       c.get("filtre", "")))
         longueurs.append(nb)
     images = dossier / "images.mp4"
     if not t or len(morceaux) == 1:

@@ -411,6 +411,43 @@ def _choix_base(c: dict, source: Path, segs: list, params: dict, cfg: dict, fich
     return choix
 
 
+def _choix_football(c: dict, params: dict, cfg: dict, source: Path, segs_beat: list, mots: list, duree: float,
+                    etat: dict, log) -> tuple[list[dict], list]:
+    """28/12 — formats Football (méthode TIMAR) : A1 (artiste ~3 s puis un seul joueur), A2 (alternance artiste /
+    joueur sur les phrases), B (football intégral). Jamais de lifestyle, jamais deux footballeurs."""
+    from . import football
+    fmt = str(params["football"]).upper()
+    idx = lire(football.INDEX, {}) or {}
+    meme = variantes.meme_son(lire(CLIPS, []) + etat.get("prets", []), c["artiste"], c.get("titre_son", ""), c["code"])
+    deja = [x.get("joueur_football") for x in meme if x.get("joueur_football")]
+    joueur = football.choisir_joueur(idx, " ".join(w["mot"] for w in mots), params.get("joueur", ""), deja, duree)
+    passages = football.passages_du_joueur(idx, joueur)
+    clip = None
+    premier = None
+    if fmt in ("A1", "A2"):
+        nom_clip = params.get("clip") or ""
+        visuels.verifier_clip_artiste(nom_clip, c["artiste"])
+        chemin = entrees.recuperer(nom_clip)
+        dec = football.decalage_clip(chemin, source, c["debut"], duree)
+        clip = {"nom": chemin.name, "chemin": str(chemin), "decalage": dec}
+        log(f"   clip de l'artiste " + (f"calé sur sa voix (décalage {dec:+.2f} s)" if dec else "non calé (morceau absent du clip)"))
+        if fmt == "A1":
+            premier = (2.4, 3.6)
+    segs = football.segments(segs_beat, mots, duree, premier)
+    interdits = [x.get("ouverture_empreinte") for x in meme if x.get("ouverture_empreinte")]
+    choix = football.composer(fmt, segs, passages, c["debut"], c["id"], clip, interdits)
+    pb = football.verifier(choix, fmt)
+    if pb:
+        raise RuntimeError("contrôle football : " + " ; ".join(pb))
+    nom_j = football.joueurs(idx)[joueur]["nom"]
+    c.update(format_montage=f"football_{fmt}", joueur_football=joueur, football_impose=bool(params.get("joueur")),
+             ouverture_empreinte=(choix[0]["plan"].get("empreinte") if choix[0]["origine"] == "football" else None))
+    actions = [x.get("action") for x in choix if x.get("action")]
+    log(f"   football {fmt} : {nom_j} seul, {len(segs)} plan(s) de {min(b - a for a, b, _ in segs):.1f} à "
+        f"{max(b - a for a, b, _ in segs):.1f} s" + (f", actions : {', '.join(dict.fromkeys(actions))}" if actions else ""))
+    return choix, segs
+
+
 def _plans_recents(n: int = 4) -> dict:
     """Vidéos lifestyle / extraits utilisés dans les n dernières vidéos QUI EN ONT (nom → nombre), pour varier."""
     compte: dict = {}
@@ -554,7 +591,9 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
         segs = montage_beat.coupes(analyse, c["debut"], c["fin"], pas_max=1 if c["mode"] == "base" else 2)
         qmin = params.get("qualite_min")
         qmin = int(qmin if qmin not in (None, "") else cfg.get("qualite_min_px", 720))
-        if c["mode"] == "base":
+        if params.get("football"):
+            choix, segs = _choix_football(c, params, cfg, source, segs, mots, duree, etat, log)
+        elif c["mode"] == "base":
             choix = _choix_base(c, source, segs, params, cfg, fiche, qmin, log, mots,
                                 lire(CLIPS, []) + etat.get("prets", []))
         else:
@@ -566,8 +605,8 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
                                            _plans_recents(), deja)
         chemins = [visuels.chemin_plan(x["plan"]) for x in choix]
         c["visuels_source"] = choix[0]["origine"] if choix else ""
-        c["plans"] = [{"nom": x["nom"], "depart": x["depart"], "duree": x["duree"], "origine": x["origine"]}
-                      for x in choix]
+        c["plans"] = [{"nom": x["nom"], "depart": x["depart"], "duree": x["duree"], "origine": x["origine"],
+                       **{k: x[k] for k in ("joueur", "action", "passage") if x.get(k)}} for x in choix]
         credits = sorted({x["plan"].get("credit") for x in choix if x["plan"].get("credit")})
         if credits:
             c["credits_visuels"] = credits
@@ -777,6 +816,9 @@ def main() -> int:
     p.add_argument("--compte", default="", help="compte TikTok de destination (choisit l'identité visuelle)")
     p.add_argument("--identite", default="", choices=["", "calligraphie_rose", "orange_kinetic", "neon_rouge"],
                    help="forcer un profil graphique (essais)")
+    p.add_argument("--football", default="", choices=["", "A1", "A2", "B"],
+                   help="format Football : A1 artiste puis joueur, A2 alternance, B football intégral (mode son)")
+    p.add_argument("--joueur", default="", help="footballeur imposé (nom ou surnom) ; sinon choisi seul")
     p.add_argument("--essai", action="store_true", help="vidéo de démonstration : jamais publiée")
     p.add_argument("--demo", action="store_true")
     # options supplémentaires du workflow (champ « options »), ex. --paroles jefe.lrc --debut 1:12 --fin 1:40

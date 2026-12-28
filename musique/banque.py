@@ -144,7 +144,8 @@ def proximite_couleurs(a: dict, b: dict) -> float:
 def releases_banques() -> list[str]:
     r = subprocess.run(["gh", "release", "list", "--limit", "100", "--json", "tagName", "-q", ".[].tagName"],
                        capture_output=True, text=True)
-    return [t for t in r.stdout.split() if t.startswith(PREFIXE) or t == "banque"]
+    # 28/12 : la banque Football a son propre index (musique/football.py), jamais mélangée aux autres
+    return [t for t in r.stdout.split() if (t.startswith(PREFIXE) or t == "banque") and t != "banque-football"]
 
 
 def fichiers_release(tag: str) -> list[str]:
@@ -301,6 +302,11 @@ if __name__ == "__main__":
     p.add_argument("--banque", default="")
     p.add_argument("--dossier", type=Path)
     a = p.parse_args()
+    if a.banque == "banque-football":          # 28/12 : banque Football indépendante (passages par joueur)
+        from . import football
+        if a.action in ("indexer", "voir"):
+            football.indexer(a.dossier, etiquettes=(a.action == "voir"))
+        raise SystemExit(0)
     if a.action == "decouper":
         decouper_existantes(a.banque or GENERALE)
         raise SystemExit(0)

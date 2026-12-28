@@ -6,6 +6,7 @@ Arborescence (dans le Drive du propriétaire, dossier racine `drive.racine` de c
       Lifestyle/
       Artistes/<Artiste>/   (27/12 : vidéos TikTok / Instagram où l'on voit l'artiste → banque-<artiste>)
       Archives/
+      Football/<Joueur>/    (28/12 : vidéos de football par joueur → banque-football, jamais en lifestyle)
 - Les dossiers d'une campagne sont créés automatiquement dès qu'elle est rejointe / en production.
 - Toutes les 30 min, chaque NOUVEAU fichier déposé (même depuis le téléphone) est téléchargé, contrôlé, rangé dans
   les Releases privées et inscrit au registre des médias, lié à sa campagne : la production reprend toute seule.
@@ -147,10 +148,11 @@ def preparer(api: Drive, racine: str, campagnes: dict, evals: dict, etat: dict,
              artistes: list[dict] | None = None) -> dict:
     """Crée la base + un dossier par campagne active ; archive les dossiers des campagnes terminées."""
     base = etat.setdefault("base", {})
-    for n in ("Campagnes", "Lifestyle", "Artistes", "Archives"):
+    for n in ("Campagnes", "Lifestyle", "Artistes", "Archives", "Football"):
         if n not in base:
             base[n] = _sous_dossier(api, racine, n)
     preparer_artistes(api, base["Artistes"], etat, artistes)
+    preparer_football(api, base["Football"], etat)
     actives, finies = a_suivre(evals, campagnes)
     dossiers = etat.setdefault("campagnes", {})
     crees = archives = 0
@@ -200,6 +202,17 @@ def preparer_artistes(api: Drive, parent: str, etat: dict, artistes: list[dict] 
                 connus[cle] = {"id": f["id"], "nom": f["name"]}
 
 
+def preparer_football(api: Drive, parent: str, etat: dict) -> None:
+    """Un dossier par joueur ; un dossier créé à la main (ou depuis Clipping Studio) est reconnu par son nom,
+    ses surnoms ou une orthographe proche (« Lamine Jamal » → yamal)."""
+    from . import football
+    connus = etat.setdefault("joueurs", {})
+    for f in api.enfants(parent):
+        if f["mimeType"] == DOSSIER and f["id"] not in {d["id"] for d in connus.values()}:
+            cle = football.reconnaitre(f["name"]) or football.cle_libre(f["name"])
+            connus.setdefault(cle, {"id": f["id"], "nom": f["name"]})
+
+
 def titre_depot(nom_fichier: str, c: dict, tracklist: list[str]) -> str:
     """Titre du morceau d'après le nom du fichier : un titre de la tracklist cité dans le nom, sinon le titre
     de la campagne (single), sinon le nom du fichier sans extension."""
@@ -221,6 +234,7 @@ def nouveaux(api: Drive, etat: dict) -> list[dict]:
     out = []
     lieux = [("Lifestyle", None, etat["base"]["Lifestyle"])]
     lieux += [("Artistes", cle, d["id"]) for cle, d in (etat.get("artistes") or {}).items()]
+    lieux += [("Football", cle, d["id"]) for cle, d in (etat.get("joueurs") or {}).items()]
     for cid, d in (etat.get("campagnes") or {}).items():
         if not d.get("archive"):
             lieux += [(s, cid, fid) for s, fid in d["sous"].items()]
@@ -257,6 +271,21 @@ def importer(api: Drive, f: dict, campagnes: dict, etat: dict, reg: dict, ranger
             statut = "ARTISTE_DEPOSE"
         except Exception as e:  # noqa: BLE001
             return f"ECHEC:{type(e).__name__}"
+    elif f["sous"] == "Football":
+        # 28/12 : banque Football (par joueur), indépendante du lifestyle ; le son des vidéos n'est jamais utilisé
+        cle = f["campagne"]
+        try:
+            dest = Path(os.environ.get("RUNNER_TEMP", "/tmp")) / nom_fichier(f)
+            api.telecharger(f["id"], dest)
+            if ranger:
+                creer_banque("banque-football")
+                ranger(dest, "banque-football", cle)
+            etat.setdefault("banques_a_indexer", [])
+            if "banque-football" not in etat["banques_a_indexer"]:
+                etat["banques_a_indexer"].append("banque-football")
+            statut = "FOOTBALL_DEPOSE"
+        except Exception as e:  # noqa: BLE001
+            return f"ECHEC:{type(e).__name__}"
     elif f["sous"] == "Lifestyle":
         try:
             dest = Path(os.environ.get("RUNNER_TEMP", "/tmp")) / nom_fichier(f)
@@ -288,7 +317,7 @@ def creer_banque(tag: str) -> None:
     from .deposer import release_existe
     if not release_existe(tag):
         subprocess.run(["gh", "release", "create", tag, "--title", tag, "--notes",
-                        "Vidéos de l'artiste déposées par le propriétaire (Drive > Artistes)"], capture_output=True)
+                        "Vidéos déposées par le propriétaire (Drive)"], capture_output=True)
 
 
 def chemin_depot(cid: str, sous: str = "Audio") -> str | None:
