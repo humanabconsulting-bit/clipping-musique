@@ -726,7 +726,7 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
             if c["mode"] != "react":     # 28/12 : jamais une vidéo sans l'artiste (cas M0122)
                 from . import formats
                 fmt = formats.normaliser(params.get("format") or "") or "B1"
-                choix = formats.appliquer(fmt, choix, plans, segs, c["id"], log)
+                choix = formats.appliquer(fmt, choix, plans, segs, c["id"], log, ouvertures_prises=deja)
                 c["format_artistique"] = fmt
         chemins = [visuels.chemin_plan(x["plan"]) for x in choix]
         c["visuels_source"] = choix[0]["origine"] if choix else ""

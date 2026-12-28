@@ -47,7 +47,8 @@ def _plan_artiste(p: dict, a: float, b: float) -> dict:
     return {"nom": p["nom"], "plan": p, "depart": dep, "duree": round(d, 3), "origine": "artiste"}
 
 
-def appliquer(fmt: str, choix: list[dict], plans: list[dict], segs: list[tuple], graine: str, log=print) -> list[dict]:
+def appliquer(fmt: str, choix: list[dict], plans: list[dict], segs: list[tuple], graine: str, log=print,
+              ouvertures_prises: dict | None = None) -> list[dict]:
     """Place l'artiste selon le format (B1 / B2 ; les autres formats gardent le choix du moteur mais l'artiste
     doit y être). `choix` = un élément par segment (déjà choisi selon les paroles)."""
     fmt = normaliser(fmt) or "B1"
@@ -62,6 +63,10 @@ def appliquer(fmt: str, choix: list[dict], plans: list[dict], segs: list[tuple],
     libres_l = [p for p in autres if p["nom"] not in pris]
     out = list(choix)
     deja_a: set = set()
+    # règle du 20/12 : un fichier déjà utilisé en OUVERTURE d'une vidéo du même son ne rouvre jamais une vidéo
+    prises = set(ouvertures_prises or {})
+    if prises and len([p for p in libres_a if p["nom"] not in prises]) >= 1:
+        libres_a.sort(key=lambda p: p["nom"] in prises)
 
     def mettre_artiste(k, jusqu_a=None):
         """Plan d'artiste CONTINU (même fichier, sans coupe) du segment k jusqu'au temps `jusqu_a` ;

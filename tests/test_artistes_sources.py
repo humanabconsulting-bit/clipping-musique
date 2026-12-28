@@ -54,3 +54,14 @@ def test_b1_jamais_deux_artistes_colles():
     out = formats.appliquer("B1", choix, plans, segs, "y", lambda *a: None)
     for k in range(1, len(out)):
         assert not (out[k]["origine"] == "artiste" == out[k - 1]["origine"] and not out[k].get("continu"))
+
+
+def test_ouverture_jamais_reprise():
+    from musique import formats
+    segs = [(i * 2.0, i * 2.0 + 2.0, 0.3) for i in range(10)]
+    plans = [{"nom": f"a{i}", "origine": "artiste", "duree": 20} for i in range(3)] + \
+            [{"nom": f"l{i}", "origine": "generale", "duree": 10} for i in range(20)]
+    choix = [{"nom": f"l{i}", "plan": plans[3 + i], "depart": 0, "duree": 2, "origine": "generale"} for i in range(10)]
+    for g in ("x", "y", "z"):
+        out = formats.appliquer("B2", choix, plans, segs, g, lambda *a: None, ouvertures_prises={"a0": [0], "a1": [0]})
+        assert out[0]["nom"] == "a2"
