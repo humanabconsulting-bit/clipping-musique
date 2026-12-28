@@ -381,3 +381,29 @@ def _placer(plans, coupes, graine, paroles, themes, recents, ouvertures_interdit
         choix.append({"nom": p["nom"], "plan": p, "depart": round(depart, 2), "duree": round(d, 3),
                       "origine": p["origine"]})
     return choix
+
+
+def plans_entrees_artiste(cle: str, graine: str = "", max_fichiers: int = 8, log=print) -> list[dict]:
+    """28/12 (cas M0122) : vidéos personnelles de l'artiste déposées dans `entrees` (ex. « mous-k_img_9840.mov »)
+    alors que banque-<clé> est vide. Utilisées comme images de l'artiste (priorité 4 : banque personnelle), sans
+    rien copier ni déplacer. Au plus `max_fichiers` par montage (choisis selon la graine, plus de variété)."""
+    import hashlib
+    from .commun import est_de_artiste
+    from . import entrees
+    try:
+        noms = [n for n in bq.fichiers_release("entrees") if est_de_artiste(n, cle)
+                and Path(n).suffix.lower() in (".mp4", ".mov", ".m4v", ".mkv", ".webm")]
+    except Exception as e:  # noqa: BLE001
+        log(f"   vidéos de l'artiste dans entrees : lecture impossible ({e})")
+        return []
+    noms.sort(key=lambda n: hashlib.sha1(f"{graine}|{n}".encode()).hexdigest())
+    out = []
+    for n in noms[:max_fichiers]:
+        try:
+            f = entrees.recuperer(n)
+            out.append(dict(bq.analyser(f), nom=n, chemin=str(f), origine="artiste", source_entrees=True))
+        except Exception as e:  # noqa: BLE001
+            log(f"   {n} : ignorée ({e})")
+    if out:
+        log(f"   images de l'artiste : {len(out)} vidéo(s) personnelle(s) prise(s) dans entrees")
+    return out

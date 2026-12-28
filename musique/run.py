@@ -341,6 +341,9 @@ def _visuels_pour(c: dict, params: dict, cfg: dict, fiche: dict, log) -> list[di
         titre = c.get("titre_son") or ""
         plans = visuels.plans_banque(fiche["cle"], sources, tags, invites, titre) or \
             visuels.plans_banque(fiche["cle"], sources, invites=invites, titre=titre)
+        if "artiste" in sources and c["mode"] != "react" and not any(p.get("origine") == "artiste" for p in plans):
+            # 28/12 (cas M0122) : banque de l'artiste vide → ses vidéos personnelles rangées dans entrees
+            plans = plans + visuels.plans_entrees_artiste(fiche["cle"], f"{c.get('debut', '')}|{c['id']}", log=log)
         from . import univers   # 28/12 : une seule série par vidéo, jamais celle d'une autre variante du morceau
         plans = univers.filtrer(plans, fiche["cle"], titre, graine=f"{c.get('debut', '')}|{c.get('compte_cible', '')}|{params.get('graine', '')}", log=log)
         if not plans:
