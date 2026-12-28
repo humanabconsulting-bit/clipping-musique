@@ -104,7 +104,10 @@ def principal(chemin_lu: str, chemin_campagnes: str, dossier: str) -> int:
     vues = etat.setdefault("premiere_vue_github", {})
     for c in lu.get("campagnes", []):
         vues.setdefault(c["id"], maintenant.isoformat())
-    etat["alerte"] = alerte(diag, etat)
+    ancienne, nouvelle = etat.get("alerte") or {}, alerte(diag, etat)
+    if nouvelle:  # même alerte que le passage d'avant : même date « depuis » → une seule notification
+        nouvelle["depuis"] = ancienne.get("depuis") if ancienne.get("cle") == nouvelle["cle"] else maintenant.isoformat()
+    etat["alerte"] = nouvelle
     etat["dernier"] = {"le": maintenant.isoformat(), "diagnostic": diag, "duree_s": lu.get("duree_s")}
     releve = {"le": maintenant.isoformat(), "diagnostic": diag, "code": lu.get("code"), "duree_s": lu.get("duree_s"),
               "sonde": lu.get("sonde"), "nb_campagnes": len(lu.get("campagnes", [])),
