@@ -287,3 +287,14 @@ class SansFichier(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_identifiant_demande_unique_par_variante():
+    from musique import agence
+    j = {"campagne": "c1", "titre": "DAY-DATE", "compte": "@a", "deja": 0, "nb": 1, "options": "--tags nuit,ville"}
+    a = agence.identifiant_demande(j)
+    assert a == agence.identifiant_demande(dict(j))                       # demande identique : même identifiant
+    assert a != agence.identifiant_demande(dict(j, deja=1))               # autre variante
+    assert a != agence.identifiant_demande(dict(j, compte="@b"))          # autre compte
+    assert a != agence.identifiant_demande(dict(j, version=2))            # nouvelle version
+    assert agence.identifiant_demande(dict(j, nb=3)).startswith("v1-3-")

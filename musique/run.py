@@ -658,6 +658,9 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
         texte.ENERGIE = energie_voix(audio_p)
     c["compte_cible"] = params.get("compte", "") or c.get("compte_cible", "")
     c["identite"] = ident.get("profil", "calligraphie_rose")
+    for k in ("demande", "variante"):      # 28/12 : traçabilité des variantes (identifiant unique de la demande)
+        if params.get(k):
+            c[k] = params[k]
     if params.get("essai") or params.get("identite"):
         c["essai"] = True          # démonstration : visible dans la salle, jamais planifiée ni publiée
     montage.TEXTE_FACTEUR = 2 if int(cfg.get("texte_superechantillonnage", 2) or 1) >= 2 else 1
@@ -943,6 +946,8 @@ def main() -> int:
     p.add_argument("--joueur", default="", help="footballeur imposé (nom ou surnom) ; sinon choisi seul")
     p.add_argument("--refaire", default="", help="code d'une vidéo : mêmes images, paroles corrigées (bibliothèque)")
     p.add_argument("--essai", action="store_true", help="vidéo de démonstration : jamais publiée")
+    p.add_argument("--demande", default="", help="identifiant unique de la demande (variante, concept, version)")
+    p.add_argument("--variante", default="", help="numéro de variante (lancement à la main de variantes différentes)")
     p.add_argument("--demo", action="store_true")
     # options supplémentaires du workflow (champ « options »), ex. --paroles jefe.lrc --debut 1:12 --fin 1:40
     import shlex

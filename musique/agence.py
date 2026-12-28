@@ -759,6 +759,18 @@ def duree_cible() -> str:
     return f"{production.DUREE_MIN}-{production.DUREE_MAX}"
 
 
+def identifiant_demande(j: dict) -> str:
+    """28/12 : identifiant UNIQUE d'une demande de montage (campagne, morceau, compte, numéro de variante, concept,
+    version). Deux demandes strictement identiques sont bloquées par le contrôle des doublons ; des variantes
+    différentes d'un même morceau ne le sont jamais."""
+    import hashlib
+    deja, nb = int(j.get("deja") or 0), int(j.get("nb") or 1)
+    variantes = f"v{deja + 1}" + (f"-{deja + nb}" if nb > 1 else "")
+    champs = [j.get("campagne", ""), norm(j.get("titre", "")), j.get("compte", ""), variantes,
+              j.get("concept", "") or (j.get("options") or "").strip(), str(j.get("version", 1))]
+    return f"{variantes}-" + hashlib.sha1("|".join(map(str, champs)).encode()).hexdigest()[:10]
+
+
 def options_variantes(deja: int, contraintes: list[str]) -> str:
     """Montage différent à chaque lancement : on fait tourner les ambiances lifestyle (le passage est choisi par
     le programme : imposé > campagne > TikTok > meilleur > refrain ; la 1re image est toujours différente)."""
@@ -1222,6 +1234,7 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
     if actif and vrai(a["production_auto"]) and not vrai(a["pause"]) and lancer_montage:
         for j in jobs:
             try:
+                j["options"] = (j.get("options") or "") + f" --demande {identifiant_demande(j)}"
                 rid = lancer_montage(j)
                 noter_lancement(en_cours, j, maintenant_utc, rid if isinstance(rid, int) else None)
             except Exception as e:  # noqa: BLE001 — un montage raté n'empêche pas les autres
