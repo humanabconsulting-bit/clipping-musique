@@ -723,6 +723,7 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
         chemins = [visuels.chemin_plan(x["plan"]) for x in choix]
         c["visuels_source"] = choix[0]["origine"] if choix else ""
         c["plans"] = [{"nom": x["nom"], "depart": x["depart"], "duree": x["duree"], "origine": x["origine"],
+                       "debut_source": round(float((x.get("plan") or {}).get("debut") or 0) + float(x["depart"] or 0), 3),
                        **{k: x[k] for k in ("joueur", "action", "passage", "masques", "filtre", "action_complete") if x.get(k)}} for x in choix]
         credits = sorted({x["plan"].get("credit") for x in choix if x["plan"].get("credit")})
         if credits:

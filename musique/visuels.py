@@ -143,6 +143,18 @@ def plans_banque(cle_artiste: str, sources: list[str], tags: list[str] | None = 
         if t == "reacts" and "reacts" not in sources:
             continue
         for nom, f in fichiers.items():
+            parent = f.get("source") or nom
+            if titre and t == "artiste" and (ann.get(parent) or {}).get("passages"):
+                # 28/12 : fichier annoté passage par passage dans Clipping Studio → ses SEULS passages permis
+                if nom != parent:
+                    continue
+                prof = asrc.profil_fichier(nom, cle, clips, morceaux, ann)
+                for a, b in asrc.passages_permis(prof, permis):
+                    if b - a >= 1.5:
+                        plans.append(dict(f, nom=f"{nom}#{a:.2f}-{b:.2f}", source=nom, debut=round(a, 2),
+                                          fin=round(b, 2), duree=round(b - a, 2), decoupee=False, banque=banque,
+                                          origine=t, annote=True))
+                continue
             if f.get("duree", 0) < 1.5 or f.get("decoupee"):  # vidéo longue : on prend ses plans, pas le tout
                 continue
             if f.get("doublon_de"):

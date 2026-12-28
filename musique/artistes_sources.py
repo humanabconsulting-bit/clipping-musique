@@ -73,7 +73,8 @@ def profil_fichier(nom: str, cle: str, clips: list[dict], morceaux: dict, annota
     a = annotations.get(nom)
     if a:
         return {"artistes": {slug(x) for x in a.get("artistes", [])}, "titre": slug(a.get("titre", "")),
-                "origine": "annotation", "passages_ok": a.get("passages_ok") or []}
+                "origine": "annotation", "passages_ok": a.get("passages_ok") or [],
+                "passages": a.get("passages") or []}
     for c in clips or []:
         if c.get("mode") == "base" and str(c.get("source") or "").endswith(nom):
             t = titre_du_son(c.get("titre_son", ""))
@@ -86,8 +87,24 @@ def profil_fichier(nom: str, cle: str, clips: list[dict], morceaux: dict, annota
     return {"artistes": set(), "titre": "", "origine": "inconnu"}
 
 
+def passages_permis(profil: dict, permis: set) -> list[tuple[float, float]]:
+    """28/12 — annotations faites dans Clipping Studio, passage par passage (« Lecrime seul », « Gims seul »,
+    « les deux », « aucun artiste », « à exclure ») : seuls les passages dont TOUS les artistes sont permis pour ce
+    morceau (ou sans artiste) et non exclus sont utilisables."""
+    out = []
+    for x in profil.get("passages") or []:
+        if x.get("exclure") or x.get("contenu") == "exclure":
+            continue
+        if {slug(a) for a in x.get("artistes") or []} <= permis:
+            out.append((float(x["debut"]), float(x["fin"])))
+    out += [(float(a), float(b)) for a, b in profil.get("passages_ok") or []]
+    return sorted(out)
+
+
 def exclu(profil: dict, permis: set) -> str:
     """Raison d'exclusion ("" = autorisé)."""
+    if profil.get("passages"):        # annoté passage par passage : utilisable seulement dans ses passages permis
+        return "" if passages_permis(profil, permis) else "aucun passage autorisé pour ce morceau (annotations)"
     etrangers = profil["artistes"] - permis
     if etrangers and not profil.get("passages_ok"):
         return "montre " + ", ".join(sorted(etrangers)) + (f" (source « {profil['titre']} »)" if profil.get("titre") else "")
@@ -108,7 +125,18 @@ def controle(c: dict) -> list[str]:
     for nom in dict.fromkeys(p.get("nom", "").split("#")[0] for p in c.get("plans") or []):
         if not nom or not nom.startswith(slug(c.get("artiste")) + "_") and nom not in ann:
             continue   # lifestyle / football : pas d'artiste
-        r = exclu(profil_fichier(nom, c.get("artiste", ""), clips, morceaux, ann), permis)
+        prof = profil_fichier(nom, c.get("artiste", ""), clips, morceaux, ann)
+        r = exclu(prof, permis)
         if r:
             out.append(f"artiste étranger au morceau : {nom} {r}")
+        elif prof.get("passages"):       # chaque plan doit tomber DANS un passage permis
+            ok = passages_permis(prof, permis)
+            for p in c.get("plans") or []:
+                if p.get("nom", "").split("#")[0] != nom:
+                    continue
+                a = float(p.get("debut_source", p.get("depart") or 0))
+                b = a + float(p.get("duree") or 0)
+                if not any(x - 0.05 <= a and b <= y + 0.05 for x, y in ok):
+                    out.append(f"artiste étranger au morceau : {nom} {a:.1f}–{b:.1f} s hors des passages autorisés")
+                    break
     return out
