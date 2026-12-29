@@ -26,3 +26,11 @@ def test_protegees_et_manuel():
     assert m({"code": "M0183", "essai": True, "traite_le": "2026-11-01"}) == ""
     assert m({"code": "M0900"}, {}, {"archiver": {"M0900": "obsolète"}}) == "obsolète"
     assert m({"code": "M0900"}, {"statut": "rejete"}, {"garder": ["M0900"]}) == ""
+
+
+def test_stockage():
+    Go = 1073741824
+    assert a.etat_stockage(527788988, Go)[0] == "ok"
+    assert a.etat_stockage(int(Go * 0.75), Go)[0] == "attention"
+    assert a.etat_stockage(1040 * 10**6, Go)[0] == "alerte"
+    assert a.etat_stockage(10, 0)[0] == "alerte"                     # quota illisible : on n'envoie rien

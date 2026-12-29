@@ -13,6 +13,8 @@ Base de données de la page :
      puis Artifact publish asset:true file_paths=<D>/apercus/*   et noter les ids dans data/assets_artifact.json
      (python3 outils/sync_artifact.py assets <D> <résultat collé dans <D>/assets.txt>)
   4. python3 outils/sync_artifact.py ecritures <D>               → <D>/ecritures.json (pour ArtifactData batch, par 50)
+  0. list_assets (limit 1) → usage.bytes / usage.max_bytes
+     python3 outils/sync_artifact.py stockage <D> <octets> <max>  → avertit à 70 %, bloque les envois à 85 % (code 2)
 Variable DONNEES : chemin du dépôt de données (défaut ../clipping-musique-donnees).
 """
 from __future__ import annotations
@@ -296,3 +298,8 @@ if __name__ == "__main__":
         assets_json(dossier, Path(sys.argv[3]))
     elif action == "a-ecrire":
         a_ecrire(dossier, int(sys.argv[3]))
+    elif action == "stockage":
+        from musique.archivage import etat_stockage
+        niveau, texte = etat_stockage(int(sys.argv[3]), int(sys.argv[4]))
+        print(("🔴 " if niveau == "alerte" else "🟠 " if niveau == "attention" else "") + texte)
+        sys.exit(2 if niveau == "alerte" else 0)

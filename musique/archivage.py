@@ -52,3 +52,21 @@ def motif(c: dict, dec: dict, cfg: dict, manuel: dict, maintenant: datetime | No
         if faite and (maintenant or datetime.now(timezone.utc)) - faite > DELAI_ESSAI:
             return "démonstration terminée"
     return ""
+
+
+# Espace de la salle (quota de la page : 1 Go). Avertir avant saturation, jamais rien effacer seul.
+SEUIL_ATTENTION = 0.70
+SEUIL_ALERTE = 0.85
+
+
+def etat_stockage(octets: int, maximum: int) -> tuple[str, str]:
+    """Niveau ("ok" | "attention" | "alerte") et message court pour l'espace utilisé par la salle."""
+    if not maximum or maximum <= 0:
+        return "alerte", "Espace de la salle illisible : rien n'est envoyé tant qu'il n'est pas relu."
+    part = octets / maximum
+    texte = f"Salle : {octets / 1e6:.0f} Mo sur {maximum / 1e6:.0f} Mo ({part:.0%})"
+    if part >= SEUIL_ALERTE:
+        return "alerte", texte + " — presque pleine : archiver les vidéos publiées avant tout nouvel envoi."
+    if part >= SEUIL_ATTENTION:
+        return "attention", texte + " — à surveiller : les vidéos archivées peuvent être retirées."
+    return "ok", texte + "."
