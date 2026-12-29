@@ -276,8 +276,12 @@ def consolider(dossier: Path, ecrire: bool = False, fetch: bool = True) -> dict:
         if ch:
             rapport["campagnes_changees"].append({"titre": x.get("titre"), **ch})
     if ecrire:
-        git(dossier, "checkout", "-q", "origin/main", "--", *FICHIERS)
+        presents = [f for f in FICHIERS if base.get(f) is not None]
+        if presents:
+            git(dossier, "checkout", "-q", "origin/main", "--", *presents)
         for f, v in res.items():
+            if v is None or (base.get(f) is None and not br.get(f)):
+                continue   # fichier absent de main et des branches : rien à créer
             (dossier / f).write_text(json.dumps(v, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         if branches:
             from datetime import datetime, timezone
