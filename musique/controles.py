@@ -43,8 +43,22 @@ def nudite(video: Path, log=print) -> dict:
         return {"nudite": False, "nudite_doute": True, "nudite_images": 0, "nudite_secondes": []}
 
 
-def publiable(c: dict, fiche: dict, decision: dict) -> list[str]:
-    """Raisons qui empêchent la publication (vide = publiable)."""
+def typo(compte: str, decision: dict, fichier=None) -> str:
+    """Diagnostic typographique d'une vidéo à partir de la preuve de rendu attachée
+    (`decision['preuve_typo']`) et du master. Réutilise musique.controle_typo. Lecture seule."""
+    from . import controle_typo
+    return controle_typo.diagnostic(compte, decision.get("preuve_typo"), fichier)
+
+
+# Diagnostics qui empêchent clairement de publier (mauvais compte ou rendu non conforme).
+_TYPO_BLOQUANTS = {"A_REFAIRE", "COMPTE_A_VERIFIER"}
+
+
+def publiable(c: dict, fiche: dict, decision: dict, typo_diag: str | None = None) -> list[str]:
+    """Raisons qui empêchent la publication (vide = publiable).
+    `typo_diag` : diagnostic typographique précalculé (voir typo()) ; il n'est pris en compte
+    que lorsque l'appelant l'a activé (réglage `controle_typo.bloquant`), pour ne pas bloquer
+    tout le stock tant que les preuves de rendu ne sont pas produites."""
     pb = []
     if fiche.get("accord") is not True:
         pb.append(f"pas d'accord de l'artiste {fiche.get('nom', '?')} (accord ≠ true dans les réglages)")
@@ -58,6 +72,8 @@ def publiable(c: dict, fiche: dict, decision: dict) -> list[str]:
         pb.append("passage muet")
     if c.get("visuels_autorises") is False:
         pb.append("visuels non autorisés")
+    if typo_diag in _TYPO_BLOQUANTS:
+        pb.append(f"typographie non conforme ({typo_diag})")
     return pb
 
 

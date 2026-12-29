@@ -35,3 +35,57 @@ def diagnostic(compte, preuve, fichier):
     if preuve.get("test_reference") is not True or preuve.get("rendu_verifie") is not True:
         return "A_VERIFIER"
     return "CONTROLES_OK"
+
+
+# ------------------------------------------------------------------ catégories propriétaire + preuve de rendu
+# Les 8 catégories demandées par le propriétaire, déduites du diagnostic + du statut de la vidéo.
+CATEGORIES = {
+    "CONTROLES_OK": "TYPO_CONFORME",
+    "A_VERIFIER": "TYPO_A_VERIFIER",
+    "A_REFAIRE": "TYPO_A_REFAIRE",
+    "MASTER_A_VERIFIER": "MASTER_INDISPONIBLE",
+    "COMPTE_A_VERIFIER": "TYPO_A_VERIFIER",
+}
+
+# Clés de preuve attendues par compte (contrat à remplir par le moteur de rendu, jamais par défaut).
+CHAMPS_COMMUNS = ("reference", "largeur", "hauteur", "x", "facteur", "bord",
+                  "largeur_texte", "test_reference", "rendu_verifie", "sha256")
+CHAMPS_PAR_REF = {"M0176": ("police", "couleur", "halo", "mots"),
+                  "A6": ("couleur", "halos", "animation")}
+
+
+def preuve_depuis_reglage(reglage_neon, fichier, largeur_texte, *, test_reference, rendu_verifie):
+    """Construit la preuve de contrôle à partir du réglage néon RÉELLEMENT exécuté et du master.
+    À appeler par le moteur de rendu après export ; ne jamais inventer les indicateurs.
+    `reglage_neon` = le dict de la variante utilisée (ex. neon.VARIANTES['A6'] ou le réglage calligraphie).
+    Renvoie None si le master est illisible (le contrôle le classera MASTER_INDISPONIBLE)."""
+    from hashlib import sha256 as _s
+    from pathlib import Path as _P
+    try:
+        h = _s()
+        with _P(fichier).open("rb") as f:
+            for bloc in iter(lambda: f.read(1024 * 1024), b""):
+                h.update(bloc)
+        empreinte = h.hexdigest()
+    except OSError:
+        return None
+    r = reglage_neon or {}
+    ref = str(r.get("reference") or "")
+    preuve = dict(reference=ref, largeur=1080, hauteur=1920,
+                  x=540 if r.get("centre") else r.get("x", 540),
+                  facteur=2, bord=r.get("lettre_bord", r.get("bord", 1.6)),
+                  largeur_texte=largeur_texte, sha256=empreinte,
+                  test_reference=bool(test_reference), rendu_verifie=bool(rendu_verifie))
+    if ref == "M0176":
+        preuve.update(police=r.get("police"), couleur=r.get("couleur"),
+                      halo=r.get("halo"), mots=r.get("mots", 1))
+    else:
+        preuve.update(couleur=r.get("coeur") or r.get("couleur"),
+                      halos=r.get("halos", 2), animation=r.get("animation", [107, 100, 80]))
+    return preuve
+
+
+def categorie(compte, preuve, fichier):
+    """Diagnostic → l'une des catégories propriétaire (hors EXCLUE_*/REFERENCE_PROTEGEE,
+    décidées par le statut de la vidéo dans audit_typo)."""
+    return CATEGORIES.get(diagnostic(compte, preuve, fichier), "TYPO_A_VERIFIER")

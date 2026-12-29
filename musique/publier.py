@@ -154,7 +154,10 @@ def programmer(cfg: dict, clips: dict, decisions: dict, maintenant_utc: datetime
             print(f"• {c.get('code')} : campagne en pause, vidéo refusée ou suspendue ({suspendue(d) or '-'}), pas envoyée")
             continue
         fiche = artiste(cfg, c["artiste"])
-        pb = controles.publiable(c, fiche, d)  # revérifié juste avant (accord retiré entre-temps ?)
+        # Contrôle typo : bloquant seulement si le réglage l'active (sinon simple observation).
+        # Le diagnostic est celui écrit par le moteur de rendu (`typo_diag`) ; absent = pas de blocage.
+        td = d.get("typo_diag") if (cfg.get("controle_typo") or {}).get("bloquant") else None
+        pb = controles.publiable(c, fiche, d, typo_diag=td)  # revérifié juste avant (accord retiré entre-temps ?)
         if fiche.get("contenu_de_marque") and d.get("approuve_par") == "exception":
             pb.append("contenu de marque : la mention ne peut pas être cochée automatiquement")
         if pb:
