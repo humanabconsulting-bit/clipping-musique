@@ -29,6 +29,7 @@ FICHIERS = ("data/journal_2424.json", "data/assets_artifact.json", "data/decisio
             "data/agence.json", "data/publications_2424.json", "data/bibliotheque_2424.json")
 # Décision du propriétaire (salle de projection) : ces champs vont ensemble et suivent `maj_page` (29/12)
 GROUPE_PAGE = ("statut", "raison_tags", "raison_texte", "maj_page")
+SUIVI = "data/consolidation.json"    # branches déjà consolidées (commit) + journal compact
 FIGES = ("publie", "manuel", "remplace")        # une vidéo publiée / postée à la main / remplacée ne change plus
 CHAMPS_SITE = ("titre", "artiste_ou_streamer", "type", "remuneration", "budget_total", "budget_restant",
                "pourcentage_utilise", "date_fin", "brief", "brief_complet", "mise_en_ligne", "seuil_par_video",
@@ -39,7 +40,7 @@ TITRE_SUSPECT = re.compile(r"^(en attente|en cours|termin|rejoint|refus|valid)",
 
 
 def git(dossier: Path, *args: str) -> str:
-    return subprocess.check_output(["git", "-C", str(dossier), *args], text=True)
+    return subprocess.check_output(["git", "-C", str(dossier), *args], text=True, stderr=subprocess.DEVNULL)
 
 
 def lire(dossier: Path, ref: str, f: str):
@@ -136,7 +137,10 @@ def decisions(base: dict, autres: list[dict], rapport: dict) -> dict:
                 if m.get("statut") in FIGES or m.get("opposition"):
                     conflits.append(f"decisions[{k}] décision de la salle ignorée : vidéo {m.get('statut') or 'opposée'}")
                 elif m.get("statut") == "rejete" and nouveau in ("approuve", "publie"):
-                    sensibles.append(f"{k} : refusée sur main, approuvée plus tard dans la salle — non appliqué")
+                    # chronologie incertaine (refus d'une autre source vs validation de la salle) : seule CETTE
+                    # vidéo est mise en attente de vérification, le reste continue
+                    m["verification_requise"] = f"refusée sur main, approuvée dans la salle le {v.get('maj_page')}"
+                    sensibles.append(f"{k} : refus / validation contradictoires — vidéo en attente de vérification")
                 elif m.get("statut") != nouveau or any(m.get(x) != v.get(x) for x in GROUPE_PAGE):
                     for x in GROUPE_PAGE:
                         if x in v:
@@ -230,9 +234,14 @@ def publications(base: dict, autres: list[dict]) -> dict:
 def consolider(dossier: Path, ecrire: bool = False, fetch: bool = True) -> dict:
     if fetch:
         git(dossier, "fetch", "-q", "--prune", "origin")
-    branches = [b.strip() for b in git(dossier, "branch", "-r").splitlines()
-                if b.strip().startswith("origin/claude/")]
-    rapport = {"branches": {}, "autres_fichiers": [], "conflits": [], "sensibles": [], "repris": []}
+    toutes = [b.strip() for b in git(dossier, "branch", "-r").splitlines()
+              if b.strip().startswith("origin/claude/")]
+    # 29/12 : une branche déjà consolidée (même commit) n'est pas relue — le résultat est déjà dans main
+    suivi = lire(dossier, "origin/main", SUIVI) or {"branches_traitees": {}, "journal": []}
+    shas = {b: git(dossier, "rev-parse", b).strip() for b in toutes}
+    branches = [b for b in toutes if suivi["branches_traitees"].get(b) != shas[b]]
+    rapport = {"branches": {}, "autres_fichiers": [], "conflits": [], "sensibles": [], "repris": [],
+               "deja_traitees": len(toutes) - len(branches)}
     for b in branches:
         mb = git(dossier, "merge-base", "origin/main", b).strip()
         changes = git(dossier, "diff", "--name-only", mb, b).split()
@@ -266,13 +275,17 @@ def consolider(dossier: Path, ecrire: bool = False, fetch: bool = True) -> dict:
               if a.get(k) != x.get(k)}
         if ch:
             rapport["campagnes_changees"].append({"titre": x.get("titre"), **ch})
-    if ecrire and rapport["sensibles"]:
-        raise SystemExit("Consolidation arrêtée : décision sensible à vérifier par le propriétaire\n" +
-                         "\n".join(rapport["sensibles"]))
     if ecrire:
         git(dossier, "checkout", "-q", "origin/main", "--", *FICHIERS)
         for f, v in res.items():
             (dossier / f).write_text(json.dumps(v, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        if branches:
+            from datetime import datetime, timezone
+            suivi["branches_traitees"].update({b: shas[b] for b in branches})
+            suivi["journal"] = (suivi.get("journal") or [])[-49:] + [{
+                "le": datetime.now(timezone.utc).isoformat(timespec="seconds"), "branches": len(branches),
+                "repris": len(rapport["repris"]), "suspendues": len(rapport["sensibles"])}]
+            (dossier / SUIVI).write_text(json.dumps(suivi, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return rapport
 
 

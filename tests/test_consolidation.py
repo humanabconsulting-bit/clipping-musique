@@ -28,7 +28,15 @@ def test_ancienne_validation_ne_change_rien():
 def test_refus_jamais_reactive():
     res, r = fusion({"M1": {"statut": "rejete", "maj_page": "2026-12-28T00:00Z"}},
                     {"M1": {"statut": "approuve", "maj_page": "2026-12-29T00:00Z"}})
-    assert res["M1"]["statut"] == "rejete" and r["sensibles"]
+    assert res["M1"]["statut"] == "rejete" and r["sensibles"] and res["M1"]["verification_requise"]
+    from musique.publier import suspendue
+    assert suspendue(res["M1"]) == "décision à vérifier"
+
+
+def test_modification_suspend_la_version():
+    from musique.publier import suspendue
+    assert suspendue({"statut": "approuve", "a_refaire": {"fait": False}}) == "modification demandée"
+    assert suspendue({"statut": "approuve", "a_refaire": {"fait": True}}) == ""
 
 
 def test_publiee_et_opposition_figees():
