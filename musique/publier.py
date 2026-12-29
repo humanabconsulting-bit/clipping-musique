@@ -34,7 +34,7 @@ ALERTE_MARQUE = ("⚠ {code} : {artiste} est en « contenu de marque » : l'API 
 def suspendue(d: dict) -> str:
     """29/12 : une demande de modification en cours (a_refaire non faite) ou une décision à vérifier après
     consolidation suspend la publication de CETTE version (raison, ou "" si publiable)."""
-    if isinstance(d.get("a_refaire"), dict) and not d["a_refaire"].get("fait"):
+    if isinstance(d.get("a_refaire"), dict) and not d["a_refaire"].get("fait") and not d["a_refaire"].get("abandonne_le"):
         return "modification demandée"
     if d.get("verification_requise"):
         return "décision à vérifier"
@@ -295,12 +295,15 @@ def maintenant_code(code: str) -> None:
           + (" — en notification : à finir dans l'appli TikTok" if notif else ""))
 
 
-def annuler_codes(codes: str, raison: str = "") -> None:
+def annuler_codes(codes: str, raison: str = "", clips_l: list | None = None, decisions: dict | None = None) -> None:
     """Annule des vidéos déjà programmées (« M0047,M0049 ») : post Buffer supprimé, fichier retiré du dépôt
-    public, vidéo sortie du planning (statut « rejete »)."""
+    public, vidéo sortie du planning (statut « rejete », ou « remplace » gardé).
+    29/12 : avec `decisions` (passage de publication), modifie ces décisions EN MÉMOIRE sans écrire le fichier —
+    avant, le passage réécrivait ensuite sa copie et effaçait l'annulation (post supprimé mais créneau gardé)."""
     cfg = reglages()
-    clips_l = lire(CLIPS, [])
-    decisions = lire(DECISIONS, {})
+    en_memoire = decisions is not None
+    clips_l = clips_l if clips_l is not None else lire(CLIPS, [])
+    decisions = decisions if en_memoire else lire(DECISIONS, {})
     cles = {ch.get("buffer_id"): ch.get("buffer_cle", "BUFFER_API_KEY_MUSIQUE") for ch in cfg.get("chaines", [])}
     for code in [x.strip().upper() for x in codes.split(",") if x.strip()]:
         c = next((x for x in clips_l if x.get("code") == code), None)
@@ -325,9 +328,12 @@ def annuler_codes(codes: str, raison: str = "") -> None:
                 print(f"✘ {code} : dépôt public ({e})")
         for k in ("buffer", "prevu_le", "publie_le", "chaine", "son"):
             d.pop(k, None)
-        d.update(statut="rejete", raison=raison or "annulée", maj=maintenant())
+        if d.get("statut") != "remplace":
+            d.update(statut="rejete", raison=raison or "annulée")
+        d["maj"] = maintenant()
         print(f"✔ {code} : sortie du planning")
-    ecrire(DECISIONS, decisions)
+    if not en_memoire:
+        ecrire(DECISIONS, decisions)
 
 
 def annuler_fins_de_campagne(cfg: dict, clips_l: list[dict], decisions: dict, campagnes: dict,
@@ -406,7 +412,7 @@ def main(planning_seul: bool = False) -> None:
     deja = set(etat.get("commandes_appliquees", []))
     for code in agence.appliquer_commandes(agence.charger_commandes(), clips_l, decisions, deja):
         try:
-            annuler_codes(code, "annulée depuis le centre de contrôle")
+            annuler_codes(code, "annulée depuis le centre de contrôle", clips_l, decisions)
         except Exception as e:  # noqa: BLE001 — une annulation ratée est signalée, les autres continuent
             print(f"✘ annulation {code} : {e}")
     etat["commandes_appliquees"] = sorted(deja)[-2000:]

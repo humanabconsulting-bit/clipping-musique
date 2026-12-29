@@ -114,6 +114,9 @@ def pauses(commandes: list) -> dict:
     return {"generale": g, "campagnes": camp, "comptes": comptes}
 
 
+FIGES = ("publie", "manuel", "remplace")   # jamais réactivés ni republiés
+
+
 def appliquer_commandes(commandes: list, clips: list[dict], decisions: dict, deja: set) -> list[str]:
     """Refus, approbation et annulation demandés depuis le centre de contrôle → décisions. Chaque commande n'est
     appliquée qu'une fois (`deja` = identifiants déjà appliqués). Retourne les codes des vidéos dont un post
@@ -121,13 +124,16 @@ def appliquer_commandes(commandes: list, clips: list[dict], decisions: dict, dej
     par_code = {c["code"]: c for c in clips}
     a_annuler = []
     for cmd in commandes:
-        if cmd.get("id") in deja or cmd.get("action") not in ("refuser", "approuver", "annuler_publication", "refaire", "reporter"):
+        if cmd.get("id") in deja or cmd.get("action") not in ("refuser", "approuver", "annuler_publication", "refaire", "reporter",
+                                                              "remplacer"):
             continue
         deja.add(cmd.get("id"))
         c = par_code.get(cmd.get("cible", ""))
         if not c:
             continue
         d = decisions.setdefault(c["id"], {})
+        if cmd["action"] in ("refuser", "refaire") and d.get("statut") in FIGES:
+            continue
         if cmd["action"] == "refuser":
             d.update(statut="rejete", opposition=True, raison_texte=cmd.get("raison", "refusée depuis le centre de contrôle"),
                      maj=cmd.get("le"))
@@ -140,8 +146,29 @@ def appliquer_commandes(commandes: list, clips: list[dict], decisions: dict, dej
                      a_refaire={"consignes": cmd.get("raison", ""), "demande_le": cmd.get("le"), "fait": False})
             if d.get("buffer"):
                 a_annuler.append(c["code"])
-        elif cmd["action"] == "approuver" and d.get("statut") != "rejete":
-            d.update(statut="approuve", approuve_par="proprietaire", approuve_le=cmd.get("le"))
+        elif cmd["action"] == "approuver":
+            # 29/12 : la décision explicite la plus RÉCENTE fait foi. Une validation postérieure au refus le remplace ;
+            # une validation plus ancienne qu'un refus ne le remplace jamais. Statuts figés : jamais touchés.
+            if d.get("statut") in FIGES:
+                continue
+            if d.get("statut") == "rejete" and (cmd.get("le") or "") <= (d.get("maj") or d.get("maj_page") or "9"):
+                continue
+            d.update(statut="approuve", approuve_par="proprietaire", approuve_le=cmd.get("le"), maj=cmd.get("le"))
+            d.pop("opposition", None)
+            d.pop("verification_requise", None)       # ta décision récente lève le doute
+            if isinstance(d.get("a_refaire"), dict) and not d["a_refaire"].get("fait"):
+                d["a_refaire"]["abandonne_le"] = cmd.get("le")   # tu as validé cette version : plus de nouvelle version
+        elif cmd["action"] == "remplacer":
+            # Studio : la vidéo planifiée est remplacée par une autre vidéo validée, même compte, même créneau.
+            r = par_code.get(cmd.get("remplacant", ""))
+            dr = decisions.get(r["id"], {}) if r else {}
+            if not r or d.get("statut") in FIGES or dr.get("statut") != "approuve" or dr.get("prevu_le"):
+                continue
+            dr.update(horaire_propose=d.get("prevu_le") or d.get("horaire_propose"), chaine_prevue=d.get("chaine"),
+                      remplace=c["code"])
+            d.update(statut="remplace", remplacee_par=r["code"], opposition=True, maj=cmd.get("le"))
+            if d.get("buffer"):
+                a_annuler.append(c["code"])
         elif cmd["action"] == "reporter":
             if d.get("buffer"):
                 continue        # déjà programmée : jamais déplacée ici (annuler puis reprogrammer reste manuel)
@@ -170,7 +197,7 @@ def a_refaire(clips: list[dict], decisions: dict) -> list[dict]:
     deja = {x.get("refait_depuis") for x in [*clips, *decisions.values()] if isinstance(x, dict) and x.get("refait_depuis")}
     return [{"code": c["code"], "consignes": d["a_refaire"].get("consignes", "")} for c in clips
             if (d := decisions.get(c["id"]) or {}).get("a_refaire") and not d["a_refaire"].get("fait")
-            and c["code"] not in deja]
+            and not d["a_refaire"].get("abandonne_le") and c["code"] not in deja]
 
 
 def charger_commandes() -> list:
