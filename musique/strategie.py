@@ -12,6 +12,8 @@ Ne télécharge rien, ne lève jamais.
 """
 from __future__ import annotations
 
+from .commun import est_de_artiste
+
 import re
 import unicodedata
 from datetime import date
@@ -78,7 +80,7 @@ def titres_du_brief(brief: str) -> list[str]:
 def sons_artiste(sons: list[str], cle: str) -> list[str]:
     """Titres dont on a DÉJÀ le son (« sons » : <cle>_<titre>.mp3)."""
     return [Path(s).stem.split("_", 1)[1].replace("-", " ") for s in sons
-            if Path(s).stem.lower().startswith(cle + "_") and Path(s).suffix.lower() in EXT_AUDIO]
+            if est_de_artiste(Path(s).stem, cle) and Path(s).suffix.lower() in EXT_AUDIO]
 
 
 def morceaux(c: dict, cle: str, sons: list[str], *, tracklist=None, stats: dict | None = None,

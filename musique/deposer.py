@@ -49,7 +49,8 @@ def nom_propre(nom: str, artiste: str = "", dossier: str = "") -> str:
     base = base.replace("\0", "__")
     cle = (artiste or "").lower()
     if cle and dossier not in ("banque-reacts", "banque-generale") and not base.startswith(cle + "_"):
-        base = f"{cle}_{base}"
+        from .commun import est_de_artiste     # 28/12 : « mous-k_… » → « mousk_… » (jamais « mousk_mous-k_… »)
+        base = f"{cle}_{base.split('_', 1)[1]}" if est_de_artiste(base, cle) else f"{cle}_{base}"
     return f"{base or 'fichier'}{p.suffix.lower()}"
 
 

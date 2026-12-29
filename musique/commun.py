@@ -88,3 +88,13 @@ class Journal:
             "dernier_message": message,
             "progression": self.etat.get("progression", {}),
         })
+
+
+def est_de_artiste(nom: str, cle: str) -> bool:
+    """28/12 (cas M0122) : « mous-k_img.mov » appartient à l'artiste « mousk » (préfixe comparé sans tirets ni
+    accents, avant le premier « _ »)."""
+    import unicodedata
+    def sl(t):
+        return "".join(ch for ch in unicodedata.normalize("NFKD", (t or "").lower()) if ch.isalnum())
+    base = (nom or "").rsplit("/", 1)[-1]
+    return bool(cle) and "_" in base and sl(base.split("_", 1)[0]) == sl(cle)

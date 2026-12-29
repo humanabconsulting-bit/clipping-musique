@@ -11,6 +11,8 @@ Règles du propriétaire :
 """
 from __future__ import annotations
 
+from .commun import est_de_artiste
+
 import hashlib
 import re
 from pathlib import Path
@@ -18,6 +20,7 @@ from pathlib import Path
 PRET_PRODUCTION = "PRET_PRODUCTION"
 EN_ATTENTE_AUDIO_COMPLET = "EN_ATTENTE_AUDIO_COMPLET"
 EN_ATTENTE_VIDEO_ARTISTE = "EN_ATTENTE_VIDEO_ARTISTE"
+EN_ATTENTE_VISUEL_ARTISTE = "EN_ATTENTE_VISUEL_ARTISTE"   # 28/12 : aucune image utilisable de l'artiste
 EN_ATTENTE_AUDIO_ET_VIDEO = "EN_ATTENTE_AUDIO_ET_VIDEO"
 MATIERE_VIDEO_INSUFFISANTE = "MATIERE_VIDEO_INSUFFISANTE"
 PRODUCTION_PARTIELLE = "PRODUCTION_PARTIELLE"
@@ -55,7 +58,7 @@ def durees_connues(medias: dict) -> dict[str, float]:
 
 
 def _de_l_artiste(nom: str, cle: str) -> bool:
-    return nom.lower().startswith(cle.lower() + "_")
+    return est_de_artiste(nom, cle)
 
 
 def _du_titre(nom: str, cle: str, titre: str) -> bool:
@@ -107,14 +110,16 @@ def inventaire(cle: str, titre: str, *, assets: dict, medias: dict | None = None
     variantes = sources_images + lifestyle // LIFESTYLE_PAR_VARIANTE
     if not images_connues:
         variantes = max(variantes, demande)
-    images_ok = variantes >= 1
-    possibles = min(demande, variantes) if audio else 0
-    if not audio and not images_ok:
+    # 28/12 (cas M0122) : le lifestyle seul ne suffit JAMAIS — il faut au moins une image de l'artiste
+    artiste_ok = sources_images >= 1 or not images_connues
+    images_ok = variantes >= 1 and artiste_ok
+    possibles = min(demande, variantes) if audio and images_ok else 0
+    if not audio and not images_ok and variantes < 1:
         statut = EN_ATTENTE_AUDIO_ET_VIDEO
     elif not audio:
         statut = EN_ATTENTE_AUDIO_COMPLET
-    elif not images_ok:
-        statut = EN_ATTENTE_VIDEO_ARTISTE
+    elif not images_ok:     # 28/12 : lifestyle présent mais aucune image de l'artiste → statut dédié
+        statut = EN_ATTENTE_VISUEL_ARTISTE if variantes >= 1 else EN_ATTENTE_VIDEO_ARTISTE
     elif possibles < demande:
         statut = PRODUCTION_PARTIELLE
     else:
