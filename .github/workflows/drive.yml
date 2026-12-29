@@ -61,7 +61,8 @@ jobs:
           cd donnees
           git config user.name "clipping-musique-bot"
           git config user.email "clipping-musique-bot@users.noreply.github.com"
-          git add data/drive.json data/medias.json data/acquisitions.json data/demandes_paroles.json 2>/dev/null || true
+          # 29/12 : fichier par fichier — un seul fichier absent (demandes_paroles.json) faisait tout ignorer depuis le 28/12
+          for f in data/drive.json data/medias.json data/acquisitions.json data/demandes_paroles.json; do [ -f "$f" ] && git add "$f"; done; true
           git diff --cached --quiet && exit 0
           git commit -q -m "Dépôt Drive : nouveaux fichiers / dossiers"
           for i in 1 2 3 4; do git pull -q --rebase && git push -q && exit 0; sleep $((i * 5)); done
