@@ -129,6 +129,100 @@ def inventaire(repos: list[str], sources_externes: dict | None = None) -> dict:
     return {"depots": depots, "total_octets": total, "recuperable_octets": recuperable, "externe": ext}
 
 
+# ================================================================ P6 : gestion évolutive (SIMULATION)
+# Aucune de ces fonctions ne supprime : elles proposent un PLAN. La suppression physique attend le bilan
+# et l'accord du propriétaire. Rien de publié, soumis, référence ou source n'est jamais proposé au nettoyage.
+
+_PUBLIE = {"publie", "programme", "programmee"}
+_PROTEGE_SOUMIS = "soumise_le", "soumission_2424"
+
+
+def classer(clip: dict, decision: dict, publications: dict | None = None) -> str:
+    """Catégorie de conservation d'une vidéo, d'après son état réel (jamais sur la seule présence du fichier)."""
+    d = decision or {}
+    st = d.get("statut")
+    if st in _PUBLIE or d.get("publie_le"):
+        return "publiee"
+    if d.get("soumise_le") or (d.get("soumission_2424") not in (None, "A_SOUMETTRE")):
+        return "soumise"
+    if clip.get("reference") or clip.get("protegee"):
+        return "reference"
+    if clip.get("remplacee_par") or d.get("a_refaire", {}).get("fait") or clip.get("refait_depuis"):
+        return "remplacee"
+    if clip.get("essai") or clip.get("test"):
+        return "test"
+    if st in ("rejete", "refuse"):
+        return "refusee"
+    if st in ("planifie", "programme_le"):
+        return "planifiee"
+    if st in ("approuve", "valide"):
+        return "validee"
+    return "a_examiner"
+
+
+def plan_menage(clips: list[dict], decisions: dict, publications: dict | None = None,
+                *, jours_archivage: int = 7) -> dict:
+    """PLAN de ménage (simulation). Pour chaque vidéo : catégorie, action proposée, octets récupérables.
+    Actions : garder | archiver (vers disque externe) | nettoyer_apres_verification | permanent.
+    Protégées (publiee/soumise/reference/source) : jamais nettoyées. Aucune suppression ici."""
+    actions = {"publiee": "garder", "soumise": "garder", "reference": "permanent", "source": "permanent",
+               "a_examiner": "garder", "validee": "garder", "planifiee": "garder",
+               "refusee": "archiver", "remplacee": "archiver", "test": "nettoyer_apres_verification"}
+    lignes, totaux = [], defaultdict(lambda: {"n": 0, "octets": 0})
+    for c in clips:
+        if not isinstance(c, dict) or not c.get("code"):
+            continue
+        cat = classer(c, decisions.get(c.get("id"), {}), publications)
+        act = actions.get(cat, "garder")
+        octets = int((c.get("taille_mo") or 0) * 1e6)
+        lignes.append({"code": c["code"], "categorie": cat, "action": act,
+                       "conservation": CONSERVATION.get(cat, "à classer"), "octets": octets})
+        totaux[act]["n"] += 1
+        totaux[act]["octets"] += octets
+    recuperable = totaux["archiver"]["octets"] + totaux["nettoyer_apres_verification"]["octets"]
+    return {"lignes": lignes, "par_action": dict(totaux), "recuperable_octets": recuperable,
+            "note": "Simulation : aucune suppression. L'archivage copie vers le disque externe AVANT tout retrait, "
+                    "l'historique est conservé, et rien ne part sans vérification d'intégrité + accord."}
+
+
+def registre_historique(clips: list[dict], decisions: dict | None = None) -> list[dict]:
+    """Historique COMPLET et permanent de toutes les productions — conservé même quand le fichier est
+    archivé ailleurs ou retiré. Ne dépend pas de la présence du média (le propriétaire veut tout garder)."""
+    dec = decisions or {}
+    out = []
+    for c in clips:
+        if not isinstance(c, dict) or not c.get("code"):
+            continue
+        v = c.get("video") or {}
+        out.append({
+            "code": c["code"], "artiste": c.get("artiste"), "son": c.get("titre_son") or c.get("titre"),
+            "duree": c.get("duree"), "taille_mo": c.get("taille_mo"),
+            "empreinte": c.get("sha256") or c.get("empreinte"),
+            "tag": v.get("tag"), "nom": v.get("nom"),
+            "statut": (dec.get(c.get("id"), {}) or {}).get("statut"),
+            "cree_le": c.get("cree_le") or c.get("maj"),
+            "archive": None,   # rempli quand copié sur disque externe : {"support","chemin","le","empreinte"}
+        })
+    return out
+
+
+def integrite(manifest: list[dict], empreintes_presentes: dict) -> dict:
+    """Vérifie une sauvegarde : chaque entrée du manifeste (code→empreinte) doit avoir la MÊME empreinte
+    présente. Renvoie manquants / corrompus / ok. Une sauvegarde non vérifiée n'est jamais considérée fiable."""
+    ok, manquants, corrompus = [], [], []
+    for e in manifest:
+        code, att = e.get("code"), e.get("empreinte")
+        got = empreintes_presentes.get(code)
+        if got is None:
+            manquants.append(code)
+        elif att and got != att:
+            corrompus.append(code)
+        else:
+            ok.append(code)
+    return {"ok": len(ok), "manquants": manquants, "corrompus": corrompus,
+            "fiable": not manquants and not corrompus}
+
+
 if __name__ == "__main__":  # python3 -m musique.stockage <repo> [<repo> ...]
     import sys
     repos = sys.argv[1:] or ["humanabconsulting-bit/clipping-musique"]
