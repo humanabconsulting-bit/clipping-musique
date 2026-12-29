@@ -53,7 +53,7 @@ async function executer(nom, travail, { argv, env = process.env, sortie, sortir 
     // le 1er constat garde sa date : un passage planifié sait ainsi que le propriétaire a déjà été prévenu
     if (e instanceof C.SessionExpiree && !C.verrouSession(cheminJournal)) C.poserVerrouSession(cheminJournal);
     const code = e instanceof C.Erreur2424 ? e.code : 'INATTENDUE';
-    journal('erreur', { script: nom, code, message: e.message });
+    journal('erreur', { script: nom, code, message: e.message, ...(e.contexte || {}) });
     res = { ok: false, erreur: { code, message: C.masquer(e.message) } };
     if (sortir) process.exitCode = code === 'ARRET' ? 3 : 1;
   } finally {

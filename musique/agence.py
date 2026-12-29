@@ -300,7 +300,8 @@ def evaluer(c: dict, crit: dict, artistes: dict, maintenant_utc: datetime) -> di
         par1000 = rem["montant"] * 1000 / rem["pour_vues"]
     manque = []
     if par1000 is None:
-        manque.append("rémunération illisible")
+        manque.append(f"payée à la vidéo ({rem['montant']:g} € dès {rem.get('seuil_vues') or 0:g} vues) : à décider par le propriétaire"
+                      if rem.get("type") == "video" and rem.get("montant") is not None else "rémunération illisible")
     if jours is None:
         manque.append("date de fin inconnue")
     if c.get("brief_complet") is not True:

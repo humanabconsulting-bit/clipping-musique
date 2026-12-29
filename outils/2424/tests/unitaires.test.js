@@ -317,3 +317,55 @@ test('carte permanente et lien bibliothèque masqués avant extraction, structur
     assert.equal(lien.style.display, 'none');
   } finally { global.document = precedent; }
 });
+
+// ---------------------------------------------------------------- 28/12 : campagne payée à la vidéo (FABREGAS)
+const FICHE_VIDEO = `Mes campagnes
+Nouvelle offre
+FABREGAS - MA MEJE
+Conditions
+Payé à la vidéo
+1,00 € HT / vidéo
+
+1,00 € par vidéo publiée pendant la campagne dès qu'elle atteint 500 vues, une seule fois par vidéo.
+Condition par vidéo
+500 vues
+Période
+du 15 déc. 2026 au 15 janv. 2027
+Mise en ligne
+Jusqu'à la clôture
+Plateforme
+TikTok
+Brief de la campagne
+Clipping libre autour du morceau
+LIEN DU CLIP
+Participer`;
+
+test('fiche payée à la vidéo « 1,00 € HT / vidéo » : lue en entier, budget absent laissé vide', () => {
+  const d = An.analyserDetail(FICHE_VIDEO, { id: 'cmxovv2dg1niiid0c1qkivpgq', titreH1: 'FABREGAS - MA MEJE', boutons: ['Participer'], reference: REF });
+  assert.deepEqual(d.remuneration, { type: 'video', montant: 1, seuil_vues: 500 });
+  assert.equal(d.budget_total, null);
+  assert.equal(d.statut_site, 'offre');
+  assert.equal(d.date_fin, '2027-01-15');
+  assert.deepEqual(d.plateformes, ['TikTok']);
+  assert.equal(d.brief, 'Clipping libre autour du morceau');
+  assert.equal(d.brief_complet, true);
+  assert.throws(() => An.analyserDetail('Page sans prix', { id: 'x', titreH1: 'T' }), C.PageChangee);
+});
+
+test('page illisible : un essai par jour avec le même lecteur, reprise si le lecteur change ou si la lecture réussit', () => {
+  const { blocageConnu } = require('../lecture/lire-campagne');
+  const err = { t: '2026-12-28T10:00:00Z', evenement: 'erreur', details: { campagne: 'a', code: 'PAGE_CHANGEE', lecteur: 'v1' } };
+  assert.equal(blocageConnu([err], 'a', 'v1'), err.t);
+  assert.equal(blocageConnu([err], 'a', 'v2'), null, 'programme corrigé');
+  assert.equal(blocageConnu([err], 'b', 'v1'), null, 'autre campagne');
+  assert.equal(blocageConnu([err, { evenement: 'campagne_lue', details: { id: 'a' } }], 'a', 'v1'), null);
+});
+
+test('journal : 2 000 lignes gardées, mais jamais d\'oubli d\'un blocage déjà annoncé', () => {
+  const dir = preparerDonnees({ auto: null });
+  const f = path.join(dir, 'data', 'j.json');
+  C.sauverJournal([{ evenement: 'blocage_signale' }, ...Array.from({ length: 2500 }, () => ({ evenement: 'x' }))], f);
+  const { entrees } = C.lireJSON(f, {});
+  assert.equal(entrees.length, 2001);
+  assert.equal(entrees[0].evenement, 'blocage_signale');
+});

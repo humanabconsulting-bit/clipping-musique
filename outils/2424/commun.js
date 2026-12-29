@@ -135,7 +135,9 @@ function creerJournal(sortie = (l) => console.log(l)) {
 /** Ajoute les lignes au journal privé (data/journal_2424.json), en gardant les 2 000 dernières. */
 function sauverJournal(lignes, chemin = FICHIERS.journal()) {
   const j = lireJSON(chemin, { version: 1, entrees: [] });
-  j.entrees = (j.entrees || []).concat(lignes).slice(-2000);
+  const tout = (j.entrees || []).concat(lignes);
+  // la mémoire des blocages déjà annoncés n'est jamais effacée (sinon la même alerte repartirait)
+  j.entrees = tout.filter((e, i) => i >= tout.length - 2000 || /^blocage_/.test(e.evenement || ''));
   ecrireJSON(chemin, j);
 }
 

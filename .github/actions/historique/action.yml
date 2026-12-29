@@ -1,0 +1,24 @@
+name: Historique
+description: Toutes les branches du dépôt privé, sans télécharger les fichiers (récupérés un par un seulement si besoin)
+inputs:
+  jeton:
+    description: "jeton d'accès au dépôt de données privé"
+    required: true
+  dossier:
+    description: "dossier local"
+    default: donnees
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - shell: bash
+      env:
+        JETON: ${{ inputs.jeton }}
+        DOSSIER: ${{ inputs.dossier }}
+      run: |
+        pip install -q requests
+        git clone -q --filter=blob:none "https://x-access-token:${JETON}@github.com/${DEPOT_DONNEES}" "$DOSSIER"
+        git -C "$DOSSIER" config user.name "clipping-musique-bot"
+        git -C "$DOSSIER" config user.email "clipping-musique-bot@users.noreply.github.com"
