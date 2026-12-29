@@ -58,3 +58,23 @@ class Affectations(unittest.TestCase):
         c = {"titre": "RNBOI - PLANETE RAP", "brief_complet": True,
              "brief": "Découper les meilleurs passages de RnBoi dans l'émission Planète Rap. Son du morceau interdit."}
         self.assertEqual(o.classer(c)[0], "emission")
+
+
+class EtatSysteme(unittest.TestCase):
+    def test_inconnu_sans_donnee_et_notification_unique(self):
+        import json, tempfile
+        from pathlib import Path
+        from musique import etat_systeme as es
+        d = Path(tempfile.mkdtemp()); (d / "data").mkdir(); (d / "config").mkdir()
+        (d / "config/reglages.json").write_text(json.dumps({"agence": {"production_auto": True}}))
+        now = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+        e = es.calculer(d, now)
+        self.assertTrue(all(x["etat"] in ("inconnu", "ok") for x in e["lignes"].values()))
+        self.assertEqual(e["lignes"]["agent_mac"]["info"], "Inconnu")
+        (d / "data/comptes_buffer.json").write_text(json.dumps({"@a": {"ok": False, "le": "2027-01-02T11:00:00+00:00"}}))
+        e1 = es.calculer(d, now); m1 = es.notifications(e, e1)
+        self.assertEqual(len(m1), 1); self.assertIn("Buffer", m1[0])
+        e2 = es.calculer(d, now); self.assertEqual(es.notifications(e1, e2), [])          # jamais répétée
+        (d / "data/comptes_buffer.json").write_text(json.dumps({"@a": {"ok": True, "le": "2027-01-02T11:00:00+00:00"}}))
+        e3 = es.calculer(d, now); m3 = es.notifications(e2, e3)
+        self.assertEqual(len(m3), 1); self.assertIn("de nouveau", m3[0])
