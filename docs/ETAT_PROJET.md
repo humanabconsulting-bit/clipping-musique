@@ -8,14 +8,12 @@ Légende : ✅ en production et vérifié · 🟢 développé et testé sur copi
   publication, branches déjà traitées non relues (`data/consolidation.json`), décision la plus récente gagnante,
   action « remplacer » du Studio, statuts figés (publie / manuel / remplace) jamais réactivés, annulation plus effacée
   par le passage de publication. Retour arrière : branche `sauvegarde/avant-lot-a-20261229` (= `9493c3d`).
-- ✅ Clipping Studio V8 (Cloudflare, clipping-studio main `c296bd1`).
+- ✅ Clipping Studio V9 (29/12 04 h 40, clipping-studio main `bd376c1`, déploiement GitHub réussi, 211 tests) :
+  validation réparée, motifs de refus, État du système. Retour arrière : branche `sauvegarde/avant-v9-studio-20261229` (= V8 `c296bd1`).
 
 ## Prêt mais pas encore déployé (branches V9)
 - 🟢 clipping-musique `v9/integration` : Lot A + Musique V8 (budget > 0 €) + refonte artistique (B1/B2, présence de
   l'artiste, M0176 figé, orange A6, football) + transfert vérifié 2424 + État du système + affectations de comptes.
-- 🟢 clipping-studio `v9/studio` : interface V9 (statuts, filtres, confirmation, historique, profils, alertes),
-  **validation qui n'est plus refusée faute de compte ou d'horaire**, motif clair en cas de refus, file d'envoi
-  débloquée, État du système dans Réglages.
 - 🟢 clipping-auto `v9/auto-v4` : avis du Studio pour le moteur Streamer (ne débloque jamais rien).
 
 ## En simulation / à faire
