@@ -1,0 +1,28 @@
+name: Consolider les décisions avant usage
+description: >
+  29/12 — reporte dans la copie locale des données (dossier `donnees`) ce que les tâches planifiées de Claude ont écrit
+  sur les branches claude/* (décisions de la salle, nouvelles versions faites, soumissions 2424, budgets lus…), avec
+  les règles sûres de outils/consolider_branches.py. Rien n'est supprimé ; la sauvegarde du workflow appelant pousse
+  le résultat dans main. Décision contradictoire → seule cette vidéo est suspendue (verification_requise) ; fichier inattendu → aucun report, le passage
+  continue sur main seul et l'avertissement est affiché.
+runs:
+  using: composite
+  steps:
+    - name: "🧩 Décisions des tâches planifiées (branches claude/*)"
+      shell: bash
+      run: |
+        git -C donnees fetch -q --unshallow 2>/dev/null || git -C donnees fetch -q origin
+        python3 - <<'PY' || echo "::warning::consolidation impossible : passage sur main seul"
+        import sys
+        from pathlib import Path
+        sys.path.insert(0, "outils")
+        import consolider_branches as cb
+        r = cb.consolider(Path("donnees"), ecrire=False, fetch=False)
+        if r["autres_fichiers"]:
+            print(f"::warning::pas de report : {len(r['autres_fichiers'])} fichier(s) inattendu(s) sur une branche")
+            sys.exit(0)
+        for x in r["sensibles"]:
+            print(f"::warning::{x}")
+        cb.consolider(Path("donnees"), ecrire=True, fetch=False)
+        print("branches lues :", len(r["branches"]), "| repris :", len(r["repris"]), "| avant/après :", r["avant_apres"])
+        PY

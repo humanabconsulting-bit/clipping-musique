@@ -31,6 +31,16 @@ ALERTE_MARQUE = ("⚠ {code} : {artiste} est en « contenu de marque » : l'API 
                  "TikTok après publication (… > Paramètres de la publication > Divulgation du contenu).")
 
 
+def suspendue(d: dict) -> str:
+    """29/12 : une demande de modification en cours (a_refaire non faite) ou une décision à vérifier après
+    consolidation suspend la publication de CETTE version (raison, ou "" si publiable)."""
+    if isinstance(d.get("a_refaire"), dict) and not d["a_refaire"].get("fait"):
+        return "modification demandée"
+    if d.get("verification_requise"):
+        return "décision à vérifier"
+    return ""
+
+
 def statut(c: dict, decisions: dict) -> str:
     return decisions.get(c["id"], {}).get("statut", c.get("statut", "en_attente"))
 
@@ -83,6 +93,7 @@ def planifier(cfg: dict, clips: list[dict], decisions: dict, maintenant_utc: dat
                     and decisions.get(c["id"], {}).get("campagne") not in ag["campagnes_en_pause"]
                     and decisions.get(c["id"], {}).get("campagne") not in finies          # campagne terminée
                     and not decisions.get(c["id"], {}).get("opposition")
+                    and not suspendue(decisions.get(c["id"], {}))
                     and (c.get("video") or {}).get("type") == "release"
                     and not c.get("ecartee")]          # écartée par le contrôle qualité : jamais programmée
         a_placer.sort(key=lambda c: (-(c.get("score") or 0)))
@@ -139,8 +150,8 @@ def programmer(cfg: dict, clips: dict, decisions: dict, maintenant_utc: datetime
         if quand < maintenant_utc + timedelta(minutes=10) or quand > maintenant_utc + timedelta(hours=cfg.get("fenetre_heures", 6)):
             continue
         if d.get("campagne") in ag["campagnes_en_pause"] or d.get("campagne") in finies \
-                or d.get("opposition") or d.get("statut") == "rejete":
-            print(f"• {c.get('code')} : campagne en pause ou vidéo refusée, pas envoyée")
+                or d.get("opposition") or d.get("statut") == "rejete" or suspendue(d):
+            print(f"• {c.get('code')} : campagne en pause, vidéo refusée ou suspendue ({suspendue(d) or '-'}), pas envoyée")
             continue
         fiche = artiste(cfg, c["artiste"])
         pb = controles.publiable(c, fiche, d)  # revérifié juste avant (accord retiré entre-temps ?)

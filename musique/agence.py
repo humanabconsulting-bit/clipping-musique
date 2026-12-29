@@ -165,8 +165,12 @@ def appliquer_sans_buffer(commandes: list, clips: list[dict], decisions: dict, d
 
 
 def a_refaire(clips: list[dict], decisions: dict) -> list[dict]:
+    # 29/12 : une vidéo dont une nouvelle version existe déjà (refait_depuis) n'est jamais refaite une 2e fois,
+    # même si la note « fait » n'est pas encore arrivée sur main
+    deja = {x.get("refait_depuis") for x in [*clips, *decisions.values()] if isinstance(x, dict) and x.get("refait_depuis")}
     return [{"code": c["code"], "consignes": d["a_refaire"].get("consignes", "")} for c in clips
-            if (d := decisions.get(c["id"]) or {}).get("a_refaire") and not d["a_refaire"].get("fait")]
+            if (d := decisions.get(c["id"]) or {}).get("a_refaire") and not d["a_refaire"].get("fait")
+            and c["code"] not in deja]
 
 
 def charger_commandes() -> list:

@@ -46,6 +46,7 @@ jobs:
         with:
           jeton: ${{ secrets.DONNEES_TOKEN }}
           lourd: "false"
+      - uses: ./.github/actions/consolider     # 29/12 : décisions de la salle reportées AVANT le planning
       - name: "📅 Planning + 📤 programmation Buffer + 🧹 nettoyage"
         run: |
           if [ -n "$ANNULER" ]; then python -m musique.publier annuler "$ANNULER" "remplacée : passage « Bounce Music Saison 2 » retiré (demande du propriétaire le 16/12)"
