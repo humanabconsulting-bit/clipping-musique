@@ -65,12 +65,22 @@ def rapatrier(dossier: Path) -> None:
     print(f"{n} décision(s) reportée(s) vers le dépôt de données")
 
 
+def _archivage():
+    """Règles d'archivage de la salle (musique/archivage.py) : config, archivages à la main."""
+    sys.path.insert(0, str(RACINE))
+    from musique import archivage
+    return archivage, lire(DONNEES / "config/reglages.json", {}), lire(DONNEES / "data/archives_salle.json", {})
+
+
 def a_preparer(clips, assets, decisions):
     """Ne pas confondre une affiche déjà envoyée avec une vidéo visible."""
+    arch, cfg, manuel = _archivage()
     vus = set()
     for c in clips:
         cid = c["id"]
         decision = decisions.get(cid) or {}
+        if arch.motif(c, decision, cfg, manuel):
+            continue  # archivée : plus d'aperçu envoyé dans la salle
         if cid in vus or (assets.get(cid) or {}).get("video") or c.get("remplacee_par") or c.get("ecartee"):
             continue
         if (c.get("video") or {}).get("type") != "release":
@@ -151,7 +161,14 @@ def ecritures(dossier: Path) -> None:
     docs = dossier / "docs"
     docs.mkdir(parents=True, exist_ok=True)
     writes = []
+    arch, _, manuel = _archivage()
+    archivees = {}
     for c in lire(DONNEES / "data/clips.json", []):
+        m = arch.motif(c, decisions.get(c["id"], {}), cfg, manuel)
+        if m:   # archivée (réversible) : fiche retirée de la salle, rien n'est supprimé du dépôt de données
+            archivees[c.get("code", c["id"])] = m
+            writes.append({"op": "delete", "collection": "clips", "doc_id": c["id"]})
+            continue
         if (c.get("video") or {}).get("type") == "supprime" and c["id"] not in assets:
             continue
         if c.get("ecartee") and c["id"] not in assets:
@@ -211,6 +228,8 @@ def ecritures(dossier: Path) -> None:
     ecrire(f, resume)
     writes.append({"op": "set", "collection": "etat", "doc_id": "resume", "file_path": str(f)})
     ecrire(dossier / "ecritures.json", writes)
+    ecrire(dossier / "archivees.json", archivees)
+    print(f"{len(archivees)} vidéo(s) archivée(s) (retirées de la salle, rien supprimé) : {dossier / 'archivees.json'}")
     print(f"{len(writes)} écriture(s) préparée(s) dans {dossier / 'ecritures.json'}")
 
 
