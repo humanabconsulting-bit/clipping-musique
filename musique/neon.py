@@ -22,6 +22,14 @@ VARIANTES = {
            "neon_op": 40, "neon_flou": 3, "halo_op": 15, "halo_flou": 10, "taille": 62, "taille_forte": 97},
     "A5": {"coeur": "#FF4D00", "orange": "#FF4D00", "neon": "#FF4000", "halo2": "#FF3300",
            "neon_op": 40, "neon_flou": 3, "halo_op": 15, "halo_flou": 10, "taille": 62, "taille_forte": 97},
+    # A6 (28/12, ESSAI — A5 n'est pas modifié) : les couleurs de A5 + les qualités du texte de référence M0176
+    # (calligraphie rose) : taille mesurée avec la VRAIE police (le mot remplit sa place, jamais coupé), halo visible
+    # en deux couches (grand halo doux + halo serré) derrière une lettre nette, petite apparition 107 % → 100 % en
+    # 80 ms sur TOUS les mots (blancs compris), liseré de lettre 1,6.
+    "A6": {"coeur": "#FF4D00", "orange": "#FF4D00", "neon": "#FF4000", "halo2": "#FF3300",
+           "neon_op": 47, "neon_flou": 4, "neon_bord": 4, "halo_op": 22, "halo_flou": 20, "halo_bord": 10,
+           "taille": 84, "taille_forte": 140, "largeur_max": 860, "mesure": True, "apparition_tous": True,
+           "lettre_bord": 1.6, "centre": True, "largeur_max_centre": 820},
     "B": {"coeur": "#FFB066", "orange": "#FF7A20", "neon": "#FF5E00", "halo2": "#FF4500",
           "neon_op": 50, "neon_flou": 4, "halo_op": 20, "halo_flou": 13, "taille": 65, "taille_forte": 101},
     "C": {"coeur": "#FFC88E", "orange": "#FF7A20", "neon": "#FF5E00", "halo2": "#FF4500",
@@ -48,6 +56,27 @@ def _petit(m: str) -> bool:
     return n in PETITS or len(n) <= 2
 
 
+POLICE_FICHIER = __import__("pathlib").Path(__file__).resolve().parent.parent / "polices" / "Montserrat-ExtraBold.ttf"
+RATIO_LIBASS = 0.65     # mesuré le 28/12 : largeur dessinée par libass ≈ 0,65 × largeur PIL à la même taille
+
+
+def _taille_mesuree(texte: str, base: int, esp: float, largeur: int) -> int:
+    """Plus grande taille ≤ base pour que le texte tienne dans `largeur` px, mesurée avec la vraie police."""
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+        d = ImageDraw.Draw(Image.new("L", (10, 10)))
+        n = int(base)
+        while n > 40:
+            w = RATIO_LIBASS * d.textlength(texte, font=ImageFont.truetype(str(POLICE_FICHIER), n)) \
+                + esp * max(0, len(texte) - 1)
+            if w <= largeur:
+                return n
+            n -= 2
+        return n
+    except Exception:  # noqa: BLE001
+        return _taille(texte, base, esp, largeur)
+
+
 def _taille(texte: str, base: int, esp: float, largeur: int) -> int:
     # largeur approx. Montserrat ExtraBold majuscules ≈ 0,74 × taille par lettre (+ espacement)
     n = max(1, len(texte))
@@ -56,6 +85,9 @@ def _taille(texte: str, base: int, esp: float, largeur: int) -> int:
 
 def evenements(mots: list[dict], duree: float, reglage: dict | None = None, energie=None, x: int = 540) -> list[str]:
     r = {**DEFAUT, **VARIANTES.get((reglage or {}).get("variante", "B"), {}), **(reglage or {})}
+    if r.get("centre"):     # 29/12 (A6) : paroles au centre EXACT de l'image, plus de décalage vers la gauche ;
+        x = 540             # largeur réduite pour ne jamais toucher les boutons TikTok à droite
+        r["largeur_max"] = min(r["largeur_max"], r.get("largeur_max_centre", 820))
     ms = []
     for w in mots:
         m = _nettoie(w.get("mot", ""))
@@ -84,10 +116,12 @@ def evenements(mots: list[dict], duree: float, reglage: dict | None = None, ener
         seul_fort = len(g) == 1 and g[0] in forts
         parts = [(_maj(ms[j]["mot"]), j in forts or (len(g) > 1 and not _petit(ms[j]["mot"]))) for j in g]
         texte = " ".join(p for p, _ in parts)
-        taille = _taille(texte, r["taille_forte"] if seul_fort else r["taille"], r["espacement"], r["largeur_max"])
+        taille = (_taille_mesuree if r.get("mesure") else _taille)(
+            texte, r["taille_forte"] if seul_fort else r["taille"], r["espacement"], r["largeur_max"])
         orange = any(o for _, o in parts)
         # impulsion : 95 % → 103 % → 100 % en ~140 ms (mots orange seulement), apparition / disparition douces
-        anim = "\\fscx95\\fscy95\\t(0,70,\\fscx103\\fscy103)\\t(70,140,\\fscx100\\fscy100)" if orange else ""
+        anim = "\\fscx95\\fscy95\\t(0,70,\\fscx103\\fscy103)\\t(70,140,\\fscx100\\fscy100)" if orange else \
+            ("\\fscx107\\fscy107\\t(0,80,\\fscx100\\fscy100)" if r.get("apparition_tous") else "")
         base = f"\\an5\\pos({x},{r['y']})\\fs{taille}\\fsp{r['espacement']}" \
                f"\\fad({f},{min(f, int((fin - deb) * 300))}){anim}"
 
@@ -102,15 +136,15 @@ def evenements(mots: list[dict], duree: float, reglage: dict | None = None, ener
         if orange:
             # 1 — halo extérieur (très flou, discret) ; impulsion lumineuse à l'apparition
             ha, hb = _a(min(100, r['halo_op'] * 1.6)), _a(r['halo_op'])
-            lignes.append(ligne(1, f"\\bord{max(4, r['halo_flou'] // 2)}\\blur{r['halo_flou']}"
+            lignes.append(ligne(1, f"\\bord{r.get('halo_bord') or max(4, r['halo_flou'] // 2)}\\blur{r['halo_flou']}"
                                    f"\\c{C['halo2']}\\3c{C['halo2']}",
                                 lambda o: (f"\\1a{ha}\\3a{ha}\\t(0,180,\\1a{hb}\\3a{hb})" if o else cache)))
             # 2 — néon proche (flou court)
             na = _a(r['neon_op'])
-            lignes.append(ligne(2, f"\\bord3\\blur{r['neon_flou']}\\c{C['neon']}\\3c{C['neon']}",
+            lignes.append(ligne(2, f"\\bord{r.get('neon_bord', 3)}\\blur{r['neon_flou']}\\c{C['neon']}\\3c{C['neon']}",
                                 lambda o: (f"\\1a{na}\\3a{na}" if o else cache)))
         # 3 — lettre NETTE : cœur lumineux + fin liseré orange net (aucun flou)
-        lignes.append(ligne(3, "\\bord1.4\\blur0",
+        lignes.append(ligne(3, f"\\bord{r.get('lettre_bord', 1.4)}\\blur0",
                             lambda o: (f"\\1a&H00&\\3a&H00&\\c{C['coeur']}\\3c{C['orange']}" if o
                                        else f"\\1a&H00&\\3a&HFF&\\c{C['couleur']}")))
     return lignes
