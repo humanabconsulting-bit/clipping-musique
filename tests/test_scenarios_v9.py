@@ -41,3 +41,20 @@ class PasDeRepublication(unittest.TestCase):
         avant = dict(dec["a"])
         publier.planifier(cfg, clips, dec, datetime(2026, 12, 29, 3, tzinfo=timezone.utc))
         self.assertEqual(dec["a"], avant)
+
+
+class Affectations(unittest.TestCase):
+    def test_par_defaut_binks_et_reglable(self):
+        from musique import orientation as o
+        self.assertEqual(o.destination("emission"), "@binkstom6clip")
+        self.assertEqual(o.destination("musique"), None)          # la musique garde ses comptes du planning
+        cfg = {"affectations": {"emission": "@emissions"}, "chaines": [{"nom": "@emissions"}]}
+        self.assertEqual(o.destination("emission", cfg), "@emissions")
+        self.assertEqual(o.destination("reaction", cfg), "@binkstom6clip")
+        self.assertIsNone(o.destination("emission", {"affectations": {"emission": "@inconnu"}, "chaines": [{"nom": "@x"}]}))
+
+    def test_rnboi_planete_rap_est_une_emission(self):
+        from musique import orientation as o
+        c = {"titre": "RNBOI - PLANETE RAP", "brief_complet": True,
+             "brief": "Découper les meilleurs passages de RnBoi dans l'émission Planète Rap. Son du morceau interdit."}
+        self.assertEqual(o.classer(c)[0], "emission")

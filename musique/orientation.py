@@ -12,7 +12,23 @@ from .seuils import budget_positif
 from .strategie import norm, type_campagne
 
 BINKS = "@binkstom6clip"
+# 29/12 : affectation PAR DÉFAUT (organisation confirmée par le propriétaire le 29/12). Les réglages
+# `affectations` (config/reglages.json, modifiables sans toucher au code, plus tard depuis le Studio) la remplacent :
+# {"emission": "@compte_emissions", "football": "@compte_foot", ...}. Aucun compte n'est créé ici.
 DESTINATIONS = dict.fromkeys(("streamer", "emission", "reaction"), BINKS)
+
+
+def destination(mode, reglages=None):
+    """Compte TikTok suggéré pour une catégorie : réglage `affectations` d'abord, sinon l'organisation par défaut.
+    Un compte inconnu de `chaines` ou en pause n'est jamais proposé (→ None, à examiner)."""
+    aff = ((reglages or {}).get("affectations") or {})
+    compte = aff.get(mode) if isinstance(aff, dict) and aff.get(mode) else DESTINATIONS.get(mode)
+    chaines = (reglages or {}).get("chaines")
+    if compte and isinstance(chaines, list) and chaines and not any(ch.get("nom") == compte for ch in chaines):
+        connus = (reglages or {}).get("comptes_hors_planning") or [BINKS]
+        if compte not in connus:
+            return None
+    return compte
 MOTEURS = {"musique": "musique", "streamer": "auto", "emission": "auto", "reaction": "auto"}
 REACTION = r"\b(?:reacts?|reactions?|reagit|reagissent)\b"
 STREAM = r"\b(?:streamers?|streameuses?|streams?|twitch|gameplay|vod|live kick)\b"
@@ -68,7 +84,7 @@ def euros(valeur):
         return None
 
 
-def orienter(cid, c, ev, jour):
+def orienter(cid, c, ev, jour, reglages=None):
     def fiche(etat, raison, mode=None):
         moteur = MOTEURS.get(mode)
         if mode == "reaction" and re.search(SON + r"|\b(?:un son|au son|le son|chanson|musique)\b", norm(c.get("brief"))):
@@ -76,7 +92,7 @@ def orienter(cid, c, ev, jour):
         activite = ("musique" if moteur=="musique" else
                     "emission" if mode=="emission" else "streamer" if moteur=="auto" else None)
         return dict(campagne=cid, etat=etat, motif=raison, format=mode, moteur=moteur,
-                    activite=activite, compte_suggere=DESTINATIONS.get(mode))
+                    activite=activite, compte_suggere=destination(mode, reglages))
     if c.get("id", cid) != cid:
         return fiche("examiner", "identifiant incohérent")
     decision = ev.get("decision")
