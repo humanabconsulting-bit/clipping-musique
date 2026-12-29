@@ -10,11 +10,13 @@ def clips():
             {"id": "i99", "code": "M0099"}, {"id": "iX", "code": "M0100"}]
 
 def decisions():
+    # Nouveau contrat (correctif Codex) : il faut statut="publie" et un compte (chaine) cohérent avec le lien.
+    base = {"statut": "publie", "chaine": "@c"}
     return {
-        "i78": {"campagne": "A", "lien_tiktok": "https://www.tiktok.com/@c/video/111?utm=x"},
-        "i82": {"campagne": "A", "lien_tiktok": "https://www.tiktok.com/@c/video/222"},
-        "i99": {"campagne": "B", "lien_tiktok": "https://www.tiktok.com/@c/video/333"},   # campagne finie
-        "iX":  {"campagne": "A", "lien_tiktok": "https://www.tiktok.com/@c/video/444", "doublon": "x"},
+        "i78": {**base, "campagne": "A", "lien_tiktok": "https://www.tiktok.com/@c/video/111?utm=x"},
+        "i82": {**base, "campagne": "A", "lien_tiktok": "https://www.tiktok.com/@c/video/222"},
+        "i99": {**base, "campagne": "B", "lien_tiktok": "https://www.tiktok.com/@c/video/333"},   # campagne finie
+        "iX":  {**base, "campagne": "A", "lien_tiktok": "https://www.tiktok.com/@c/video/444", "doublon": "x"},
     }
 
 def campagnes():

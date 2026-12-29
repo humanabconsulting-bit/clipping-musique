@@ -41,11 +41,24 @@ def jour_fr(maintenant_utc: datetime | None = None) -> str:
     return (m.astimezone(_PARIS) if _PARIS else m).date().isoformat()
 
 
-def _liens_soumis(publications: dict) -> set[str]:
-    """Liens déjà soumis d'après data/publications_2424.json (clé `publications`)."""
-    pubs = (publications or {}).get("publications", publications or {})
-    return {str(l).split("?")[0] for l in (pubs.keys() if isinstance(pubs, dict) else [])}
+import re
+from collections import Counter
 
+def _id(url):
+    m = re.fullmatch(r"https://(?:www\.)?tiktok\.com/@[a-z0-9._-]+/video/([0-9]+)/?(?:[?#].*)?", str(url), re.I)
+    return m[1] if m else None
+
+def _liens_soumis(publications):
+    pubs = publications.get("publications", publications)
+    return {_id(url) for k, v in pubs.items() for url in (k, (v or {}).get("lien") if isinstance(v,dict) else "")} - {None}
+
+def _actif(camp, jour):
+    try:
+        fin = date.fromisoformat(camp["date_fin"])
+        return (fin >= date.fromisoformat(jour) and camp.get("statut") in ACTIVES
+                and str(camp.get("statut_site") or "en_cours").lower() in {"en_cours","active","actif"})
+    except (TypeError, KeyError, ValueError):
+        return False
 
 def eligibles(clips: list[dict], decisions: dict, campagnes: dict, publications: dict,
               aujourd_hui: str | None = None) -> list[dict]:
@@ -56,24 +69,25 @@ def eligibles(clips: list[dict], decisions: dict, campagnes: dict, publications:
     accordée n'exclut pas (le verrou `soumettre-video.js` refusera un lien déjà soumis)."""
     aujourd_hui = aujourd_hui or jour_fr()
     soumis = _liens_soumis(publications)
-    par_code = {c["code"]: c for c in clips}
-    vus: set[str] = set()
-    res: list[dict] = []
-    for cid, c in par_code.items():
+    occurrences = Counter(_id(x.get("lien_tiktok")) for x in decisions.values())
+    codes = Counter(c["code"] for c in clips)
+    res = []
+    for c in clips:
+        cid = c["code"]
         d = decisions.get(c["id"], {})
         lien = (d.get("lien_tiktok") or "").split("?")[0].split("#")[0]
-        camp_id = d.get("campagne") or ""
-        camp = campagnes.get(camp_id, {}) if camp_id else {}
-        if not lien or d.get("doublon"):
+        vid = _id(lien)
+        camp_id = d.get("campagne")
+        camp = campagnes.get(camp_id, {})
+        if not vid or vid in soumis or occurrences[vid]!=1 or codes[cid]!=1:
             continue
-        if camp.get("statut") not in ACTIVES:
+        if d.get("statut")!="publie" or d.get("doublon") or d.get("opposition") or d.get("soumise_le"):
             continue
-        fin = str(camp.get("date_fin") or "")           # vide = pas de limite connue → on garde
-        if fin and fin < aujourd_hui:                   # campagne dépassée : pas de soumission
+        if d.get("soumission_2424") not in (None,"A_SOUMETTRE") or not _actif(camp,aujourd_hui):
             continue
-        if lien in soumis or lien in vus:               # déjà soumis / doublon dans la liste
+        if lien.split("/")[3].lower()!=str(d.get("chaine","")).lower():
             continue
-        vus.add(lien)
+        fin = camp["date_fin"]
         res.append({"code": c["code"], "campagne": camp_id,
                     "titre_campagne": camp.get("titre") or camp_id,
                     "lien": lien, "date_fin": fin or None})
@@ -186,10 +200,10 @@ def appliquer(fichier_soum: dict, commandes: list[dict], campagnes: dict, jour: 
     # Autorisation : codes explicitement présentés et encore éligibles.
     presentes = {it["code"]: it for it in demande["items"]}
     demandes_codes = cmd.get("codes")
-    if demandes_codes in ("TOUTES", "*", None):
+    if demandes_codes == "TOUTES":
         codes_ok = list(presentes)
     else:
-        codes_ok = [c for c in demandes_codes if c in presentes]  # jamais hors des liens présentés
+        codes_ok = [c for c in (demandes_codes if isinstance(demandes_codes,list) else []) if c in presentes]  # jamais hors des liens présentés
     par = cmd.get("par") or "proprietaire"
     note = f"autorisation depuis l'application le {maintenant} (demande {jour})"
     campagnes = dict(campagnes)
@@ -202,7 +216,7 @@ def appliquer(fichier_soum: dict, commandes: list[dict], campagnes: dict, jour: 
         if lien in deja_faits:                      # jamais deux fois
             continue
         fin = str((campagnes.get(cid, {}) or {}).get("date_fin") or "")
-        if fin and fin < jour:                      # date limite revérifiée au moment de soumettre
+        if not _actif(campagnes.get(cid, {}), jour):                      # date limite revérifiée au moment de soumettre
             resultats.append({"code": code, "lien": lien, "campagne": cid, "ok": False,
                               "erreur": "campagne dépassée"})
             journal.append({"evt": "soumission_ignoree", "code": code, "raison": "date_limite"})
@@ -215,7 +229,7 @@ def appliquer(fichier_soum: dict, commandes: list[dict], campagnes: dict, jour: 
         if soumettre_un is not None:
             try:
                 r = soumettre_un(cid, lien) or {}
-                ok = bool(r.get("ok", r.get("simulation") is not True and not r.get("erreur")))
+                ok = r.get("ok") is True and not r.get("erreur")
                 erreur = r.get("erreur")
                 if r.get("simulation"):
                     ok, erreur = False, "simulation"
@@ -314,7 +328,16 @@ def main(argv=None):
         print("NOTIFICATION=" + (r["notification"] or "(aucune)"))
         return 0
 
-    # appliquer
+    # Une ancienne notification ne donne aucun droit sur un lien nouveau.
+    offres = eligibles(d["clips"], d["decisions"], d["campagnes"]["campagnes"], d["publications"], jour)
+    permis = {(x["code"], x["campagne"], x["lien"]) for x in offres}
+    lot = (d["soumissions"].get("demande") or {}).get("items", [])
+    if len({x["code"] for x in lot}) != len(lot) or any(
+        (x["code"], x["campagne"], x["lien"]) not in permis for x in lot
+    ):
+        raise SystemExit("LOT_OBSOLETE_REVALIDATION_REQUISE")
+    if not dry:
+        raise SystemExit("SIMULATION_SEULE_CONTROLE_DIRECT_2424_REQUIS")
     r = appliquer(d["soumissions"], agence.charger_commandes(), d["campagnes"]["campagnes"], jour, now,
                   soumettre_un=_soumettre_reel(dry))
     print(("SIMULATION (DRY_RUN) — aucune soumission réelle" if dry else "RÉEL") +
