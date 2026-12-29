@@ -10,6 +10,10 @@ Détail et historique de chaque décision : `HISTORIQUE.md` (à lire seulement s
   réutiliser une session ou un code personnel collé dans le chat ; jamais de lien privé dans un champ de workflow.
 - NE JAMAIS modifier le dépôt `clipping-auto` (on copie, on n'importe pas). Ne pas changer un réglage graphique validé sans accord.
 
+## État et décisions
+Lire d'abord `docs/ETAT_PROJET.md` (production / simulation / problèmes connus), puis `docs/AUTOMATISATIONS.md` et
+`docs/MONTAGE_YOUTUBE.md` si besoin. Ne pas relire les anciennes conversations.
+
 ## Façon de travailler
 - Français simple (il écrit souvent en darija). Une étape à la fois (deux max), puis attendre « c'est fait ». Heures de France.
 - Accords des artistes : il les a (30/11) — ne plus demander ; mettre `accord: true` + note « accord confirmé par le propriétaire le <date> ».
