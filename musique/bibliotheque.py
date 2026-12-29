@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 from . import strategie
+from .seuils import budget_positif
 from .commun import DATA, lire
 
 AUTORISATION = "bibliothèque officielle de la campagne 2424 (accès personnel autorisé par le propriétaire le 25/12)"
@@ -78,14 +79,14 @@ PAR_PASSAGE = 4    # téléchargements au plus par campagne et par passage
 
 
 def a_visiter(campagnes: dict, evals: dict, reg: dict, etat: dict, maintenant: str) -> list[str]:
-    """Campagnes rejointes, en production, budget confirmé ≥ 100 €, dont la réserve de la bibliothèque est basse.
+    """Campagnes rejointes, en production, budget confirmé positif, dont la réserve de la bibliothèque est basse.
     Une campagne sans bibliothèque n'est revérifiée qu'une fois par jour (chaque connexion est enregistrée)."""
     out = []
     for cid, c in campagnes.items():
         ev = evals.get(cid) or {}
         if c.get("statut") != "REJOINTE" or ev.get("decision") != "PRODUIRE" or ev.get("statut_production") == "EN_ATTENTE_BUDGET":
             continue
-        if (c.get("budget_restant") or 0) < 100:
+        if not budget_positif(c.get("budget_restant")) or c.get("budget_a_confirmer"):
             continue
         f = (etat.get("campagnes") or {}).get(cid) or {}
         if f.get("absente_le") and f["absente_le"][:10] == maintenant[:10]:

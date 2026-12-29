@@ -257,7 +257,8 @@ class FichiersDuMac(Agent):
         (self.d / "donnees" / "config" / "reglages.json").write_text(json.dumps(
             {"artistes": [{"cle": "artistea", "nom": "ArtisteA", "accord": True}]}))
         (self.d / "donnees" / "data" / "campagnes.json").write_text(json.dumps({"campagnes": {"c1": {
-            "titre": "ARTISTEA - COLOMBE", "statut": "REJOINTE", "date_fin": "2099-01-01"}}}))
+            "titre": "ARTISTEA - COLOMBE", "statut": "REJOINTE", "date_fin": "2099-01-01",
+            "budget_restant": 300}}}))   # 29/12 : budget inconnu → attente de confirmation
         clip = self.d / "Telechargements" / "ArtisteA - Colombe (Clip Officiel).mp4"
         clip.parent.mkdir(parents=True)
         subprocess.run(["ffmpeg", "-nostdin", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=1080x1920:r=5:d=80",

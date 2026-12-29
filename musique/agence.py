@@ -27,6 +27,7 @@ Usage : python -m musique.agence              (simulation : calcule et affiche, 
 from __future__ import annotations
 
 import argparse
+from .seuils import budget_positif
 import json
 import os
 import re
@@ -53,8 +54,6 @@ DEFAUT = {
     "criteres": {
         "plateformes": ["TikTok"],
         "remuneration_min_par_1000": 0.3,      # € pour 1 000 vues
-        "budget_restant_min": 100,             # €
-        "pourcentage_utilise_max": 90,
         "jours_restants_min": 3,
         "artiste_avec_accord": True,           # l'artiste doit être dans nos réglages avec accord: true
         "mots_bloquants": ["achat de vues", "bots", "faux engagement", "frais d'inscription", "paiement préalable",
@@ -264,6 +263,9 @@ def evaluer(c: dict, crit: dict, artistes: dict, maintenant_utc: datetime) -> di
             or (isinstance(restant, (int, float)) and restant <= 0) or (isinstance(pct, (int, float)) and pct >= 100):
         return {"decision": "ARRETER", "motifs": ["campagne clôturée, épuisée ou date passée"], "contraintes": [],
                 "jours_restants": jours}
+    if not budget_positif(restant) or c.get("budget_a_confirmer"):
+        return {"decision": "A_EXAMINER", "motifs": ["budget restant à confirmer"],
+                "contraintes": [], "jours_restants": jours, "statut_production": "EN_ATTENTE_BUDGET"}
     artiste = trouver_artiste(c, artistes)
     brief = c.get("brief") or ""
     interdits, _, (libre,) = contraintes_brief(brief)
@@ -295,8 +297,6 @@ def evaluer(c: dict, crit: dict, artistes: dict, maintenant_utc: datetime) -> di
     manque = []
     if par1000 is None:
         manque.append("rémunération illisible")
-    if not isinstance(restant, (int, float)):
-        manque.append("budget restant inconnu")
     if jours is None:
         manque.append("date de fin inconnue")
     if c.get("brief_complet") is not True:
@@ -313,16 +313,12 @@ def evaluer(c: dict, crit: dict, artistes: dict, maintenant_utc: datetime) -> di
     trop_bas = []
     if par1000 < crit["remuneration_min_par_1000"]:
         trop_bas.append(f"{par1000:.2f} €/1000 vues < {crit['remuneration_min_par_1000']}")
-    if restant < crit["budget_restant_min"]:
-        trop_bas.append(f"budget restant {restant:.0f} € < {crit['budget_restant_min']}")
-    if isinstance(pct, (int, float)) and pct > crit["pourcentage_utilise_max"]:
-        trop_bas.append(f"budget utilisé à {pct} %")
     if jours < crit["jours_restants_min"]:
         trop_bas.append(f"{jours} jour(s) restant(s)")
     if trop_bas:
         return {"decision": "IGNORER", "motifs": trop_bas, "contraintes": contraintes, "jours_restants": jours,
                 "artiste": artiste["cle"]}
-    return {"decision": "PARTICIPER", "motifs": [f"{par1000:.2f} €/1000 vues, {restant:.0f} € restants, {jours} j"],
+    return {"decision": "PARTICIPER", "motifs": [f"{par1000:.2f} €/1000 vues, {restant:.2f} € restants, {jours} j"],
             "contraintes": contraintes, "jours_restants": jours, "artiste": artiste["cle"], "priorite": priorite(c, jours)}
 
 
@@ -1302,6 +1298,10 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
         etat.setdefault("journal", []).append({"le": maintenant_utc.isoformat(timespec="seconds"),
                                                **{k: (len(v) if isinstance(v, list) else v) for k, v in res.items()}})
         etat["journal"] = etat["journal"][-500:]
+    if not ecrire and cfg.get("agence", {}).get("observer_orientation") is True:
+        from .orientation import plan
+        res["orientation"] = plan(campagnes, evals, maintenant_utc.date(), jobs,
+                                  actifs=en_cours, pause=a["pause"], suspendues=a["campagnes_en_pause"])
     res["evaluations"] = evals
     return res
 

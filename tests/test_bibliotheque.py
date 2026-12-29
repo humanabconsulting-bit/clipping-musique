@@ -18,16 +18,17 @@ class Bibliotheque(unittest.TestCase):
         ev = {k: {"decision": "PRODUIRE"} for k in camp}
         ev["d"]["statut_production"] = "EN_ATTENTE_BUDGET"
         reg = {"medias": {}}
-        self.assertEqual(b.a_visiter(camp, ev, reg, {}, "2026-12-25T18:00:00"), ["a"])
+        self.assertEqual(b.a_visiter(camp, ev, reg, {}, "2026-12-25T18:00:00"), ["a", "b"])   # 29/12 : budget > 0 €
+        camp["b"]["budget_restant"] = 700
         # réserve pleine → plus de connexion
-        reg["medias"] = {str(i): {"campagnes": ["a"], "type": "bibliotheque_2424", "classe_bibliotheque": "a_habiller"}
+        reg["medias"] = {str(i): {"campagnes": ["a", "b"], "type": "bibliotheque_2424", "classe_bibliotheque": "a_habiller"}
                          for i in range(b.SEUIL)}
         self.assertEqual(b.a_visiter(camp, ev, reg, {}, "2026-12-25T18:00:00"), [])
         # pas de bibliothèque constatée aujourd'hui → pas de nouvelle connexion avant demain
         reg["medias"] = {}
-        etat = {"campagnes": {"a": {"absente_le": "2026-12-25T09:00:00"}}}
+        etat = {"campagnes": {"a": {"absente_le": "2026-12-25T09:00:00"}, "b": {"absente_le": "2026-12-25T09:00:00"}}}
         self.assertEqual(b.a_visiter(camp, ev, reg, etat, "2026-12-25T18:00:00"), [])
-        self.assertEqual(b.a_visiter(camp, ev, reg, etat, "2026-12-26T06:00:00"), ["a"])
+        self.assertEqual(b.a_visiter(camp, ev, reg, etat, "2026-12-26T06:00:00"), ["a", "b"])
 
     def test_fichier_pousse_dans_a_deposer(self):
         import tempfile

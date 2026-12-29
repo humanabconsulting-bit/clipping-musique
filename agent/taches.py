@@ -316,7 +316,7 @@ def besoins_locaux(ctx: Contexte, dossiers=None) -> list[dict]:
     for cid, c in camp.items():
         if c.get("statut") in ("TERMINEE", "IGNOREE") or (c.get("date_fin") or "9")[:10] < date.today().isoformat():
             continue
-        # seulement les campagnes rejointes ou qui remplissent TOUS les critères (budget ≥ 100 €, accord…)
+        # seulement les campagnes rejointes ou qui remplissent TOUS les critères (budget positif, accord…)
         if agence.evaluer(c, crit, artistes, maintenant)["decision"] not in ("PRODUIRE", "PARTICIPER"):
             continue
         a = agence.trouver_artiste(c, artistes)
