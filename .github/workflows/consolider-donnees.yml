@@ -20,7 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: consolidation-donnees
+  group: musique-donnees   # 29/12 : même verrou que le chef d'agence et la publication (jamais deux écritures en même temps)
   cancel-in-progress: false
 
 jobs:
