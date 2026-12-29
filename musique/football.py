@@ -356,9 +356,21 @@ def mesurer_tailles(chemin: Path, passages: list[dict], det=None, n: int = 3) ->
     import cv2
     import mediapipe as mp
     import numpy as np
+    propre = det is None          # 29/12 : détecteur créé ici → fermé ici (sinon erreur MediaPipe à l'arrêt)
     det = det or _detecteur_personnes()
     if det is None:
         return 0
+    try:
+        return _mesurer(cv2, mp, np, det, chemin, passages, n)
+    finally:
+        if propre:
+            try:
+                det.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def _mesurer(cv2, mp, np, det, chemin, passages, n) -> int:
     cap = cv2.VideoCapture(str(chemin))
     k = 0
     try:
