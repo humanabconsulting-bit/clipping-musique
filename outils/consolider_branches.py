@@ -26,7 +26,10 @@ import sys
 from pathlib import Path
 
 FICHIERS = ("data/journal_2424.json", "data/assets_artifact.json", "data/decisions.json", "data/campagnes.json",
-            "data/agence.json", "data/publications_2424.json")
+            "data/agence.json", "data/publications_2424.json", "data/bibliotheque_2424.json")
+# Décision du propriétaire (salle de projection) : ces champs vont ensemble et suivent `maj_page` (29/12)
+GROUPE_PAGE = ("statut", "raison_tags", "raison_texte", "maj_page")
+FIGES = ("publie", "manuel", "remplace")        # une vidéo publiée / postée à la main / remplacée ne change plus
 CHAMPS_SITE = ("titre", "artiste_ou_streamer", "type", "remuneration", "budget_total", "budget_restant",
                "pourcentage_utilise", "date_fin", "brief", "brief_complet", "mise_en_ligne", "seuil_par_video",
                "plafond_par_video", "plateformes", "ressources", "statut_site", "derniere_verification")
@@ -62,8 +65,15 @@ def journal(base: dict, autres: list[dict]) -> dict:
     return dict(base or {"version": 1}, entrees=tout)
 
 
+def _retires(base: dict) -> set:
+    """Aperçus déjà retirés de la salle sur main (rangés dans `supprimes_<date>`) : jamais remis par une branche."""
+    return {x for v in (base or {}).values() if isinstance(v, dict)
+            for k, d in v.items() if k.startswith("supprimes_") and isinstance(d, dict) for x in d.values()}
+
+
 def union_dict(base: dict, autres: list[dict], conflits: list, nom: str) -> dict:
-    res = dict(base or {})
+    res = json.loads(json.dumps(base or {}))        # copie : main n'est jamais modifié en mémoire
+    retires = _retires(base)
     for a in autres:
         for k, v in (a or {}).items():
             if k not in res:
@@ -82,7 +92,72 @@ def union_dict(base: dict, autres: list[dict], conflits: list, nom: str) -> dict
                 conflits.append(f"decisions[{k}] différente sur une branche : main conservé")
             elif res[k] != v and isinstance(res[k], dict) and isinstance(v, dict):
                 for kk, vv in v.items():          # aperçus : on ajoute seulement les champs manquants
+                    if isinstance(vv, str) and (vv in retires or any(x.startswith("supprimes_") for x in res[k])):
+                        continue                  # vidéo archivée : ses aperçus ne reviennent pas dans la salle
                     res[k].setdefault(kk, vv)
+    return res
+
+
+def decisions(base: dict, autres: list[dict], rapport: dict) -> dict:
+    """Décisions (29/12) : main fait foi, SAUF pour ce qui ne peut qu'avancer :
+    - décision de la salle plus récente (`maj_page` plus grand) → reprise, jamais sur une vidéo publiée, postée à la
+      main, remplacée ou avec opposition ; un refus ne redevient JAMAIS « approuvé » ici (signalé comme sensible) ;
+    - nouvelle version faite (`a_refaire.fait`) → reprise, jamais défaite ;
+    - soumission 2424 confirmée → reprise ; lien TikTok vérifié plus récemment → repris ;
+    - champ absent sur main → ajouté. Toute autre différence : main conservé (valeur ancienne d'une branche)."""
+    res = {k: dict(v) if isinstance(v, dict) else v for k, v in (base or {}).items()}
+    conflits, sensibles, repris = rapport["conflits"], rapport["sensibles"], rapport["repris"]
+    for a in autres:
+        for k, v in (a or {}).items():
+            if k not in res:
+                res[k] = dict(v) if isinstance(v, dict) else v
+                repris.append(f"{k} : nouvelle fiche")
+                continue
+            m = res[k]
+            if not (isinstance(m, dict) and isinstance(v, dict)):
+                if m != v:
+                    conflits.append(f"decisions[{k}] différente sur une branche : main conservé")
+                continue
+            for kk, vv in v.items():
+                m.setdefault(kk, vv)
+            if v.get("soumission_2424") == "SOUMISE" and m.get("soumission_2424") != "SOUMISE":
+                m["soumission_2424"] = "SOUMISE"
+                repris.append(f"{k} : soumission 2424 confirmée")
+            ra, rb = m.get("a_refaire"), v.get("a_refaire")
+            if isinstance(ra, dict) and isinstance(rb, dict) and rb.get("fait") and not ra.get("fait") \
+                    and rb.get("demande_le") == ra.get("demande_le"):
+                m["a_refaire"] = {**ra, **{x: rb[x] for x in ("fait", "nouvelle_version", "fait_le") if x in rb}}
+                repris.append(f"{k} : nouvelle version faite ({rb.get('nouvelle_version')})")
+            if v.get("lien_tiktok") and (v.get("lien_verifie_le") or "") > (m.get("lien_verifie_le") or ""):
+                m["lien_tiktok"], m["lien_verifie_le"] = v["lien_tiktok"], v.get("lien_verifie_le")
+                repris.append(f"{k} : lien TikTok vérifié plus récemment")
+            if (v.get("maj_page") or "") > (m.get("maj_page") or ""):
+                nouveau = v.get("statut")
+                if m.get("statut") in FIGES or m.get("opposition"):
+                    conflits.append(f"decisions[{k}] décision de la salle ignorée : vidéo {m.get('statut') or 'opposée'}")
+                elif m.get("statut") == "rejete" and nouveau in ("approuve", "publie"):
+                    sensibles.append(f"{k} : refusée sur main, approuvée plus tard dans la salle — non appliqué")
+                elif m.get("statut") != nouveau or any(m.get(x) != v.get(x) for x in GROUPE_PAGE):
+                    for x in GROUPE_PAGE:
+                        if x in v:
+                            m[x] = v[x]
+                    repris.append(f"{k} : décision de la salle {nouveau}")
+    return res
+
+
+def bibliotheque(base: dict, autres: list[dict]) -> dict:
+    """Bibliothèques 2424 (29/12) : par campagne, champs ajoutés s'ils manquent ; une date plus récente
+    (…_le / …_a) est reprise ; tout le reste : main."""
+    res = json.loads(json.dumps(base or {"campagnes": {}}))
+    camp = res.setdefault("campagnes", {})
+    for a in autres:
+        for cid, x in ((a or {}).get("campagnes") or {}).items():
+            m = camp.setdefault(cid, {})
+            for kk, vv in (x or {}).items():
+                if kk not in m:
+                    m[kk] = vv
+                elif kk.endswith(("_le", "_a")) and isinstance(vv, str) and vv > str(m[kk] or ""):
+                    m[kk] = vv
     return res
 
 
@@ -126,9 +201,13 @@ def agence(base: dict, autres: list[dict]) -> dict:
     planifiées (pour ne jamais renvoyer la même demande)."""
     res = dict(base or {"version": 1})
     notif = dict(res.get("demandes_notifiees") or {})
+    faites = list(res.get("commandes_appliquees") or [])       # une commande du Studio n'est jamais rejouée
     for a in autres:
+        faites += [c for c in (a or {}).get("commandes_appliquees") or [] if c not in faites]
         for k, v in ((a or {}).get("demandes_notifiees") or {}).items():
             notif.setdefault(k, v)
+    if faites:
+        res["commandes_appliquees"] = sorted(set(faites))[-2000:]
     if notif:
         res["demandes_notifiees"] = notif
         res["demandes_en_attente"] = [d for d in res.get("demandes_en_attente") or []
@@ -153,7 +232,7 @@ def consolider(dossier: Path, ecrire: bool = False, fetch: bool = True) -> dict:
         git(dossier, "fetch", "-q", "--prune", "origin")
     branches = [b.strip() for b in git(dossier, "branch", "-r").splitlines()
                 if b.strip().startswith("origin/claude/")]
-    rapport = {"branches": {}, "autres_fichiers": [], "conflits": []}
+    rapport = {"branches": {}, "autres_fichiers": [], "conflits": [], "sensibles": [], "repris": []}
     for b in branches:
         mb = git(dossier, "merge-base", "origin/main", b).strip()
         changes = git(dossier, "diff", "--name-only", mb, b).split()
@@ -165,12 +244,14 @@ def consolider(dossier: Path, ecrire: bool = False, fetch: bool = True) -> dict:
         "data/journal_2424.json": journal(base["data/journal_2424.json"], br["data/journal_2424.json"]),
         "data/assets_artifact.json": union_dict(base["data/assets_artifact.json"], br["data/assets_artifact.json"],
                                                 rapport["conflits"], "assets"),
-        "data/decisions.json": union_dict(base["data/decisions.json"], br["data/decisions.json"],
-                                          rapport["conflits"], "decisions"),
+        "data/decisions.json": decisions(base["data/decisions.json"], br["data/decisions.json"], rapport),
         "data/campagnes.json": campagnes(base["data/campagnes.json"], br["data/campagnes.json"], rapport["conflits"]),
         "data/agence.json": agence(base["data/agence.json"], br["data/agence.json"]),
         "data/publications_2424.json": publications(base["data/publications_2424.json"], br["data/publications_2424.json"]),
+        "data/bibliotheque_2424.json": bibliotheque(base["data/bibliotheque_2424.json"], br["data/bibliotheque_2424.json"]),
     }
+    rapport["repris"] = sorted(set(rapport["repris"]))
+    rapport["conflits"] = sorted(set(rapport["conflits"]))
     rapport["avant_apres"] = {
         "journal_entrees": [len(base["data/journal_2424.json"]["entrees"]), len(res["data/journal_2424.json"]["entrees"])],
         "apercus": [len(base["data/assets_artifact.json"]), len(res["data/assets_artifact.json"])],
@@ -185,6 +266,9 @@ def consolider(dossier: Path, ecrire: bool = False, fetch: bool = True) -> dict:
               if a.get(k) != x.get(k)}
         if ch:
             rapport["campagnes_changees"].append({"titre": x.get("titre"), **ch})
+    if ecrire and rapport["sensibles"]:
+        raise SystemExit("Consolidation arrêtée : décision sensible à vérifier par le propriétaire\n" +
+                         "\n".join(rapport["sensibles"]))
     if ecrire:
         git(dossier, "checkout", "-q", "origin/main", "--", *FICHIERS)
         for f, v in res.items():
