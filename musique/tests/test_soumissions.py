@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Tests en simulation de musique/soumissions.py — lancer : python3 -I musique/tests/test_soumissions.py
+Aucune soumission réelle : le rappel `soumettre_un` est factice."""
+import sys, pathlib
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
+from musique import soumissions as S
+
+def clips():
+    return [{"id": "i78", "code": "M0078"}, {"id": "i82", "code": "M0082"},
+            {"id": "i99", "code": "M0099"}, {"id": "iX", "code": "M0100"}]
+
+def decisions():
+    return {
+        "i78": {"campagne": "A", "lien_tiktok": "https://www.tiktok.com/@c/video/111?utm=x"},
+        "i82": {"campagne": "A", "lien_tiktok": "https://www.tiktok.com/@c/video/222"},
+        "i99": {"campagne": "B", "lien_tiktok": "https://www.tiktok.com/@c/video/333"},   # campagne finie
+        "iX":  {"campagne": "A", "lien_tiktok": "https://www.tiktok.com/@c/video/444", "doublon": "x"},
+    }
+
+def campagnes():
+    return {"A": {"titre": "Camp A", "statut": "REJOINTE", "date_fin": "2027-01-10"},
+            "B": {"titre": "Camp B", "statut": "REJOINTE", "date_fin": "2026-12-01"}}  # dépassée
+
+JOUR = "2026-12-29"
+NOW = "2026-12-29T12:00:00Z"
+ok = 0
+def check(cond, msg):
+    global ok
+    assert cond, "ÉCHEC: " + msg
+    ok += 1; print("  ok:", msg)
+
+# 1. Éligibilité : garde M0078 et M0082 ; écarte B (date dépassée) et le doublon.
+el = S.eligibles(clips(), decisions(), campagnes(), {}, JOUR)
+codes = [x["code"] for x in el]
+check(codes == ["M0078", "M0082"], "éligibles = M0078,M0082 (date limite + doublon exclus)")
+check(el[0]["lien"].endswith("/111"), "lien nettoyé des paramètres utm")
+
+# 2. Déjà soumis : M0082 exclu si son lien est dans publications_2424.json.
+pub = {"publications": {"https://www.tiktok.com/@c/video/222": {"code": "M0082"}}}
+check([x["code"] for x in S.eligibles(clips(), decisions(), campagnes(), pub, JOUR)] == ["M0078"],
+      "lien déjà soumis exclu")
+
+# 3. Pas de notif si rien d'éligible.
+check(S.texte_notification([]) == "", "aucune notification si rien")
+check("2 vidéo(s)" in S.texte_notification(el) and "Camp A" in S.texte_notification(el),
+      "notification cite le nombre et la campagne")
+
+# 4. preparer : crée la demande du jour + notification une seule fois.
+p = S.preparer(clips(), decisions(), campagnes(), {}, {}, JOUR, NOW)
+check(p["nb"] == 2 and p["notification"], "preparer crée la demande et notifie")
+f = p["fichier"]
+check(f["demande"]["statut"] == "EN_ATTENTE", "demande EN_ATTENTE")
+# relancer le même jour : pas de nouvelle notification
+p2 = S.preparer(clips(), decisions(), campagnes(), {}, f, JOUR, NOW)
+check(p2["notification"] == "" and p2["raison"] == "deja_en_attente", "pas de re-notification le même jour")
+
+# 5. appliquer sans commande : ne touche à rien.
+r = S.appliquer(f, [], campagnes(), JOUR, NOW, soumettre_un=lambda c, l: {"ok": True})
+check(r["soumissions"] == [], "sans commande : aucune soumission")
+
+# 6. refuser : aucune soumission, statut REFUSEE.
+r = S.appliquer(f, [{"id": "c1", "action": "refuser_soumission_2424", "demande": JOUR}],
+                campagnes(), JOUR, NOW, soumettre_un=lambda c, l: {"ok": True})
+check(r["fichier"]["demande"]["statut"] == "REFUSEE" and not r["soumissions"], "refus = aucune soumission")
+
+# 7. autoriser M0078 seulement : M0082 non soumis (autorisation limitée aux liens présentés).
+appels = []
+def faux(c, l): appels.append((c, l)); return {"ok": True}
+r = S.appliquer(f, [{"id": "c2", "action": "soumettre_2424", "demande": JOUR, "codes": ["M0078"]}],
+                campagnes(), JOUR, NOW, soumettre_un=faux)
+check(appels == [("A", "https://www.tiktok.com/@c/video/111")], "seul M0078 soumis (sélection respectée)")
+check(r["campagnes"]["A"]["autorisation_soumission"]["par"] == "proprietaire", "autorisation écrite dans campagnes")
+check(r["fichier"]["demande"]["statut"] == "SOUMISE_PARTIEL", "statut partiel (M0082 reste)")
+
+# 8. échec réseau : jamais marqué soumis.
+f8 = S.preparer(clips(), decisions(), campagnes(), {}, {}, JOUR, NOW)["fichier"]
+r = S.appliquer(f8, [{"id": "c3", "action": "soumettre_2424", "demande": JOUR, "codes": "TOUTES"}],
+                campagnes(), JOUR, NOW, soumettre_un=lambda c, l: {"ok": False, "erreur": "403"})
+check(all(not x["ok"] for x in r["soumissions"]), "échec : aucun lien marqué ok")
+check(r["fichier"]["demande"]["statut"] == "SOUMISE_PARTIEL", "échec : demande reste à refaire")
+
+# 9. pas de double soumission : relancer la même commande (déjà vue) ne refait rien.
+r2 = S.appliquer(r["fichier"], [{"id": "c3", "action": "soumettre_2424", "demande": JOUR, "codes": "TOUTES"}],
+                 campagnes(), JOUR, NOW, soumettre_un=lambda c, l: {"ok": True})
+check(r2["soumissions"] == [], "commande déjà vue : pas rejouée")
+
+# 10. simulation (dry-run) : le rappel renvoie simulation=True → jamais marqué soumis.
+fS = S.preparer(clips(), decisions(), campagnes(), {}, {}, JOUR, NOW)["fichier"]
+r = S.appliquer(fS, [{"id": "c4", "action": "soumettre_2424", "demande": JOUR, "codes": "TOUTES"}],
+                campagnes(), JOUR, NOW, soumettre_un=lambda c, l: {"simulation": True})
+check(all(not x["ok"] for x in r["soumissions"]), "simulation : rien marqué soumis")
+
+print(f"\n{ok} vérifications OK ✅")
