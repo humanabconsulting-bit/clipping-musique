@@ -14,6 +14,39 @@ const { decider, cheminJournal, cheminAutorise } = require('./filtre');
 
 const NOM_COOKIE = '__Secure-next-auth.session-token';
 
+// Marqueurs d'une page de « défi » Cloudflare (interstitiel, PAS la vraie page).
+const MARQUEURS_DEFI = /just a moment|un instant|attention required|cf-chl|challenge-platform|checking your browser/i;
+
+/** La réponse / page affichée est-elle un défi Cloudflare (et non la vraie page) ? */
+async function estDefiCloudflare(page, rep) {
+  try {
+    if (rep && (rep.status() === 403 || rep.status() === 429 || rep.status() === 503)) return true;
+    const h = rep ? rep.headers() : {};
+    if (h['cf-mitigated']) return true;
+    const titre = await page.title().catch(() => '');
+    if (MARQUEURS_DEFI.test(titre)) return true;
+  } catch (e) { /* ignore */ }
+  return false;
+}
+
+/**
+ * Laisse le défi « managé » de Cloudflare se résoudre DANS LE VRAI NAVIGATEUR : le navigateur exécute
+ * lui-même le JavaScript de Cloudflare (les POST /cdn-cgi/challenge-platform/ sont autorisés par la liste
+ * blanche), Cloudflare pose alors la clearance et recharge la vraie page. On se contente d'ATTENDRE que ce
+ * soit terminé — AUCUN outil furtif, aucun solveur, aucune falsification. Renvoie true si la page n'est plus
+ * un défi avant la fin du délai.
+ */
+async function attendreDefiCloudflare(page, timeout = Number(process.env.DEFI_TIMEOUT_MS) || 30000) {
+  const fin = Date.now() + timeout;
+  while (Date.now() < fin) {
+    const titre = await page.title().catch(() => '');
+    if (!MARQUEURS_DEFI.test(titre)) return true;
+    await page.waitForTimeout(2000);
+  }
+  const titre = await page.title().catch(() => '');
+  return !MARQUEURS_DEFI.test(titre);
+}
+
 function sourceSession(env = process.env) {
   if (env.SESSION_2424_RESEAU === '1') return { mode: 'reseau' };
   if (env.SESSION_2424 && env.SESSION_2424.trim().length >= 20) return { mode: 'variable', valeur: env.SESSION_2424.trim() };
@@ -100,17 +133,51 @@ function autoriserChemin(s, chemin) {
   s.chemins.add(chemin);
 }
 
-/** Vérifie UNE fois que la session est valide. Sinon : SessionExpiree (aucun nouvel essai). */
+/**
+ * Vérifie UNE fois l'état de l'accès. Distingue quatre cas, sans jamais contourner Cloudflare :
+ *  - BLOQUE_CLOUDFLARE : un défi est présenté et le vrai navigateur n'arrive pas à le terminer ;
+ *  - SESSION_EXPIREE   : le site répond mais renvoie vers la connexion / aucun compte ;
+ *  - RESEAU            : site injoignable ;
+ *  - (ok)              : session valide → true.
+ * Un défi « managé » ne se résout pas sur l'API JSON (pas d'interstitiel) : on passe donc d'abord par une
+ * PAGE HTML pour laisser Cloudflare poser la clearance dans le contexte, puis on lit l'API de session.
+ */
 async function verifierSession(s) {
-  let json = null;
+  const lireApi = async () => {
+    const rep = await s.page.goto(`${s.base}/api/auth/session`, { waitUntil: 'load', timeout: 30000 });
+    const texte = rep ? await rep.text().catch(() => '') : '';
+    return { rep, texte };
+  };
+  let rep;
+  let texte;
   try {
-    const rep = await s.page.goto(`${s.base}/api/auth/session`, { waitUntil: 'load' });
-    if (estPageConnexion(s.page.url())) throw new SessionExpiree();
-    json = rep ? await rep.json().catch(() => null) : null;
+    ({ rep, texte } = await lireApi());
   } catch (e) {
-    if (e instanceof Erreur2424) throw e;
     throw new Erreur2424('RESEAU', '2424media injoignable (aucun nouvel essai).');
   }
+  // Défi Cloudflare ? SEULEMENT dans ce cas on passe par une PAGE HTML pour laisser le vrai navigateur le
+  // terminer (son JS pose la clearance), puis on relit l'API. Sans défi, le comportement ne change pas.
+  if ((rep && rep.status() === 403) || MARQUEURS_DEFI.test(texte)) {
+    try {
+      const repPage = await s.page.goto(`${s.base}/clipper/campaigns`, { waitUntil: 'domcontentloaded', timeout: 45000 });
+      if (await estDefiCloudflare(s.page, repPage) && !(await attendreDefiCloudflare(s.page))) {
+        throw new Erreur2424('BLOQUE_CLOUDFLARE', 'Cloudflare a présenté un défi que le vrai navigateur n\'a pas pu '
+          + 'terminer (aucun contournement tenté).');
+      }
+      verifierArret(s);
+      if (estPageConnexion(s.page.url())) throw new SessionExpiree();
+      ({ rep, texte } = await lireApi());
+    } catch (e) {
+      if (e instanceof Erreur2424) throw e;
+      throw new Erreur2424('RESEAU', '2424media injoignable (aucun nouvel essai).');
+    }
+    if ((rep && rep.status() === 403) || MARQUEURS_DEFI.test(texte)) {
+      throw new Erreur2424('BLOQUE_CLOUDFLARE', 'Cloudflare bloque l\'API de session (aucun contournement tenté).');
+    }
+  }
+  if (estPageConnexion(s.page.url())) throw new SessionExpiree();
+  let json = null;
+  try { json = JSON.parse(texte); } catch (e) { json = null; }
   if (!sessionValide(json)) throw new SessionExpiree();
   return true;
 }
@@ -126,7 +193,15 @@ async function allerA(s, chemin) {
   let rep;
   try {
     rep = await s.page.goto(url, { waitUntil: 'networkidle', timeout: 45000 });
+    if (await estDefiCloudflare(s.page, rep)) {
+      if (!(await attendreDefiCloudflare(s.page))) {
+        throw new Erreur2424('BLOQUE_CLOUDFLARE', 'Cloudflare a présenté un défi que le vrai navigateur n\'a pas pu '
+          + 'terminer (aucun contournement tenté).');
+      }
+      rep = await s.page.goto(url, { waitUntil: 'networkidle', timeout: 45000 }).catch(() => rep); // vraie page après clearance
+    }
   } catch (e) {
+    if (e instanceof Erreur2424) throw e;
     throw new Erreur2424('RESEAU', `Page 2424media injoignable : ${new URL(url).pathname} (aucun nouvel essai).`);
   }
   verifierArret(s);
@@ -140,5 +215,5 @@ async function fermer(s) {
   if (s && s.navigateur) await s.navigateur.close().catch(() => {});
 }
 
-module.exports = { NOM_COOKIE, sourceSession, sessionValide, estPageConnexion, ouvrir, verifierSession, verifierArret,
-  autoriserChemin, allerA, fermer };
+module.exports = { NOM_COOKIE, MARQUEURS_DEFI, sourceSession, sessionValide, estPageConnexion, estDefiCloudflare,
+  attendreDefiCloudflare, ouvrir, verifierSession, verifierArret, autoriserChemin, allerA, fermer };

@@ -10,22 +10,55 @@ const { lireCampagnes } = require('../lecture/lire-campagnes');
 const { executer } = require('../lancer');
 const A = require('../authentification');
 
-// Sonde Cloudflare : une seule page permise (/api/auth/session), pour distinguer « bloqué par Cloudflare »
-// de « session expirée » (les deux font échouer la lecture). Ne garde que statut et indices, jamais le contenu.
+// Sonde : distingue clairement QUATRE états, sans jamais contourner Cloudflare.
+//   LECTURE_OK        : vraie page atteinte + session valide.
+//   BLOQUE_CLOUDFLARE : défi Cloudflare présent et non terminé par le vrai navigateur.
+//   SESSION_EXPIREE   : site atteint (défi absent ou résolu) mais renvoi connexion / aucun compte.
+//   ERREUR_RESEAU     : site injoignable / erreur technique.
+// On passe par une PAGE HTML (où le défi « managé » peut se terminer dans le vrai navigateur) avant l'API JSON.
+// Ne garde que statut et indices, jamais le contenu ni la session.
+const entete = (rep, nom) => { try { return rep ? (rep.headers()[nom] || null) : null; } catch (e) { return null; } };
+const marqueDefi = (t) => /just a moment|cf-chl|challenge-platform|attention required|checking your browser/i.test(t || '');
+
 async function sonder(env) {
   let s;
   try {
     s = await A.ouvrir({ lectureSeule: true, env });
-    const rep = await s.page.goto(`${s.base}/api/auth/session`, { waitUntil: 'load', timeout: 45000 });
+    let defi_vu = false;
+    let defi_resolu = null;
+    const repPage = await s.page.goto(`${s.base}/clipper/campaigns`, { waitUntil: 'domcontentloaded', timeout: 45000 })
+      .catch(() => null);
+    if (!repPage) return { diagnostic: 'ERREUR_RESEAU', statut: null, defi_cloudflare: false, json: false, connecte: false };
+    const statutPage = repPage.status();
+    if (await A.estDefiCloudflare(s.page, repPage)) {
+      defi_vu = true;
+      defi_resolu = await A.attendreDefiCloudflare(s.page);
+      if (!defi_resolu) {
+        return { diagnostic: 'BLOQUE_CLOUDFLARE', statut: statutPage, cf_mitigated: entete(repPage, 'cf-mitigated'),
+          defi_cloudflare: true, defi_resolu: false, json: false, connecte: false };
+      }
+    }
+    if (A.estPageConnexion(s.page.url())) {
+      return { diagnostic: 'SESSION_EXPIREE', statut: statutPage, defi_cloudflare: defi_vu, defi_resolu,
+        json: false, connecte: false };
+    }
+    const rep = await s.page.goto(`${s.base}/api/auth/session`, { waitUntil: 'load', timeout: 30000 }).catch(() => null);
+    const statut = rep ? rep.status() : null;
     const texte = rep ? await rep.text().catch(() => '') : '';
-    const h = rep ? rep.headers() : {};
     let json = null;
     try { json = JSON.parse(texte); } catch (e) { /* pas du JSON */ }
-    return { statut: rep ? rep.status() : null, cf_mitigated: h['cf-mitigated'] || null,
-      serveur: h.server || null, defi_cloudflare: /just a moment|cf-chl|challenge-platform|attention required/i.test(texte),
-      json: json !== null, connecte: A.sessionValide(json) };
+    if ((statut && statut === 403) || marqueDefi(texte)) {
+      return { diagnostic: 'BLOQUE_CLOUDFLARE', statut, cf_mitigated: entete(rep, 'cf-mitigated'),
+        defi_cloudflare: true, defi_resolu, json: json !== null, connecte: false };
+    }
+    const connecte = A.sessionValide(json);
+    return { diagnostic: connecte ? 'LECTURE_OK' : 'SESSION_EXPIREE', statut, cf_mitigated: entete(rep, 'cf-mitigated'),
+      serveur: entete(rep, 'server'), defi_cloudflare: defi_vu, defi_resolu, json: json !== null, connecte };
   } catch (e) {
-    return { erreur: e.constructor && e.constructor.name ? e.constructor.name : 'Erreur' };
+    const code = e && e.code ? e.code : (e && e.constructor && e.constructor.name ? e.constructor.name : 'Erreur');
+    const diagnostic = code === 'SESSION_EXPIREE' || code === 'SessionExpiree' ? 'SESSION_EXPIREE'
+      : code === 'BLOQUE_CLOUDFLARE' ? 'BLOQUE_CLOUDFLARE' : 'ERREUR_RESEAU';
+    return { diagnostic, erreur: code, defi_cloudflare: diagnostic === 'BLOQUE_CLOUDFLARE', json: false, connecte: false };
   } finally {
     await A.fermer(s);
   }
@@ -57,9 +90,13 @@ async function principal() {
   };
   fs.writeFileSync(sortie, JSON.stringify(bilan, null, 2));
   // journal public : compteurs seulement
-  console.log(`[essai] ok=${bilan.ok} code=${bilan.code} duree=${bilan.duree_s}s campagnes=${bilan.campagnes.length}` +
-    ` cloudflare=${(bilan.cloudflare || []).length} bloquees=${bilan.requetes_bloquees}` +
-    ` sonde_statut=${sonde.statut} defi_cloudflare=${sonde.defi_cloudflare} connecte=${sonde.connecte}`);
+  console.log(`[essai] diagnostic=${sonde.diagnostic} ok=${bilan.ok} code=${bilan.code} duree=${bilan.duree_s}s` +
+    ` campagnes=${bilan.campagnes.length} cloudflare=${(bilan.cloudflare || []).length} bloquees=${bilan.requetes_bloquees}` +
+    ` sonde_statut=${sonde.statut} defi=${sonde.defi_cloudflare} defi_resolu=${sonde.defi_resolu} connecte=${sonde.connecte}`);
 }
 
-principal().catch((e) => { console.error('[essai] erreur inattendue'); process.exitCode = 1; });
+if (require.main === module) {
+  principal().catch((e) => { console.error('[essai] erreur inattendue'); process.exitCode = 1; });
+}
+
+module.exports = { sonder };

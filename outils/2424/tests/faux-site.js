@@ -10,12 +10,18 @@ const os = require('os');
 const PAGES = path.join(__dirname, 'pages');
 const FAUSSE_SESSION = 'eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2R0NNIn0.FAUSSE-SESSION-DE-TEST-0123456789abcdef.zzz';
 
-function demarrer({ session = true, liste = 'liste.html', offre = 'offre.html', rejointe = 'campagne-rejointe.html' } = {}) {
+// `defi` simule un défi « managé » Cloudflare SANS rien contourner côté test :
+//   'resoluble' : tant que le cookie cf_clearance=ok est absent, toute page renvoie un interstitiel 403
+//                 « Just a moment » dont le script (exécuté par un VRAI navigateur) pose le cookie puis recharge ;
+//   'permanent' : interstitiel qui ne se résout jamais (pour tester l'état BLOQUE_CLOUDFLARE).
+function demarrer({ session = true, liste = 'liste.html', offre = 'offre.html', rejointe = 'campagne-rejointe.html',
+  defi = null } = {}) {
   const requetes = [];
   const serveur = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://x');
     requetes.push({ methode: req.method, chemin: url.pathname });
     const connecte = session && (req.headers.cookie || '').includes(FAUSSE_SESSION);
+    const aClearance = (req.headers.cookie || '').includes('cf_clearance=ok');
     const envoyer = (fichier, code = 200) => {
       res.writeHead(code, { 'content-type': 'text/html; charset=utf-8' });
       res.end(fs.readFileSync(path.join(PAGES, fichier)));
@@ -24,6 +30,15 @@ function demarrer({ session = true, liste = 'liste.html', offre = 'offre.html', 
     if (url.pathname.startsWith('/_next/static/')) {
       res.writeHead(200, { 'content-type': url.pathname.endsWith('.css') ? 'text/css' : 'text/javascript' });
       return res.end(url.pathname.endsWith('.css') ? 'body{margin:0}' : '/* script fictif */');
+    }
+    // Défi Cloudflare : devant TOUT (pages HTML ET API) tant que la clearance n'est pas posée.
+    if (defi && !aClearance && !url.pathname.startsWith('/cdn-cgi/')) {
+      res.writeHead(403, { 'content-type': 'text/html; charset=utf-8', 'cf-mitigated': 'challenge' });
+      const script = defi === 'resoluble'
+        ? '<script>document.cookie="cf_clearance=ok; path=/";location.reload();</script>'
+        : '';
+      return res.end(`<!doctype html><html><head><title>Just a moment...</title></head>`
+        + `<body>checking your browser before accessing${script}</body></html>`);
     }
     if (url.pathname === '/api/auth/session') {
       res.writeHead(200, { 'content-type': 'application/json' });

@@ -62,6 +62,12 @@ def diagnostic(lu: dict) -> str:
     if lu.get("ok"):
         return "ok"
     sonde = lu.get("sonde") or {}
+    # Diagnostic explicite de la sonde (vrai navigateur, 4 états) — prioritaire sur l'ancienne déduction.
+    direct = {"LECTURE_OK": "ok", "BLOQUE_CLOUDFLARE": "cloudflare",
+              "SESSION_EXPIREE": "session_expiree", "ERREUR_RESEAU": "reseau"}.get(sonde.get("diagnostic"))
+    if direct:
+        # Un défi Cloudflare RÉSOLU puis session invalide est une vraie session expirée, pas un blocage.
+        return direct
     if sonde.get("defi_cloudflare") or sonde.get("cf_mitigated") or sonde.get("statut") in (403, 429, 503):
         return "cloudflare"
     if lu.get("code") == "SESSION_EXPIREE" or (sonde.get("json") and not sonde.get("connecte")):
