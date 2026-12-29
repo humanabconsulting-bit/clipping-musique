@@ -25,3 +25,9 @@ def test_a6_qualites_reference():
     tailles = [int(x.split("\\fs")[1].split("\\")[0]) for x in s.split("\n") if "\\fs" in x]
     assert max(tailles) > 97                                             # plus grand que A5
     assert neon._taille_mesuree("M'ENRICHIR", 140, 4, 860) <= 140
+
+
+def test_a6_centre_exact():
+    s = _s("A6")
+    assert "\\pos(540," in s and "\\pos(485," not in s
+    assert "\\pos(540," not in neon.evenements(MOTS, 6, {"variante": "A5"}, x=485)[0]

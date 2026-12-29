@@ -29,7 +29,7 @@ VARIANTES = {
     "A6": {"coeur": "#FF4D00", "orange": "#FF4D00", "neon": "#FF4000", "halo2": "#FF3300",
            "neon_op": 47, "neon_flou": 4, "neon_bord": 4, "halo_op": 22, "halo_flou": 20, "halo_bord": 10,
            "taille": 84, "taille_forte": 140, "largeur_max": 860, "mesure": True, "apparition_tous": True,
-           "lettre_bord": 1.6},
+           "lettre_bord": 1.6, "centre": True, "largeur_max_centre": 820},
     "B": {"coeur": "#FFB066", "orange": "#FF7A20", "neon": "#FF5E00", "halo2": "#FF4500",
           "neon_op": 50, "neon_flou": 4, "halo_op": 20, "halo_flou": 13, "taille": 65, "taille_forte": 101},
     "C": {"coeur": "#FFC88E", "orange": "#FF7A20", "neon": "#FF5E00", "halo2": "#FF4500",
@@ -85,6 +85,9 @@ def _taille(texte: str, base: int, esp: float, largeur: int) -> int:
 
 def evenements(mots: list[dict], duree: float, reglage: dict | None = None, energie=None, x: int = 540) -> list[str]:
     r = {**DEFAUT, **VARIANTES.get((reglage or {}).get("variante", "B"), {}), **(reglage or {})}
+    if r.get("centre"):     # 29/12 (A6) : paroles au centre EXACT de l'image, plus de décalage vers la gauche ;
+        x = 540             # largeur réduite pour ne jamais toucher les boutons TikTok à droite
+        r["largeur_max"] = min(r["largeur_max"], r.get("largeur_max_centre", 820))
     ms = []
     for w in mots:
         m = _nettoie(w.get("mot", ""))
