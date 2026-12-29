@@ -89,3 +89,15 @@ def categorie(compte, preuve, fichier):
     """Diagnostic → l'une des catégories propriétaire (hors EXCLUE_*/REFERENCE_PROTEGEE,
     décidées par le statut de la vidéo dans audit_typo)."""
     return CATEGORIES.get(diagnostic(compte, preuve, fichier), "TYPO_A_VERIFIER")
+
+
+def controler_rendu(compte, reglage_neon, fichier, largeur_texte, *,
+                    test_reference, rendu_verifie):
+    """À appeler par le moteur APRÈS l'export final d'un clip : construit la preuve depuis le
+    réglage néon réellement exécuté + le master, puis renvoie (preuve, diagnostic).
+    Le moteur écrit preuve dans decision['preuve_typo'] et diagnostic dans decision['typo_diag'].
+    `rendu_verifie` ne doit être True que si le rendu a réellement été contrôlé (par ex. image
+    extraite après compression) — jamais par défaut."""
+    preuve = preuve_depuis_reglage(reglage_neon, fichier, largeur_texte,
+                                   test_reference=test_reference, rendu_verifie=rendu_verifie)
+    return preuve, diagnostic(compte, preuve, fichier)

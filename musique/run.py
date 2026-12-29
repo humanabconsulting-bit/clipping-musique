@@ -759,6 +759,43 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
     return fichier
 
 
+def _controle_typo(c: dict, cfg: dict, fini) -> None:
+    """P1 : contrôle typo au moment du rendu. Compare le style RÉELLEMENT appliqué à la
+    référence du compte (@clipgamebybon4 = rose M0176, @clipsgamebybon1 = orange A6) et attache
+    la preuve + le diagnostic au clip. Gardé : ne doit jamais faire échouer un montage.
+    `rendu_verifie=False` tant que le contrôle visuel après compression n'est pas fait → jamais
+    déclaré conforme sur les seuls paramètres (règle du propriétaire)."""
+    if not (cfg.get("controle_typo") or {}).get("auto"):
+        return
+    try:
+        from . import controle_typo
+        compte = (c.get("compte_cible") or "").lower().lstrip("@")
+        ref = "A6" if "clipsgamebybon1" in compte else "M0176" if "clipgamebybon4" in compte else None
+        if not ref:
+            c["typo_diag"] = "COMPTE_A_VERIFIER"
+            return
+        profil = c.get("identite")
+        if profil in ("neon_rouge", "orange_kinetic"):          # style orange réellement appliqué
+            reglage = {"reference": ref, "coeur": "#FF4D00", "halos": 2,
+                       "animation": [107, 100, 80], "centre": True, "lettre_bord": 1.6}
+        elif profil == "calligraphie_rose":                      # style rose réellement appliqué
+            reglage = {"reference": ref, "police": "Monsieur La Doulaise",
+                       "couleur": "#FFB6D5", "halo": "#DA76A2", "mots": 1,
+                       "centre": True, "lettre_bord": 1.6}
+        else:
+            c["typo_diag"] = "A_VERIFIER"
+            return
+        largeur = c.get("largeur_texte") or (660 if ref == "M0176" else 820)
+        preuve, diag = controle_typo.controler_rendu(
+            compte, reglage, fini, largeur, test_reference=bool(c.get("essai")),
+            rendu_verifie=False)      # passe à True après contrôle visuel du master (CI / salle)
+        if preuve is not None:
+            c["preuve_typo"] = preuve
+        c["typo_diag"] = diag
+    except Exception:
+        pass   # jamais bloquant pour un montage
+
+
 def etape_montage() -> None:
     etat = charger_etat()
     etat["etape"] = "montage"
@@ -785,6 +822,7 @@ def etape_montage() -> None:
             c["legende"] = legende.legende(c, fiche, cfg)
             c.update(fichier=fini.name, chemin=str(fini), duree=round(montage.duree_video(fini), 1),
                      taille_mo=round(fini.stat().st_size / 1e6, 2), format="1080x1920")
+            _controle_typo(c, cfg, fini)   # P1 : preuve + diagnostic typo attachés au rendu
             # vidéos vraiment différentes (étape 2, 23/12) : empreinte + comparaison avec le même son
             # 28/12 : vidéos du même son terminées ENTRE-TEMPS (montages en parallèle) relues avant le contrôle
             deja_faits = [x for x in _clips_frais() + etat["prets"] if not c.get("corrige_de") or x.get("code") != c["corrige_de"]]

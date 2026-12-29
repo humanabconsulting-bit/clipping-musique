@@ -16,6 +16,10 @@ from __future__ import annotations
 from . import controle_typo
 
 NE_JAMAIS_TOUCHER = {"M0146"}
+# Références / étalons artistiques protégés (validés, conservés intacts) même si la fiche
+# locale ne porte pas encore le drapeau `reference`. Source : inventaire validé.
+REFERENCES_PROTEGEES = {"M0050", "M0137", "M0143", "M0164", "M0166",
+                        "M0175", "M0176", "M0177", "M0178", "M0183"}
 STATUTS_REFUSES = {"rejete"}                       # refus définitif
 # statuts « actifs » concernés par la remise aux normes
 STATUTS_ACTIFS = {"en_attente", "approuve", "valide", "planifie", "a_refaire", "bloque"}
@@ -33,8 +37,8 @@ def _soumise(d: dict, ids_soumis: set) -> bool:
 
 
 def _protegee(c: dict, d: dict) -> bool:
-    return bool(c.get("essai") or c.get("reference") or c.get("etalon")
-                or d.get("statut") == "reference" or c.get("protegee"))
+    return bool(c.get("code") in REFERENCES_PROTEGEES or c.get("essai") or c.get("reference")
+                or c.get("etalon") or d.get("statut") == "reference" or c.get("protegee"))
 
 
 def _hors_perimetre(c: dict, d: dict) -> bool:
@@ -92,7 +96,7 @@ def resume(fiches: list[dict]) -> dict:
     from collections import Counter
     cats = Counter(f["categorie"] for f in fiches)
     actives = [f for f in fiches if f["intervention"] in ("CONSERVER", "REFAIRE", "VERIFIER")]
-    return {
+    r = {
         "analysees": len(fiches),
         "stock_actif": len(actives),
         "conformes": cats.get("TYPO_CONFORME", 0),
@@ -103,9 +107,15 @@ def resume(fiches: list[dict]) -> dict:
         "deja_soumises": cats.get("EXCLUE_DEJA_SOUMISE", 0),
         "references_protegees": cats.get("REFERENCE_PROTEGEE", 0),
         "hors_perimetre": cats.get("HORS_PERIMETRE", 0),
+        "protegees_planifiees": cats.get("PLANIFIEE_PROTEGEE", 0),  # M0146 : comptée, jamais touchée
         "publiees_modifiees": 0,   # invariant de sécurité : jamais modifié ici
         "soumises_modifiees": 0,
     }
+    # Contrôle d'intégrité : toutes les catégories sont bien comptées (total = analysees).
+    total = sum(cats.values())
+    r["non_classees"] = r["analysees"] - total if total <= r["analysees"] else 0
+    assert sum(cats.values()) == r["analysees"], "catégories manquantes dans le résumé"
+    return r
 
 
 if __name__ == "__main__":  # python3 -m musique.audit_typo <DONNEES>

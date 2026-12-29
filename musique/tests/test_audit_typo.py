@@ -56,6 +56,30 @@ class Tests(unittest.TestCase):
         pb = controles.publiable(clip("M9"), {"accord": True}, {})
         self.assertEqual(pb, [])
 
+    def test_controler_rendu_bon_style_non_certifie(self):
+        # Bon style orange sur @clipsgamebybon1, mais rendu non vérifié -> jamais conforme sur params seuls.
+        t = tempfile.TemporaryDirectory(); self.addCleanup(t.cleanup)
+        m = Path(t.name) / "v.mp4"; m.write_bytes(b"x")
+        reglage = {"reference": "A6", "coeur": "#FF4D00", "halos": 2, "animation": [107, 100, 80],
+                   "centre": True, "lettre_bord": 1.6}
+        _, diag = controle_typo.controler_rendu("clipsgamebybon1", reglage, m, 800,
+                                                test_reference=True, rendu_verifie=False)
+        self.assertEqual(diag, "A_VERIFIER")
+
+    def test_controler_rendu_mauvais_style_sur_compte(self):
+        # Style rose rendu sur un compte @clipsgamebybon1 (réf A6) -> non conforme.
+        t = tempfile.TemporaryDirectory(); self.addCleanup(t.cleanup)
+        m = Path(t.name) / "v.mp4"; m.write_bytes(b"x")
+        reglage = {"reference": "A6", "police": "Monsieur La Doulaise", "couleur": "#FFB6D5",
+                   "halo": "#DA76A2", "mots": 1, "centre": True, "lettre_bord": 1.6}
+        _, diag = controle_typo.controler_rendu("clipsgamebybon1", reglage, m, 600,
+                                                test_reference=True, rendu_verifie=True)
+        self.assertEqual(diag, "A_REFAIRE")
+
+    def test_m0050_reference_protegee(self):
+        f = self.fiches([clip("M0050")], {"m0050": {"statut": "approuve", "chaine": "@clipgamebybon4"}})
+        self.assertEqual(f["M0050"]["categorie"], "REFERENCE_PROTEGEE")
+
     def test_resume_invariants_zero(self):
         r = audit_typo.resume(audit_typo.auditer([clip("M1")], {"m1": {"statut": "publie"}}, {}))
         self.assertEqual(r["publiees_modifiees"], 0)
