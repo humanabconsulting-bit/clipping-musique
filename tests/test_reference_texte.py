@@ -8,7 +8,7 @@ from pathlib import Path
 from musique import montage, texte
 
 RACINE = Path(__file__).resolve().parent.parent
-EMPREINTE_EVENEMENTS = "756a55c955ae86543f7100d6c6d53b5ff7d07650ae5afe14953163c46f8f88a3"
+EMPREINTE_EVENEMENTS = "1cff5812c640a57020735876c7963b7b5e0c16c5d4c18a16641064a8ec05ee21"
 EMPREINTE_POLICE = "dd3e04fbe661a7a70ff87b56b446e57a2605de5659c84d35ef58f4606ee68fad"
 
 
@@ -32,7 +32,7 @@ def test_evenements_texte_identiques_a_la_reference():
     ev = _evenements()
     s = "\n".join(ev)
     assert "Monsieur La Doulaise" in s and "\\bord1.6" in s          # police et lettres un peu épaissies
-    assert "&H00D5B6FF&" in s and "&H00A276DA&" in s                    # rose #FFB6D5 + halo #DA76A2 (ASS = BGR)
+    assert "&H00BF80FF&" in s and "&H00A276DA&" in s                    # rose #FF80BF (MASTER validé 30/12) + halo #DA76A2 (ASS = BGR)
     assert "\\pos(540," in s and "\\an5" in s                            # un mot à la fois, au centre
     assert hashlib.sha256(s.encode()).hexdigest() == EMPREINTE_EVENEMENTS
 
