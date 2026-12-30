@@ -133,6 +133,14 @@ FICHIER_CALLI = Path(__file__).resolve().parent.parent / "polices" / "MonsieurLa
 # @clipgamebybon4 — aucune ancienne vidéo refaite pour un motif typographique. Ne touche pas l'orange A6.
 CALLI_ROSE_MASTER = "#FF80BF"           # B+ validé (RGB 255,128,191)
 CALLI_HALO = "#DA76A2"                   # halo rose poudré (inchangé)
+CALLI_GLOW_BOOST = 1.0                    # B+30 : >1.0 = +X% d'opacité sur les couches de lueur rose (défaut 1.0 = inchangé)
+CALLI_MASQUE_SEUL = False                 # 30/12 : True = ASS du MASQUE NET seul (lettres blanches, aucun halo) pour le glow numpy
+
+def _alpha_plus(a: int, boost: float) -> int:
+    """Augmente l'OPACITE d'une couche ASS de `boost` (1.3 = +30 %) sans changer son bord ni son flou.
+    En ASS, alpha 0x00 = opaque, 0xFF = transparent : opacité = (255-alpha)/255."""
+    op = min(1.0, max(0.0, (255 - a) / 255.0) * boost)
+    return max(0, min(255, round(255 * (1 - op))))
 COULEURS_CALLI = (CALLI_ROSE_MASTER, CALLI_HALO)  # lettres (cœur master B+), halo
 
 # Profil MASTER centralisé — SOURCE UNIQUE pour le rendu ET le contrôle (évite toute contradiction).
@@ -245,7 +253,16 @@ def _neon(mots: list[dict], duree: float, couleurs: tuple, y: int) -> list[str]:
                                ("\\bord8\\blur16\\alpha&HA0&", "\\bord16\\blur30\\alpha&H90&",
                                 "\\bord4\\blur7\\alpha&H50&"))
         if calli:  # traits plus fins que Kanit : ombre et halo serré un peu plus larges, lettres épaissies
-            ombre, serre = "\\bord5\\blur6\\alpha&H60&", "\\bord4\\blur4\\alpha&H88&"
+            ombre = "\\bord5\\blur6\\alpha&H60&"
+            # B+30 (30/12) : CALLI_GLOW_BOOST augmente l'OPACITE des couches de lueur rose (couche 2 « grand » #FF80BF
+            # + couche 3 « serré » halo poudré), sans toucher au bord ni au flou → plus brillant, jamais plus large/flou.
+            ga, sa = _alpha_plus(0x90, CALLI_GLOW_BOOST), _alpha_plus(0x88, CALLI_GLOW_BOOST)
+            grand = f"\\bord16\\blur30\\alpha&H{ga:02X}&"
+            serre = f"\\bord4\\blur4\\alpha&H{sa:02X}&"
+        if calli and CALLI_MASQUE_SEUL:  # MASQUE NET seul : lettres blanches opaques, aucune couche de halo, pas de reflet
+            ev.append(f"Dialogue: 4,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c&HFFFFFF&\\bord1.6\\3c&HFFFFFF&"
+                      f"\\shad0\\blur0{apparition}}}{texte_mot}")
+            continue
         ev.append(f"Dialogue: 1,{debut_t},{fin_t},Neon,,0,0,0,,{{{pos}\\c&H000000&\\3c&H000000&{ombre}"
                   f"{apparition}}}{texte_mot}")
         if grand:  # « padres » (09/12) : plus de grand halo, rendu brut

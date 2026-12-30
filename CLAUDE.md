@@ -44,6 +44,7 @@ Détail et historique de chaque décision : `HISTORIQUE.md` (à lire seulement s
 - **@clipgamebybon4 : calligraphie rose** (16/12, M0050) ; référence de qualité = **M0176** (28/12). Monsieur La Doulaise,
   lettres #FFB6D5, halo #DA76A2, un mot à la fois, ~660 px max, `\bord1.6`, x 540 ; texte dessiné en 2× puis réduit
   (`texte_superechantillonnage: 2`). Figé par `tests/test_reference_texte.py`.
+  **Référence officielle (30/12) = `ROSE_BPLUS_CODEX_MASTER_V1`** (cœur #FF80BF, glow NumPy, voir `docs/ROSE_BPLUS_CODEX_MASTER_V1.md`, code `musique/rose_codex.py`) : futures productions @clipgamebybon4 uniquement, chantier esthétique CLOS.
 - **@clipsgamebybon1 : blanc / orange, variante A6** (validée le 29/12, essais M0178 / M0183) : couleurs de A5 (#FF4D00),
   taille mesurée avec la vraie police, halo en 2 couches, apparition 107 %→100 % sur tous les mots, paroles au CENTRE
   EXACT (540 px, 820 px max). Retour possible : `variante: A5`. Figé par `tests/test_reference_orange.py`.
