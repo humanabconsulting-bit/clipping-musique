@@ -414,7 +414,7 @@ def clips_campagne(clips: list[dict], cle: str, titre: str) -> list[dict]:
 
 def etat_clip(c: dict, decisions: dict) -> str:
     d = decisions.get(c["id"], {})
-    if c.get("essai"):
+    if c.get("essai") or c.get("demo"):
         return "essai"                          # démonstration (identité visuelle) : hors stock, jamais planifiée
     if d.get("statut") == "rejete" or d.get("opposition") or c.get("ecartee"):
         return "refusee"                        # écartée par le contrôle qualité : ne compte pas, on en refait une
@@ -422,6 +422,11 @@ def etat_clip(c: dict, decisions: dict) -> str:
         return "publiee"
     if d.get("statut") == "manuel":            # postée à la main par le propriétaire
         return "publiee"
+    if (d.get("statut") in {"remplace", "remplacee", "bloque", "refuse", "archive"}
+            or d.get("note_archivage") or c.get("remplacee_par") or c.get("nudite")
+            or c.get("visuels_autorises") is False or c.get("quasi_doublon")
+            or (isinstance(d.get("a_refaire"), dict) and d["a_refaire"].get("fait"))):
+        return "refusee"
     v = c.get("video") or {}
     if c.get("fichier") and (not v or v.get("type") == "supprime") and not d.get("prevu_le"):
         return "sans_fichier"                  # fichier perdu (montage d'une ancienne session) : ne compte pas en stock
@@ -621,6 +626,65 @@ class TracklistFiable:
         return not m.get("titres") and 0 < m.get("echecs", 0) < self.seuil
 
 
+def etat_stock(c, decisions):
+    """Sépare l'état historique du nombre de variantes utilisables. Ne change aucune décision."""
+    etat = etat_clip(c, decisions)
+    if etat != "prete":
+        return etat
+    d = decisions.get(c["id"], {})
+    reprise = d.get("a_refaire")
+    if (d.get("verification_requise") or d.get("bloque") or
+            (isinstance(reprise, dict) and not reprise.get("abandonne_le"))):
+        return "suspendue"
+    if c.get("nudite_doute") and not d.get("nudite_ok"):
+        return "suspendue"
+    if (c.get("video") or {}).get("type") != "release":
+        return "sans_fichier"
+    if c.get("fichier") and not c.get("duree_libre"):
+        try:
+            if not 30 <= float(c.get("duree")) <= 45:
+                return "hors_duree"
+        except (ValueError, TypeError):
+            return "hors_duree"
+    return etat
+
+
+def stock_campagne(clips, decisions, cid, cle, titres):
+    """Ne pas emprunter le stock d'un autre album du même artiste."""
+    return [x for x in clips if x.get("artiste") == cle
+            and decisions.get(x["id"], {}).get("campagne") in (None, "", cid)
+            and any(meme_titre(x.get("titre_son", ""), t) for t in titres)]
+
+
+def filtrer_attentes(jobs, evals, clips, decisions, base):
+    """Les jobs sont recalculés à chaque cycle. Aucune relance directe depuis Studio."""
+    from . import paroles_verifiees as pv
+    libres = []
+    for j in jobs:
+        cid = j["campagne"]
+        cle = pv.cle(j["artiste"], j["titre"], Path(j["source"]).name)
+        attendre = set()
+        for c in clips:
+            if c.get("paroles_cle") != cle or not c.get("paroles_a_verifier"):
+                continue
+            d = decisions.get(c["id"], {})
+            if d.get("campagne") != cid or etat_stock(c, decisions) != "prete":
+                continue
+            if d.get("statut", c.get("statut", "en_attente")) not in ("attente", "en_attente"):
+                continue
+            if not c.get("paroles_mots") or not c.get("fin") or c.get("debut") is None:
+                continue
+            if not pv.mots_valides(cle, c["debut"], c["fin"], base=base):
+                attendre.add((c["debut"], c["fin"]))
+        if attendre:
+            ev = evals[cid]
+            ev["statut_production"] = "EN_ATTENTE_VALIDATION_PAROLES"
+            ev.setdefault("motifs", []).append(f"{len(attendre)} passage(s) à relire dans Studio")
+        else:
+            libres.append(j)
+    return libres
+
+
 def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en_cours: dict, a: dict,
             sons: list[str], banque: dict | None = None, stats_titres: dict | None = None,
             medias: dict | None = None, tracklist=None, resoudre=None, assets=None) -> list[dict]:
@@ -643,7 +707,8 @@ def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en
             # projet complet : plusieurs morceaux, volume adapté au budget / aux jours / aux performances
             faits = {}
             for x in clips:
-                if x.get("artiste") == cle and etat_clip(x, decisions) not in ("refusee", "essai"):   # refusées / essais : non comptés
+                if (x.get("artiste") == cle and decisions.get(x["id"], {}).get("campagne") in (None, "", cid)
+                        and etat_stock(x, decisions) in ("prete", "programmee", "publiee")):   # refusées / essais : non comptés
                     k = strategie.norm(re.split(r"[(\[]| feat| ft", x.get("titre_son") or "", flags=re.I)[0])
                     faits[k] = faits.get(k, 0) + 1
             def source_album(banque_sons, artiste, morceau):
@@ -661,7 +726,8 @@ def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en
             if not a_faire:
                 # volume initial atteint : on ENTRETIENT un stock de vidéos prêtes (comme pour un single), sur le
                 # morceau prêt le moins travaillé (le brief d'abord) — production continue tant que la campagne vit
-                pretes = sum(1 for x in clips if x.get("artiste") == cle and etat_clip(x, decisions) == "prete")
+                pretes = sum(etat_stock(x, decisions) == "prete" for x in stock_campagne(
+                    clips, decisions, cid, cle, ev["morceaux"]))
                 manque_stock = a["stock_min"] - pretes
                 prets = [m for m in pl["morceaux"]
                          if strategie.matiere(cle, m["titre"], sons, banque or {}, source_album)["pret"]]
@@ -696,8 +762,9 @@ def besoins(evals: dict, campagnes: dict, clips: list[dict], decisions: dict, en
                              "options": options_variantes(d, ev.get("contraintes", []))})
             continue
         deja = clips_campagne(clips, cle, titre)
-        etats = [etat_clip(x, decisions) for x in deja]
-        utiles = [e for e in etats if e not in ("refusee", "essai")]
+        etats = [etat_stock(x, decisions) for x in stock_campagne(deja, decisions, cid, cle, [titre])]
+        ev["stock"] = {k: etats.count(k) for k in sorted(set(etats))}
+        utiles = [e for e in etats if e in ("prete", "programmee", "publiee")]
         if len(utiles) < a["variantes_initiales"]:
             n = a["variantes_initiales"] - len(utiles)
         elif etats.count("prete") < a["stock_min"]:
@@ -1236,6 +1303,9 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
                                     passages_avant_demande=int(a.get("passages_avant_demande_tracklist", 3)))
     jobs = besoins(evals, campagnes, clips, decisions, en_cours, a, sons, banque, stats_titres, medias=reg, assets=assets,
                    tracklist=tracklist, resoudre=resoudre)
+    if jobs and a.get("attendre_paroles_studio") is True:
+        from .commun import DATA, lire
+        jobs = filtrer_attentes(jobs, evals, clips, decisions, lire(DATA / "paroles_verifiees.json", {}) or {})
     res["montages"] = jobs
     for cid, ev in evals.items():          # son manquant : le moteur de récupération cherche partout (rien téléchargé ici)
         if ev.get("bloque") == "son manquant" and assets is not None:
@@ -1280,7 +1350,7 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
             if actif:
                 d = decisions.setdefault(c["id"], {})
                 d.setdefault("campagne", cid)
-            if not d.get("chaine_prevue") and etat_clip(c, decisions) == "prete" and not c.get("nudite"):
+            if not d.get("chaine_prevue") and etat_stock(c, decisions) == "prete" and not c.get("nudite"):
                 ch = None
                 for k in range(14):          # compte plein aujourd'hui : on regarde les jours suivants
                     ch = choisir_compte(c, cfg.get("chaines", []), decisions, cid,
@@ -1292,7 +1362,7 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
                     if actif:
                         d["chaine_prevue"] = ch
             if d.get("chaine_prevue") and not d.get("horaire_propose") and not d.get("prevu_le") \
-                    and etat_clip(c, decisions) == "prete" and actif:
+                    and etat_stock(c, decisions) == "prete" and actif:
                 fiche_ch = next((x for x in cfg.get("chaines", []) if x["nom"] == d["chaine_prevue"]), None)
                 if fiche_ch:
                     d["son"] = d.get("son") or f"{c['artiste']}/{c.get('titre_son', '')}"
@@ -1541,6 +1611,12 @@ def main(argv=None) -> int:
         ecrire(fc, camp_fichier)
         ecrire(DECISIONS, decisions)
         ecrire(DATA / "agence.json", etat)
+        # Préparation locale uniquement, dans le même passage. Aucun appel réseau.
+        if not vrai(regl(cfg, charger_commandes())["pause"]):
+            from . import soumissions
+            chemin = DATA / "soumissions_2424.json"
+            soumissions.actualiser_file(chemin, clips, decisions, camp_fichier["campagnes"],
+                                       lire(DATA / "publications_2424.json", {}), now)
     return 0
 
 

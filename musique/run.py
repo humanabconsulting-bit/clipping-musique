@@ -632,6 +632,8 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
         # ÉTAPE 4 (23/12) : confiance mot par mot ; seuls les mots sûrs sont écrits, jamais de mot inventé
         if not any("confiance" in w for w in mots):
             mots = paroles.filtrer_confiance(mots, origine, cfg, log)
+        if not verifiees and not c.get("demo") and not params.get("paroles_exactes"):
+            mots = pv.appliquer_zones(k_par, c["debut"], c["fin"], mots)
         bil = paroles.bilan(mots)
         mots = paroles.affiches(mots)
         c.update(paroles_source=origine, langue=langue, paroles=" ".join(w["mot"] for w in mots),

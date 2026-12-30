@@ -26,14 +26,52 @@ function verifierAutorisation(fiche, pubs, id, lien, confirmer) {
   const a = fiche.autorisation_soumission;
   if (!a || a.par !== 'proprietaire' || !a.le) throw new C.ActionBloquee('aucune autorisation écrite de soumission');
   if (!RE_TIKTOK.test(String(lien || ''))) throw new C.ActionBloquee('lien TikTok invalide');
-  if (pubs.publications[lien]) throw new C.ActionBloquee('vidéo déjà soumise');
+  if (Object.entries(pubs.publications).some(([url,p])=>[url,p?.lien].some(x=>
+    String(x||'').split(/[?#]/)[0].replace(/\/$/,'').split('/').pop()===lien.split('/').pop()))) throw new C.ActionBloquee('vidéo déjà soumise');
   if (confirmer !== lien) throw new C.ActionBloquee('--confirmer doit répéter exactement le lien');
 }
 
+// Seconde barrière pour les appels directs hors du moteur Python.
+function controleStudio(id, lien, maintenant=new Date()) {
+  const jour = new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Paris'}).format(maintenant);
+  const local = nom => C.lireJSON(require('path').join(require('path').dirname(C.FICHIERS.campagnes()),nom),null);
+  const lot = local('soumissions_2424.json')?.demande;
+  const commandes = local('commandes_studio.json')?.commandes;
+  const refuser = () => { throw new C.ActionBloquee('validation Studio absente ou à renouveler'); };
+  if (!lot || lot.id!==jour || !['EN_ATTENTE','SOUMISE_PARTIEL'].includes(lot.statut)
+      || !Array.isArray(commandes) || !Array.isArray(lot.items)) refuser();
+  const cmd = commandes.filter(x=>x.demande===jour &&
+    ['soumettre_2424','refuser_soumission_2424','reporter_soumission_2424'].includes(x.action)).at(-1);
+  const numero = u => String(u||'').match(/^https:\/\/(?:www\.)?tiktok\.com\/(@[\w.-]+)\/video\/(\d+)\/?(?:[?#].*)?$/i)?.[2];
+  const items = lot.items.filter(x=>x.campagne===id && numero(x.lien)===numero(lien));
+  if(items.length!==1 || cmd?.source!=='studio' || cmd.par!=='proprietaire' || cmd.action!=='soumettre_2424')refuser();
+  const it = items[0], sel = cmd.selection?.[it.code];
+  if(!Array.isArray(cmd.codes)||!cmd.codes.includes(it.code)||sel?.[0]!==id||sel?.[1]!==it.lien||
+     !it.date_fin||it.date_fin<jour||it.lien.replace('https://tiktok.com/','https://www.tiktok.com/')!==lien||
+     (lot.resultats||[]).some(x=>x.ok&&numero(x.lien)===numero(lien)))refuser();
+  const decisions = local('decisions.json'), clips = local('clips.json');
+  const correspondances = clips?.filter(x=>x.code===it.code);
+  const d = decisions?.[correspondances?.[0]?.id];
+  if(correspondances?.length!==1 || d?.statut!=='publie'||d.campagne!==id||d.opposition||d.doublon||
+     d.soumise_le||d.soumission_2424!=='A_SOUMETTRE'||numero(d.lien_tiktok)!==numero(lien)||
+     d.chaine!==lien.split('/')[3]||d.lien_tiktok.split('/')[3]!==d.chaine)refuser();
+}
+
 async function soumettre(id, lien, { opts, journal, simulation, env, chromium }) {
+  if (lien===opts.confirmer && typeof lien==='string' && lien.startsWith('https://tiktok.com/')) {
+    lien = lien.replace('https://tiktok.com/','https://www.tiktok.com/');
+    opts = {...opts, confirmer:lien};
+  }
   const fichier = C.lireJSON(C.FICHIERS.campagnes(), vide.campagnes());
-  const pubs = C.lireJSON(C.FICHIERS.publications(), vide.publications());
+  const pubs = C.lireJSON(C.FICHIERS.publications(), simulation ? vide.publications() : null);
+  if (!pubs?.publications) throw new C.ActionBloquee('registre des soumissions indisponible');
   verifierAutorisation(fichier.campagnes[id], pubs, id, lien, opts.confirmer);
+  if (!simulation) {
+    const fiche = fichier.campagnes[id];
+    if (fiche.statut_site!=='en_cours'||!(Number(fiche.budget_restant)>0))
+      throw new C.ActionBloquee('campagne à vérifier');
+    controleStudio(id,lien);
+  }
   if (simulation) {
     journal('simulation_soumission', { campagne: id, lien, aurait_fait: 'onglet « Soumettre », coller le lien, « Soumettre la vidéo »' });
     return { simulation: true, campagne: id, lien };
@@ -50,6 +88,10 @@ async function soumettre(id, lien, { opts, journal, simulation, env, chromium })
     const bouton = s.page.getByRole('button', { name: /Soumettre la vid[ée]o/i });
     if (!(await bouton.count())) throw new C.PageChangee('bouton « Soumettre la vidéo » introuvable');
     await champ.first().fill(lien);
+    controleStudio(id,lien);
+    // Garder une trace avant le clic. Une réponse incertaine exige une vérification humaine.
+    pubs.publications[lien]={lien,campagne:id,statut:'A_VERIFIER',tentative_le:new Date().toISOString()};
+    C.ecrireJSON(C.FICHIERS.publications(),pubs);
     await bouton.first().click();
     await s.page.waitForTimeout(4000);
     await s.page.waitForLoadState('networkidle').catch(() => {});
@@ -60,7 +102,10 @@ async function soumettre(id, lien, { opts, journal, simulation, env, chromium })
     await N.cliquerOnglet(s.page, 'Mes vidéos');
     const numero = lien.split('/').pop();
     const visible = await s.page.locator(`a[href*="${numero}"]`).first().waitFor({ state: 'attached', timeout: 10000 }).then(() => true, () => false);
-    if (!visible && !deja) {
+    const exact = visible && await s.page.locator('a[href*="tiktok.com/"]').evaluateAll(
+      (liens, cible) => liens.some(a=>a.href.split(/[?#]/)[0].replace(/\/$/,'')
+        .replace('https://tiktok.com/','https://www.tiktok.com/')===cible),lien);
+    if (!exact) {
       const message = page.split('\n').map((l) => l.trim()).filter((l) => /erreur|impossible|refus|invalide|introuvable|connect|envoy|soumise/i.test(l)).slice(0, 4).join(' / ');
       throw new C.PageChangee(`soumission non confirmée dans « Mes vidéos » : à vérifier avant tout nouvel envoi (${message.slice(0, 160)})`);
     }
@@ -80,4 +125,4 @@ async function principal({ argv, env, sortie, chromium, sortir } = {}) {
 }
 
 if (require.main === module) principal();
-module.exports = { RE_TIKTOK, verifierAutorisation, soumettre, principal };
+module.exports = { controleStudio, RE_TIKTOK, verifierAutorisation, soumettre, principal };

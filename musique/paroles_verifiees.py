@@ -102,3 +102,27 @@ def _fusion(zones: list[list[float]]) -> list[list[float]]:
         else:
             out.append([a, z])
     return out
+
+
+def appliquer_zones(k, debut, fin, mots, base=None):
+    """Réutilise les corrections des seules zones communes à une nouvelle découpe."""
+    e = (base if base is not None else (lire(FICHIER, {}) or {})).get(k) or {}
+    zones = [(max(a, debut), min(b, fin)) for a, b in e.get("zones_valides", [])
+             if a < fin and b > debut]
+    if not zones:
+        return mots
+
+    def dedans(t):
+        return any(a <= t < b for a, b in zones)
+
+    fusion = [dict(m) for m in mots if not dedans(debut + m["debut"])]
+    for w in e.get("mots", []):
+        if w.get("statut") != "valide" or not dedans(w["t"]):
+            continue
+        fusion.append(dict(debut=round(w["t"]-debut, 3),
+                           fin=round(min(w.get("f") or w["t"]+0.5, fin)-debut, 3),
+                           mot=w["mot"], confiance="elevee", affiche=True, phrase=bool(w.get("phrase"))))
+    fusion.sort(key=lambda m: m["debut"])
+    for a, b in zip(fusion, fusion[1:]):
+        a["fin"] = min(a["fin"], b["debut"])
+    return fusion

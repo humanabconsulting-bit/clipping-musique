@@ -87,11 +87,17 @@ def eligibles(clips: list[dict], decisions: dict, campagnes: dict, publications:
             continue
         if lien.split("/")[3].lower()!=str(d.get("chaine","")).lower():
             continue
+        if camp.get("budget_restant") is not None:
+            try:
+                if not float(camp["budget_restant"]) > 0:
+                    continue
+            except (TypeError, ValueError):
+                continue
         fin = camp["date_fin"]
         res.append({"code": c["code"], "campagne": camp_id,
                     "titre_campagne": camp.get("titre") or camp_id,
                     "lien": lien, "date_fin": fin or None})
-    res.sort(key=lambda x: x["code"])
+    res.sort(key=lambda x: (x["date_fin"], x["code"]))
     return res
 
 
@@ -131,9 +137,12 @@ def preparer(clips: list[dict], decisions: dict, campagnes: dict, publications: 
     if deja_decidee:
         return {"fichier": fichier_soum, "notification": "", "nb": 0, "raison": "deja_decidee"}
     if not items:
+        if courante.get("statut") == "EN_ATTENTE":
+            fichier_soum["demande"] = dict(courante, statut="OBSOLETE")
+            return {"fichier": fichier_soum, "notification": "", "nb": 0, "raison": "obsolete"}
         # Rien à soumettre : pas de demande, pas de notification.
         return {"fichier": fichier_soum, "notification": "", "nb": 0, "raison": "rien"}
-    if courante.get("id") == jour:
+    if courante.get("id") == jour and courante.get("statut") != "OBSOLETE":
         # Demande du jour déjà en attente : on rafraîchit la liste, on ne re-notifie pas.
         courante["items"] = items
         fichier_soum["demande"] = courante
@@ -147,6 +156,25 @@ def preparer(clips: list[dict], decisions: dict, campagnes: dict, publications: 
             "raison": "nouvelle"}
 
 
+def actualiser_file(chemin, clips, decisions, campagnes, publications, instant):
+    """Préparation privée pour Studio. Jamais de notification ou d'envoi depuis ce chemin."""
+    import json
+    from copy import deepcopy
+    from .commun import ecrire
+    try:
+        ancien = json.loads(chemin.read_text(encoding="utf-8")) if chemin.exists() else {}
+        if not isinstance(ancien, dict) or not isinstance(publications.get("publications"), dict):
+            return "registre_indisponible"
+        r = preparer(clips, decisions, campagnes, publications, deepcopy(ancien),
+                     jour_fr(instant), instant.isoformat())
+        if ancien != r["fichier"]:
+            ecrire(chemin, r["fichier"])
+        return r["raison"]
+    except (ValueError, TypeError, OSError, KeyError, AttributeError):
+        print("File Studio non actualisée : vérifier les données privées.")
+        return "erreur"
+
+
 def _commandes_soumission(commandes: list[dict], jour: str, vues: set[str]) -> dict | None:
     """Dernière commande de soumission non encore vue, pour la demande du jour. None sinon."""
     pertinentes = ("soumettre_2424", "refuser_soumission_2424", "reporter_soumission_2424")
@@ -155,6 +183,7 @@ def _commandes_soumission(commandes: list[dict], jour: str, vues: set[str]) -> d
         if cmd.get("action") not in pertinentes:
             continue
         if cmd.get("id") in vues:
+            trouvee = None  # ne jamais revenir à une décision plus ancienne
             continue
         if (cmd.get("demande") or jour) != jour:   # ne vaut que pour la demande du jour
             continue
@@ -177,11 +206,19 @@ def appliquer(fichier_soum: dict, commandes: list[dict], campagnes: dict, jour: 
     fichier_soum = dict(fichier_soum or {})
     demande = fichier_soum.get("demande") or {}
     journal: list[dict] = []
-    if demande.get("id") != jour or not demande.get("items"):
+    if demande.get("statut") == "OBSOLETE" or demande.get("id") != jour or not demande.get("items"):
         return {"fichier": fichier_soum, "campagnes": campagnes, "soumissions": [], "journal": journal,
                 "notification": ""}
     vues = set(fichier_soum.get("commandes_vues") or [])
     cmd = _commandes_soumission(commandes, jour, vues)
+    if cmd and cmd.get("source") == "studio":
+        ids = cmd.get("codes")
+        exact = {x["code"]: [x["campagne"], x["lien"]] for x in demande["items"]}
+        if (cmd.get("demande") != jour or cmd.get("par") != "proprietaire"
+                or not isinstance(ids, list) or not ids or not all(isinstance(x, str) for x in ids)
+                or len(set(ids)) != len(ids) or any(x not in exact for x in ids)
+                or cmd.get("selection") != {x: exact[x] for x in ids}):
+            cmd = None
     if not cmd:
         return {"fichier": fichier_soum, "campagnes": campagnes, "soumissions": [], "journal": journal,
                 "notification": ""}
@@ -210,7 +247,7 @@ def appliquer(fichier_soum: dict, commandes: list[dict], campagnes: dict, jour: 
     soumissions: list[dict] = []
     resultats = demande.get("resultats") or []
     deja_faits = {r["lien"] for r in resultats if r.get("ok")}
-    for code in codes_ok:
+    for code in dict.fromkeys(codes_ok):
         it = presentes[code]
         cid, lien = it["campagne"], it["lien"]
         if lien in deja_faits:                      # jamais deux fois
@@ -321,7 +358,7 @@ def main(argv=None):
     if a.commande == "preparer":
         r = preparer(d["clips"], d["decisions"], d["campagnes"]["campagnes"], d["publications"],
                      d["soumissions"], jour, now)
-        if a.ecrire and r["raison"] in ("nouvelle", "deja_en_attente"):
+        if a.ecrire and r["raison"] in ("nouvelle", "deja_en_attente", "obsolete"):
             r["fichier"]["demande"]["notifie"] = bool(r["notification"])
             ecrire(d["DATA"] / "soumissions_2424.json", r["fichier"])
         print(f"NB={r['nb']} RAISON={r['raison']}")
@@ -338,16 +375,11 @@ def main(argv=None):
         raise SystemExit("LOT_OBSOLETE_REVALIDATION_REQUISE")
     if not dry:
         raise SystemExit("SIMULATION_SEULE_CONTROLE_DIRECT_2424_REQUIS")
-    r = appliquer(d["soumissions"], agence.charger_commandes(), d["campagnes"]["campagnes"], jour, now,
+    r = appliquer(d["soumissions"], [x for x in agence.charger_commandes() if x.get("source") == "studio"], d["campagnes"]["campagnes"], jour, now,
                   soumettre_un=_soumettre_reel(dry))
     print(("SIMULATION (DRY_RUN) — aucune soumission réelle" if dry else "RÉEL") +
           f" | soumissions tentées={len(r['soumissions'])} ok={sum(1 for x in r['soumissions'] if x['ok'])}")
-    if a.ecrire:
-        ecrire(d["DATA"] / "soumissions_2424.json", r["fichier"])
-        if r["soumissions"]:                       # campagnes.json modifié seulement si on a autorisé
-            d["campagnes"]["campagnes"] = r["campagnes"]
-            ecrire(d["DATA"] / "campagnes.json", d["campagnes"])
-        _journaliser(d["DATA"], r["journal"])
+    # Ne jamais persister les décisions, les autorisations ou les résultats de cette simulation.
     print("NOTIFICATION=" + (r["notification"] or "(aucune)"))
     return 0
 
