@@ -15,7 +15,7 @@ class Tests(unittest.TestCase):
   return eligibles([{'code':'M9000','id':'a'}],{'a':dict(self.d,**kw)},{'abc':dict(statut='REJOINTE',statut_site=etat,date_fin='2099-01-02')},{'publications':pub or {}},'2099-01-01')
  def test_a6(self):self.assertEqual(self.qa(),'CONTROLES_OK')
  def test_rose(self):
-  p=dict(self.p,reference='M0176',largeur_texte=654,police='Monsieur La Doulaise',couleur='#FFB6D5',halo='#DA76A2',mots=1)
+  p=dict(self.p,reference='M0176',largeur_texte=654,police='Monsieur La Doulaise',couleur='#FF5CB6',halo='#DA76A2',mots=1)
   self.assertEqual(diagnostic('@clipgamebybon4',p,self.f),'CONTROLES_OK')
  def test_autre_compte(self):self.assertEqual(diagnostic('autre',self.p,self.f),'COMPTE_A_VERIFIER')
  def test_ancienne(self):self.assertEqual(self.qa(reference='A5'),'A_REFAIRE')

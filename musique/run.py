@@ -779,18 +779,25 @@ def _controle_typo(c: dict, cfg: dict, fini) -> None:
             reglage = {"reference": ref, "coeur": "#FF4D00", "halos": 2,
                        "animation": [107, 100, 80], "centre": True, "lettre_bord": 1.6}
         elif profil == "calligraphie_rose":                      # style rose réellement appliqué
-            from .texte import CALLI_ROSE_MASTER
-            reglage = {"reference": ref, "police": "Monsieur La Doulaise",
-                       "couleur": CALLI_ROSE_MASTER, "halo": "#DA76A2", "mots": 1,
-                       "export_cible_rgb": [252, 111, 178],   # M0176 mesuré : le CONTRÔLE vérifie le résultat, pas l'entrée
-                       "centre": True, "lettre_bord": 1.6}
+            from .texte import PROFIL_CALLI_ROSE_MASTER as P     # SOURCE UNIQUE du profil MASTER
+            reglage = {"reference": ref, "police": P["police"], "couleur": P["couleur"],
+                       "halo": P["halo"], "mots": P["mots"], "centre": True,
+                       "lettre_bord": P["lettre_bord"], "export_cible_rgb": list(P["export_cible_rgb"])}
         else:
             c["typo_diag"] = "A_VERIFIER"
             return
         largeur = c.get("largeur_texte") or (660 if ref == "M0176" else 820)
+        # VÉRIFICATION RÉELLE après export (profil rose) : mesure le cœur des lettres dans le FICHIER
+        # (masque ASS), rendu_verifie=True seulement si la couleur est effectivement conforme à M0176.
+        rendu_verifie = False
+        if profil == "calligraphie_rose":
+            ass = Path(fini).parent / "texte.ass"
+            ok, detail = controle_typo.verifier_couleur_apres_export(fini, ass, reference=ref)
+            rendu_verifie = ok
+            c["controle_couleur"] = detail
         preuve, diag = controle_typo.controler_rendu(
             compte, reglage, fini, largeur, test_reference=bool(c.get("essai")),
-            rendu_verifie=False)      # passe à True après contrôle visuel du master (CI / salle)
+            rendu_verifie=rendu_verifie)
         if preuve is not None:
             c["preuve_typo"] = preuve
         c["typo_diag"] = diag

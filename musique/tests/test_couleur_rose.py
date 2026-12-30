@@ -37,6 +37,38 @@ class TestCouleurRose(unittest.TestCase):
         self.assertIsNotNone(c)
         self.assertTrue(ct.conforme_rose(c)[0])
 
+    def test_negatifs_decor(self):
+        # fonds/couleurs du décor qui NE DOIVENT PAS passer pour du rose M0176
+        for name, rgb in [("corail", (240, 111, 112)), ("rouge", (220, 40, 40)),
+                          ("coucher_soleil", (255, 140, 60)), ("neon_pale", (255, 200, 220)),
+                          ("orange_A6", (255, 77, 0)), ("blanc", (250, 250, 250))]:
+            with self.subTest(name=name):
+                self.assertFalse(ct.conforme_rose(rgb)[0], f"{name} ne doit pas être conforme")
+
+    def test_image_sans_paroles_bloque(self):
+        # image pleine de décor rouge/corail, aucune lettre -> couleur_coeur None -> bloqué
+        W = H = 24
+        grid = [[(230, 90, 70)] * W for _ in range(H)]   # coucher de soleil, pas de texte
+        px = type("P", (), {"__getitem__": staticmethod(lambda xy: grid[xy[1]][xy[0]])})()
+        # sans masque, le filtre rose strict (b-g>=15) écarte le corail (b<g) -> None
+        self.assertIsNone(ct.couleur_coeur(px, W, H))
+        self.assertFalse(ct.conforme_rose(None)[0])
+
+    def test_masque_exclut_decor(self):
+        # décor rouge vif + lettres roses ; le masque isole les lettres -> conforme
+        W = H = 40
+        rouge, rose = (240, 30, 30), (255, 111, 182)
+        img = [[rouge] * W for _ in range(H)]
+        msk = [[0] * W for _ in range(H)]
+        for y in range(16, 24):
+            for x in range(10, 30):
+                img[y][x] = rose; msk[y][x] = 255
+        pxi = type("P", (), {"__getitem__": staticmethod(lambda xy: img[xy[1]][xy[0]])})()
+        pxm = type("M", (), {"__getitem__": staticmethod(lambda xy: msk[xy[1]][xy[0]])})()
+        c = ct.couleur_coeur(pxi, W, H, masque=pxm)
+        self.assertIsNotNone(c)
+        self.assertTrue(ct.conforme_rose(c)[0])
+
 
 if __name__ == "__main__":
     unittest.main()

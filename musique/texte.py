@@ -127,7 +127,21 @@ FICHIER_CALLI = Path(__file__).resolve().parent.parent / "polices" / "MonsieurLa
 # vert (111). On garde la police, la taille, les proportions, les majuscules, les animations et le halo poudré ;
 # seule la couleur d'entrée du CŒUR passe au rose saturé master. (Branche rose-m0176, à valider visuellement.)
 CALLI_ROSE_MASTER = "#FF5CB6"           # entrée -> export ≈ M0176 #FC70AF (ne PAS confondre avec la couleur mesurée)
-COULEURS_CALLI = (CALLI_ROSE_MASTER, "#DA76A2")  # lettres (cœur master), halo rose poudré (inchangé)
+CALLI_HALO = "#DA76A2"                   # halo rose poudré (inchangé)
+COULEURS_CALLI = (CALLI_ROSE_MASTER, CALLI_HALO)  # lettres (cœur master), halo
+
+# Profil MASTER centralisé — SOURCE UNIQUE pour le rendu ET le contrôle (évite toute contradiction).
+# couleur = la couleur d'ENTRÉE du code ; export_cible_rgb = la couleur MESURÉE attendue dans le fichier
+# exporté (M0176). Le contrôle colorimétrique compare le cœur mesuré à export_cible_rgb, pas à l'entrée.
+PROFIL_CALLI_ROSE_MASTER = {
+    "reference": "M0176",
+    "police": POLICE_CALLI,
+    "couleur": CALLI_ROSE_MASTER,
+    "halo": CALLI_HALO,
+    "mots": 1,
+    "lettre_bord": 1.6,
+    "export_cible_rgb": (252, 111, 178),   # M0176 mesuré après export
+}
 
 
 def _taille_calli(texte_ligne: str) -> int:
