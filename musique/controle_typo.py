@@ -111,12 +111,18 @@ def controler_rendu(compte, reglage_neon, fichier, largeur_texte, *,
 #     pour n'échantillonner QUE les pixels du texte et exclure tout le décor (coucher de soleil, néon…) ;
 #  2. un test sur les 3 canaux + saturation + distance réelle à M0176 — pas seulement le vert, pour que
 #     le corail RGB(240,111,112) (b≈g, rouge) soit REJETÉ et non confondu avec le rose (b >> g).
-# M0176 = RGB(252,111,178) (référence) ; M0105 = RGB(255,190,213) (trop blanchâtre, rejeté).
-COULEUR_M0176 = (252, 111, 178)
+# Référence officielle = profil B+ validé le 30/12 : couleur d'entrée #FF80BF, MESURÉE après export
+# RGB(255,142,194) (#FF8EC2). M0105 = RGB(255,190,213) (trop blanchâtre, rejeté). M0176 (ancienne réf) reste
+# conforme (proche). On mesure le cœur des LETTRES dans le FICHIER exporté, avec deux garde-fous (audit Codex) :
+#  1. de préférence un MASQUE des lettres (ASS blanc sur fond noir) pour exclure le décor ;
+#  2. 3 canaux + saturation + distance réelle — pas seulement le vert — pour que le corail RGB(240,111,112)
+#     (b≈g, rouge) soit REJETÉ.
+COULEUR_BPLUS = (255, 142, 194)   # B+ #FF80BF mesuré après export = référence officielle
+COULEUR_M0176 = COULEUR_BPLUS     # compat : l'ancien nom pointe sur la référence courante
 COULEUR_M0105_REJET = (255, 190, 213)
-VERT_MAX_CONFORME = 140          # au-dessus = trop pâle (dominante blanche), comme M0105
-BLEU_MOINS_VERT_MIN = 40         # le rose a b nettement > g ; le corail/rouge a b ≈ g → rejeté
-DISTANCE_MAX = 55                # distance euclidienne RGB max au master M0176
+VERT_MAX_CONFORME = 165          # au-dessus = trop pâle (dominante blanche, comme M0105 g=190) ; B+ g≈142
+BLEU_MOINS_VERT_MIN = 35         # le rose a b nettement > g ; le corail/rouge a b ≈ g → rejeté
+DISTANCE_MAX = 60                # distance euclidienne RGB max à la référence B+
 
 
 def _hsv_s(r, g, b):

@@ -7,7 +7,7 @@ from musique import texte
 class TestCouleurRose(unittest.TestCase):
     def test_master_sature(self):
         # la couleur d'entrée n'est plus le pâle #FFB6D5
-        self.assertEqual(texte.CALLI_ROSE_MASTER, "#FF5CB6")
+        self.assertEqual(texte.CALLI_ROSE_MASTER, "#FF80BF")
         self.assertEqual(texte.COULEURS_CALLI[0], texte.CALLI_ROSE_MASTER)
         self.assertEqual(texte.COULEURS_CALLI[1], "#DA76A2")   # halo inchangé
 

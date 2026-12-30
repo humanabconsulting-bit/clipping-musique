@@ -126,13 +126,18 @@ FICHIER_CALLI = Path(__file__).resolve().parent.parent / "polices" / "MonsieurLa
 # (même fond, même mot, même chaîne) : l'entrée #FF5CB6 ressort en RGB(255,111,182), identique à M0176 sur le
 # vert (111). On garde la police, la taille, les proportions, les majuscules, les animations et le halo poudré ;
 # seule la couleur d'entrée du CŒUR passe au rose saturé master. (Branche rose-m0176, à valider visuellement.)
-CALLI_ROSE_MASTER = "#FF5CB6"           # entrée -> export ≈ M0176 #FC70AF (ne PAS confondre avec la couleur mesurée)
+# 30/12 (soir) — Profil officiel validé artistiquement par le propriétaire : CALLIGRAPHIE_ROSE_BPLUS_MASTER.
+# Couleur d'entrée #FF80BF = RGB(255,128,191). Police Monsieur La Doulaise, calligraphie fine, majuscules
+# élégantes, effet néon (3 couches de lumière rose = les 3 couches de flou ombre/grand/serre), netteté renforcée,
+# animations conservées, suréchantillonnage HQ, export 1080×1920. S'applique UNIQUEMENT aux FUTURES productions
+# @clipgamebybon4 — aucune ancienne vidéo refaite pour un motif typographique. Ne touche pas l'orange A6.
+CALLI_ROSE_MASTER = "#FF80BF"           # B+ validé (RGB 255,128,191)
 CALLI_HALO = "#DA76A2"                   # halo rose poudré (inchangé)
-COULEURS_CALLI = (CALLI_ROSE_MASTER, CALLI_HALO)  # lettres (cœur master), halo
+COULEURS_CALLI = (CALLI_ROSE_MASTER, CALLI_HALO)  # lettres (cœur master B+), halo
 
 # Profil MASTER centralisé — SOURCE UNIQUE pour le rendu ET le contrôle (évite toute contradiction).
-# couleur = la couleur d'ENTRÉE du code ; export_cible_rgb = la couleur MESURÉE attendue dans le fichier
-# exporté (M0176). Le contrôle colorimétrique compare le cœur mesuré à export_cible_rgb, pas à l'entrée.
+# couleur = la couleur d'ENTRÉE du code ; export_cible_rgb = la couleur MESURÉE attendue dans le fichier exporté
+# (B+). Le contrôle colorimétrique compare le cœur mesuré à export_cible_rgb, pas à l'entrée.
 PROFIL_CALLI_ROSE_MASTER = {
     "reference": "M0176",
     "police": POLICE_CALLI,
@@ -140,7 +145,7 @@ PROFIL_CALLI_ROSE_MASTER = {
     "halo": CALLI_HALO,
     "mots": 1,
     "lettre_bord": 1.6,
-    "export_cible_rgb": (252, 111, 178),   # M0176 mesuré après export
+    "export_cible_rgb": (255, 142, 194),   # B+ #FF80BF mesuré après export (test 12s du 30/12)
 }
 
 
