@@ -129,20 +129,78 @@ def chemin_ass(ass: Path) -> str:
 POLICES = Path(__file__).resolve().parent.parent / "polices"   # Montserrat Black (licence libre OFL)
 
 
+def etalonnage_filtre(etalonnage: str = "") -> str:
+    """Filtre d'étalonnage SEUL (sans texte), partagé par sous_titres (libass) et rendu_rose (glow numpy) :
+    « sombre » = ambiance nuit (plus sombre, moins saturé, vignette) ; « clair » = éclaircit un peu, sans vignette."""
+    if etalonnage == "sombre":
+        return "eq=brightness=-0.05:contrast=1.08:saturation=0.85,vignette=PI/4.5,"
+    if etalonnage == "clair":
+        return "eq=brightness=0.06:contrast=1.06:gamma=1.25:saturation=0.95,"
+    return ""
+
+
 def sous_titres(ass: Path, etalonnage: str = "") -> str:
     """Filtre ffmpeg qui incruste le fichier ASS (polices du projet incluses), avec un étalonnage optionnel
     avant le texte : « sombre » = ambiance nuit (plus sombre, moins saturé, vignette) comme l'exemple."""
-    avant = ""
-    if etalonnage == "sombre":
-        avant = "eq=brightness=-0.05:contrast=1.08:saturation=0.85,vignette=PI/4.5,"
-    elif etalonnage == "clair":  # vidéo déjà sombre (soirée, studio) : on éclaircit un peu, sans vignette
-        avant = "eq=brightness=0.06:contrast=1.06:gamma=1.25:saturation=0.95,"
+    avant = etalonnage_filtre(etalonnage)
     texte = f"subtitles='{chemin_ass(ass)}':fontsdir='{chemin_ass(POLICES)}'"
     if TEXTE_FACTEUR <= 1:
         return f"{avant}{texte}"
     k = int(TEXTE_FACTEUR)
     return (f"{avant}scale=iw*{k}:ih*{k}:flags=neighbor,{texte},"
             f"scale=iw/{k}:ih/{k}:flags=area,setsar=1")
+
+
+def rendu_rose(images: Path, masque_ass: Path, etalonnage: str, audio: Path, sortie: Path,
+               duree: float, dossier: Path) -> tuple[int, int]:
+    """ROSE_BPLUS_CODEX_MASTER_V1 : rend le glow rose par composition NumPy au lieu de la gravure libass.
+    Trois étapes, fidèles à docs/ROSE_BPLUS_CODEX_MASTER_V1.md :
+      1. décor = montage étalonné « sombre », SANS texte, mis à l'échelle de composition (2160×3840) ;
+      2. masque net des lettres (blanc sur noir) rendu en 8K (4320×7680) → Lanczos 2160×3840
+         (l'ASS doit être généré avec texte.CALLI_MASQUE_SEUL=True) ;
+      3. rose_codex.rendre (assombrissement local + 3 couches de halo + cœur #FF80BF) → export 1080×1920
+         Lanczos, BT.709 cohérent, audio du passage.
+    Interrupteur appelant : glow == 'codex' (par défaut OFF). Renvoie (images, recalculs de flous)."""
+    from . import rose_codex
+    W, H = rose_codex.COMPO_PX                       # 2160 × 3840
+    MW, MH = rose_codex.MASQUE_PX                    # 4320 × 7680
+    decor = dossier / "rose_decor.mp4"
+    masque = dossier / "rose_masque.mp4"
+    grade = etalonnage_filtre(etalonnage)
+    # 1) décor étalonné, sans texte, à la résolution de composition
+    executer(["ffmpeg", "-y", "-loglevel", "error", "-i", str(images),
+              "-vf", f"{grade}scale={W}:{H}:flags=lanczos,setsar=1", "-an", "-r", str(IPS),
+              *OPTIONS_INTERMEDIAIRES, str(decor)])
+    # 2) masque net : lettres blanches sur noir, rendues en 8K puis réduites en Lanczos (anticrénelage maximal)
+    executer(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi",
+              "-i", f"color=black:s={MW}x{MH}:r={IPS}:d={duree:.3f}",
+              "-vf", (f"subtitles='{chemin_ass(masque_ass)}':fontsdir='{chemin_ass(POLICES)}',"
+                      f"scale={W}:{H}:flags=lanczos"),
+              "-an", *OPTIONS_INTERMEDIAIRES, str(masque)])
+    # 3) composition NumPy → images RGB 2160×3840 → export 1080×1920 BT.709 + audio du passage
+    proc = subprocess.Popen(
+        ["ffmpeg", "-y", "-loglevel", "error",
+         "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(IPS), "-i", "pipe:0",
+         "-i", str(audio),
+         "-vf", f"scale={LARGEUR}:{HAUTEUR}:flags=lanczos,format=yuv420p,setsar=1",
+         "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
+         "-map", "0:v", "-map", "1:a", "-t", f"{duree:.3f}",
+         "-af", f"afade=t=out:st={max(duree - 0.4, 0):.2f}:d=0.4",
+         *options_encodage(duree), str(sortie)],
+        stdin=subprocess.PIPE)
+    try:
+        n, recalculs = rose_codex.rendre(str(decor), str(masque),
+                                         lambda f: proc.stdin.write(f.tobytes()))
+    finally:
+        if proc.stdin:
+            proc.stdin.close()
+        proc.wait()
+    for p in (decor, masque):
+        try:
+            p.unlink()
+        except OSError:
+            pass
+    return n, recalculs
 
 
 # ---------------------------------------------------------------- transcription (faster-whisper)

@@ -667,6 +667,7 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
         c["essai"] = True          # démonstration : visible dans la salle, jamais planifiée ni publiée
     montage.TEXTE_FACTEUR = 2 if int(cfg.get("texte_superechantillonnage", 2) or 1) >= 2 else 1
     visuels.FAVORIS = [str(f).lower() for f in cfg.get("lifestyle_favoris", [])]
+    glow, masque_ass = "", None            # interrupteur rose (OFF par défaut) ; renseigné plus bas si activé
     if c["mode"] == "react":
         ass = texte.fichier_ass(d / "texte.ass", duree, c["accroche"], _credit_video(cfg, fiche), mots,
                                 y_paroles=react.Y_PAROLES_REACT, y_credit=react.Y_CREDIT_REACT)
@@ -678,6 +679,18 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
         ass = texte.fichier_ass(d / "texte.ass", duree, c["accroche"], _credit_video(cfg, fiche), mots,
                                 style_paroles=style, couleurs=tuple(couleurs),
                                 y_credit=(1920 - 320 - 60) if style == "neon" else None)
+        # Interrupteur rose (cfg rose_moteur == "codex", OFF par défaut) : masque net des lettres pour le
+        # glow NumPy ROSE_BPLUS_CODEX_MASTER_V1. Ne concerne que le profil calligraphie_rose (@clipgamebybon4).
+        if (cfg.get("rose_moteur") == "codex" and c["identite"] == "calligraphie_rose"
+                and texte.INTENSITE == "calligraphie"):
+            texte.CALLI_MASQUE_SEUL = True
+            try:
+                masque_ass = texte.fichier_ass(d / "texte_masque.ass", duree, c["accroche"],
+                                               _credit_video(cfg, fiche), mots,
+                                               style_paroles=style, couleurs=tuple(couleurs))
+                glow = "codex"
+            finally:
+                texte.CALLI_MASQUE_SEUL = False
 
     fichier = d / f"{c['code']}_{c['artiste']}_{slug(c['titre_son'] or 'son', 16)}.mp4"
     if c["mode"] in ("clip", "video"):
@@ -756,7 +769,7 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
             etal = c.get("etalonnage") or (cfg.get("etalonnage") or {}).get(c["mode"], "sombre" if style == "neon" else "")
             montage_beat.monter(choix, chemins, segs, audio_p, ass, fichier, d / "segments",
                                 zoom=cfg.get("zooms", True), fondu=float(cfg.get("transition_fondu", 0) or 0),
-                                etalonnage=etal)
+                                etalonnage=etal, glow=glow, masque_ass=masque_ass)
             c["_rendu"] = {"dossier": str(d), "etalonnage": etal, "segs": [list(x) for x in segs]}
     return fichier
 

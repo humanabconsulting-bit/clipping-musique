@@ -155,9 +155,14 @@ def images_sur_le_beat(choix: list[dict], chemins: list[Path], segs: list[tuple[
 
 def monter(choix: list[dict], chemins: list[Path], segs: list[tuple[float, float, float]], audio: Path,
            ass: Path, sortie: Path, dossier: Path, zoom: bool = True, etalonnage: str = "",
-           fondu: float = 0.0) -> Path:
+           fondu: float = 0.0, glow: str = "", masque_ass: Path | None = None) -> Path:
     images = images_sur_le_beat(choix, chemins, segs, dossier, zoom, fondu=fondu)
     duree = segs[-1][1]
+    # Interrupteur rose (par défaut OFF). `glow == "codex"` + masque fourni → composition NumPy
+    # ROSE_BPLUS_CODEX_MASTER_V1 (décor sans texte + masque + glow) au lieu de la gravure libass.
+    if glow == "codex" and masque_ass is not None:
+        montage.rendu_rose(images, masque_ass, etalonnage, audio, sortie, duree, dossier)
+        return sortie
     executer(["ffmpeg", "-y", "-loglevel", "error", "-i", str(images), "-i", str(audio),
               "-filter_complex", f"[0:v]{montage.sous_titres(ass, etalonnage)}[v]", "-map", "[v]", "-map", "1:a",
               "-t", f"{duree:.3f}", "-af", "afade=t=out:st=" + f"{max(duree - 0.4, 0):.2f}" + ":d=0.4",
