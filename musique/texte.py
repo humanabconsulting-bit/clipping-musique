@@ -120,7 +120,14 @@ ENERGIE = None           # fonction t -> 0..1 (accent de la voix), fournie par r
 INTENSITE_STYLES = ("normal", "forte", "padres", "calligraphie")
 POLICE_CALLI = "Monsieur La Doulaise"
 FICHIER_CALLI = Path(__file__).resolve().parent.parent / "polices" / "MonsieurLaDoulaise-Regular.ttf"
-COULEURS_CALLI = ("#FFB6D5", "#DA76A2")  # lettres, halo
+# 30/12 — Profil CALLIGRAPHIE_ROSE_M0176_MASTER : la couleur d'entrée #FFB6D5 sortait trop PÂLE après
+# la chaîne réelle (étalonnage sombre saturation 0.85 + encodage CRF 17 yuv420p) : mesurée RGB(255,187,212),
+# comme M0105 (rejetée). M0176 (référence) mesure RGB(252,111,178) #FC70AF (rose intense). Expérience contrôlée
+# (même fond, même mot, même chaîne) : l'entrée #FF5CB6 ressort en RGB(255,111,182), identique à M0176 sur le
+# vert (111). On garde la police, la taille, les proportions, les majuscules, les animations et le halo poudré ;
+# seule la couleur d'entrée du CŒUR passe au rose saturé master. (Branche rose-m0176, à valider visuellement.)
+CALLI_ROSE_MASTER = "#FF5CB6"           # entrée -> export ≈ M0176 #FC70AF (ne PAS confondre avec la couleur mesurée)
+COULEURS_CALLI = (CALLI_ROSE_MASTER, "#DA76A2")  # lettres (cœur master), halo rose poudré (inchangé)
 
 
 def _taille_calli(texte_ligne: str) -> int:

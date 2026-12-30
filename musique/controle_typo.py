@@ -101,3 +101,46 @@ def controler_rendu(compte, reglage_neon, fichier, largeur_texte, *,
     preuve = preuve_depuis_reglage(reglage_neon, fichier, largeur_texte,
                                    test_reference=test_reference, rendu_verifie=rendu_verifie)
     return preuve, diagnostic(compte, preuve, fichier)
+
+
+# ---- 30/12 : CONTRÔLE COLORIMÉTRIQUE RÉEL APRÈS EXPORT (profil CALLIGRAPHIE_ROSE_M0176_MASTER) ----
+# Une vidéo n'est PAS déclarée conforme parce que le code annonce la bonne couleur : on mesure le
+# cœur des lettres dans le FICHIER exporté. Référence M0176 = RGB(252,111,178). M0105 = RGB(255,190,213)
+# (trop blanchâtre, rejeté). Tolérance sur le vert (canal le plus discriminant : pâle ≈187, intense ≈111).
+COULEUR_M0176 = (252, 111, 178)
+COULEUR_M0105_REJET = (255, 190, 213)
+VERT_MAX_CONFORME = 140          # au-dessus = trop pâle (dominante blanche), comme M0105
+
+
+def couleur_coeur(image_rgb_pixels, largeur, hauteur, bande=(0.40, 0.60)):
+    """Mesure la couleur médiane du CŒUR des lettres roses (pixels les plus saturés, hors fond/halo)
+    dans la bande centrale de l'image. `image_rgb_pixels` : accès px[x,y] -> (r,g,b).
+    Renvoie (r,g,b) ou None si aucun rose net (→ police remplacée / rendu raté → à bloquer)."""
+    import statistics as st
+    best = []
+    y0, y1 = int(hauteur * bande[0]), int(hauteur * bande[1])
+    for y in range(y0, y1):
+        for x in range(0, largeur, 2):
+            r, g, b = image_rgb_pixels[x, y]
+            if r > 170 and r == max(r, g, b) and b >= g and (r - g) > 45:   # rose vif = cœur
+                best.append((r - g, r, g, b))
+    if len(best) < 30:
+        return None
+    best.sort(reverse=True)
+    top = best[: max(40, len(best) // 10)]
+    return (int(st.median(t[1] for t in top)),
+            int(st.median(t[2] for t in top)),
+            int(st.median(t[3] for t in top)))
+
+
+def conforme_rose(rgb, *, tol_vert=25):
+    """True si le cœur mesuré est le rose intense M0176 (pas le pâle M0105).
+    rgb None (police remplacée / pas de rose) → non conforme → le rendu doit être BLOQUÉ."""
+    if rgb is None:
+        return False, "aucun rose net détecté (police remplacée ou rendu raté) — à bloquer"
+    r, g, b = rgb
+    if g > VERT_MAX_CONFORME:
+        return False, f"rose trop pâle (vert {g} > {VERT_MAX_CONFORME}, dominante blanche comme M0105)"
+    if abs(g - COULEUR_M0176[1]) > tol_vert:
+        return False, f"vert {g} hors tolérance de M0176 ({COULEUR_M0176[1]}±{tol_vert})"
+    return True, f"conforme M0176 (mesuré RGB{rgb})"

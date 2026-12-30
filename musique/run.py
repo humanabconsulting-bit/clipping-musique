@@ -779,8 +779,10 @@ def _controle_typo(c: dict, cfg: dict, fini) -> None:
             reglage = {"reference": ref, "coeur": "#FF4D00", "halos": 2,
                        "animation": [107, 100, 80], "centre": True, "lettre_bord": 1.6}
         elif profil == "calligraphie_rose":                      # style rose réellement appliqué
+            from .texte import CALLI_ROSE_MASTER
             reglage = {"reference": ref, "police": "Monsieur La Doulaise",
-                       "couleur": "#FFB6D5", "halo": "#DA76A2", "mots": 1,
+                       "couleur": CALLI_ROSE_MASTER, "halo": "#DA76A2", "mots": 1,
+                       "export_cible_rgb": [252, 111, 178],   # M0176 mesuré : le CONTRÔLE vérifie le résultat, pas l'entrée
                        "centre": True, "lettre_bord": 1.6}
         else:
             c["typo_diag"] = "A_VERIFIER"
