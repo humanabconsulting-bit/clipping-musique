@@ -5,7 +5,7 @@ const {controleStudio, verifierAutorisation}=require('../actions/soumettre-video
 const lien='https://www.tiktok.com/@demo/video/1234567890123456789'
 const jour='2031-02-01', now=new Date('2031-02-01T12:00Z')
 function donnees(t){
- const cmd={action:'soumettre_2424',demande:jour,codes:['M9999'],selection:{M9999:['C',lien]},par:'proprietaire',source:'studio'}
+ const cmd={action:'soumettre_2424',demande:jour,le:'2031-02-01T10:00Z',codes:['M9999'],selection:{M9999:['C',lien]},par:'proprietaire',source:'studio'}
  const data={
   'clips.json':[{id:'x',code:'M9999'}],
   'decisions.json':{x:{statut:'publie',campagne:'C',chaine:'@demo',lien_tiktok:lien,soumission_2424:'A_SOUMETTRE'}},
@@ -21,8 +21,16 @@ test('seule la sélection explicite du jour passe le contrôle local', t=>{
  assert.throws(()=>controleStudio('Z',lien,now))
 })
 test('un refus ultérieur annule une autorisation', t=>{
- const d=donnees(t);d['commandes_studio.json'].commandes.push({action:'refuser_soumission_2424',demande:jour})
+ const d=donnees(t);d['commandes_studio.json'].commandes.push({action:'refuser_soumission_2424',demande:jour,le:'2031-02-01T11:00Z',codes:['M9999'],par:'proprietaire',source:'studio'})
  assert.throws(()=>controleStudio('C',lien,now))
+})
+test('autorisation valable jusqu\'au traitement dans la limite de 48 h', t=>{
+ const d=donnees(t)
+ // Le lot est régénéré chaque jour (agence.yml) avec le MÊME item ; l'autorisation (le=01-02 10:00Z) date de la veille.
+ const relot=idJour=>{d['soumissions_2424.json']={demande:{id:idJour,statut:'EN_ATTENTE',items:[{campagne:'C',code:'M9999',lien,date_fin:'2031-02-10'}]}}}
+ relot('2031-02-02');controleStudio('C',lien,new Date('2031-02-02T09:00Z'))          // ~23 h après : OK
+ relot('2031-02-03');controleStudio('C',lien,new Date('2031-02-03T09:00Z'))          // ~47 h après : encore valable
+ relot('2031-02-03');assert.throws(()=>controleStudio('C',lien,new Date('2031-02-03T11:00Z')))  // > 48 h : expirée
 })
 test('un compte différent ou une autorisation générique ne passe pas', t=>{
  const d=donnees(t);d['decisions.json'].x.chaine='@autre'

@@ -61,14 +61,14 @@ r = S.appliquer(f, [], campagnes(), JOUR, NOW, soumettre_un=lambda c, l: {"ok": 
 check(r["soumissions"] == [], "sans commande : aucune soumission")
 
 # 6. refuser : aucune soumission, statut REFUSEE.
-r = S.appliquer(f, [{"id": "c1", "action": "refuser_soumission_2424", "demande": JOUR}],
+r = S.appliquer(f, [{"id": "c1", "action": "refuser_soumission_2424", "demande": JOUR, "le": NOW}],
                 campagnes(), JOUR, NOW, soumettre_un=lambda c, l: {"ok": True})
 check(r["fichier"]["demande"]["statut"] == "REFUSEE" and not r["soumissions"], "refus = aucune soumission")
 
 # 7. autoriser M0078 seulement : M0082 non soumis (autorisation limitée aux liens présentés).
 appels = []
 def faux(c, l): appels.append((c, l)); return {"ok": True}
-r = S.appliquer(f, [{"id": "c2", "action": "soumettre_2424", "demande": JOUR, "codes": ["M0078"]}],
+r = S.appliquer(f, [{"id": "c2", "action": "soumettre_2424", "demande": JOUR, "le": NOW, "codes": ["M0078"]}],
                 campagnes(), JOUR, NOW, soumettre_un=faux)
 check(appels == [("A", "https://www.tiktok.com/@c/video/111")], "seul M0078 soumis (sélection respectée)")
 check(r["campagnes"]["A"]["autorisation_soumission"]["par"] == "proprietaire", "autorisation écrite dans campagnes")
@@ -76,20 +76,47 @@ check(r["fichier"]["demande"]["statut"] == "SOUMISE_PARTIEL", "statut partiel (M
 
 # 8. échec réseau : jamais marqué soumis.
 f8 = S.preparer(clips(), decisions(), campagnes(), {}, {}, JOUR, NOW)["fichier"]
-r = S.appliquer(f8, [{"id": "c3", "action": "soumettre_2424", "demande": JOUR, "codes": "TOUTES"}],
+r = S.appliquer(f8, [{"id": "c3", "action": "soumettre_2424", "demande": JOUR, "le": NOW, "codes": "TOUTES"}],
                 campagnes(), JOUR, NOW, soumettre_un=lambda c, l: {"ok": False, "erreur": "403"})
 check(all(not x["ok"] for x in r["soumissions"]), "échec : aucun lien marqué ok")
 check(r["fichier"]["demande"]["statut"] == "SOUMISE_PARTIEL", "échec : demande reste à refaire")
 
 # 9. pas de double soumission : relancer la même commande (déjà vue) ne refait rien.
-r2 = S.appliquer(r["fichier"], [{"id": "c3", "action": "soumettre_2424", "demande": JOUR, "codes": "TOUTES"}],
+r2 = S.appliquer(r["fichier"], [{"id": "c3", "action": "soumettre_2424", "demande": JOUR, "le": NOW, "codes": "TOUTES"}],
                  campagnes(), JOUR, NOW, soumettre_un=lambda c, l: {"ok": True})
 check(r2["soumissions"] == [], "commande déjà vue : pas rejouée")
 
 # 10. simulation (dry-run) : le rappel renvoie simulation=True → jamais marqué soumis.
 fS = S.preparer(clips(), decisions(), campagnes(), {}, {}, JOUR, NOW)["fichier"]
-r = S.appliquer(fS, [{"id": "c4", "action": "soumettre_2424", "demande": JOUR, "codes": "TOUTES"}],
+r = S.appliquer(fS, [{"id": "c4", "action": "soumettre_2424", "demande": JOUR, "le": NOW, "codes": "TOUTES"}],
                 campagnes(), JOUR, NOW, soumettre_un=lambda c, l: {"simulation": True})
 check(all(not x["ok"] for x in r["soumissions"]), "simulation : rien marqué soumis")
 
-print(f"\n{ok} vérifications OK ✅")
+# 11. validité 48 h : une autorisation d'hier reste valable si < 48 h, expire au-delà.
+from datetime import datetime, timedelta, timezone
+def _iso(dt): return dt.isoformat().replace("+00:00", "Z")
+maintenant = datetime(2026, 12, 31, 20, 0, tzinfo=timezone.utc)
+f11 = S.preparer(clips(), decisions(), campagnes(), {}, {}, "2026-12-31", _iso(maintenant))["fichier"]
+cmd_hier = {"id": "v1", "source": "studio", "par": "proprietaire", "action": "soumettre_2424",
+            "demande": "2026-12-30", "le": _iso(maintenant - timedelta(hours=46)), "codes": ["M0078"],
+            "selection": {"M0078": ["A", "https://www.tiktok.com/@c/video/111"]}}
+ap = []
+r = S.appliquer(f11, [cmd_hier], campagnes(), "2026-12-31", _iso(maintenant),
+                soumettre_un=lambda c, l: (ap.append((c, l)) or {"ok": True}))
+check(ap == [("A", "https://www.tiktok.com/@c/video/111")], "autorisation d'hier (46 h) encore valable")
+# Au-delà de 48 h : expirée, aucune soumission.
+cmd_vieux = {**cmd_hier, "id": "v2", "le": _iso(maintenant - timedelta(hours=49))}
+f11b = S.preparer(clips(), decisions(), campagnes(), {}, {}, "2026-12-31", _iso(maintenant))["fichier"]
+ap2 = []
+S.appliquer(f11b, [cmd_vieux], campagnes(), "2026-12-31", _iso(maintenant),
+            soumettre_un=lambda c, l: (ap2.append((c, l)) or {"ok": True}))
+check(ap2 == [], "autorisation de 49 h : expirée, aucune soumission")
+# Lien modifié : autorisation non reprise (demande une nouvelle autorisation).
+cmd_lien = {**cmd_hier, "id": "v3", "selection": {"M0078": ["A", "https://www.tiktok.com/@c/video/999"]}}
+f11c = S.preparer(clips(), decisions(), campagnes(), {}, {}, "2026-12-31", _iso(maintenant))["fichier"]
+ap3 = []
+S.appliquer(f11c, [cmd_lien], campagnes(), "2026-12-31", _iso(maintenant),
+            soumettre_un=lambda c, l: (ap3.append((c, l)) or {"ok": True}))
+check(ap3 == [], "lien modifie : autorisation non reprise")
+
+print(f"\n{ok} verifications OK (dont fenetre 48 h)")

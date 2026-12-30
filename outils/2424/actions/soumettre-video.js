@@ -40,13 +40,19 @@ function controleStudio(id, lien, maintenant=new Date()) {
   const refuser = () => { throw new C.ActionBloquee('validation Studio absente ou à renouveler'); };
   if (!lot || lot.id!==jour || !['EN_ATTENTE','SOUMISE_PARTIEL'].includes(lot.statut)
       || !Array.isArray(commandes) || !Array.isArray(lot.items)) refuser();
-  const cmd = commandes.filter(x=>x.demande===jour &&
-    ['soumettre_2424','refuser_soumission_2424','reporter_soumission_2424'].includes(x.action)).at(-1);
   const numero = u => String(u||'').match(/^https:\/\/(?:www\.)?tiktok\.com\/(@[\w.-]+)\/video\/(\d+)\/?(?:[?#].*)?$/i)?.[2];
   const items = lot.items.filter(x=>x.campagne===id && numero(x.lien)===numero(lien));
-  if(items.length!==1 || cmd?.source!=='studio' || cmd.par!=='proprietaire' || cmd.action!=='soumettre_2424')refuser();
-  const it = items[0], sel = cmd.selection?.[it.code];
-  if(!Array.isArray(cmd.codes)||!cmd.codes.includes(it.code)||sel?.[0]!==id||sel?.[1]!==it.lien||
+  if(items.length!==1)refuser();
+  const it = items[0];
+  // Autorisation valable jusqu'au traitement, dans la limite de 48 h (quelle que soit la demande du jour).
+  // La DERNIÈRE décision du propriétaire pour CE code l'emporte : un refus/report ultérieur annule l'autorisation.
+  const VALIDITE_MS = 48*3600*1000;
+  const cmd = commandes.filter(x=>x.source==='studio' && x.par==='proprietaire' &&
+    ['soumettre_2424','refuser_soumission_2424','reporter_soumission_2424'].includes(x.action) &&
+    Array.isArray(x.codes) && x.codes.includes(it.code) && Number.isFinite(Date.parse(x.le))).at(-1);
+  if(!cmd || cmd.action!=='soumettre_2424' || (maintenant.getTime()-Date.parse(cmd.le))>VALIDITE_MS)refuser();
+  const sel = cmd.selection?.[it.code];
+  if(sel?.[0]!==id||sel?.[1]!==it.lien||
      !it.date_fin||it.date_fin<jour||it.lien.replace('https://tiktok.com/','https://www.tiktok.com/')!==lien||
      (lot.resultats||[]).some(x=>x.ok&&numero(x.lien)===numero(lien)))refuser();
   const decisions = local('decisions.json'), clips = local('clips.json');

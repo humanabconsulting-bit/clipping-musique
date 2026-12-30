@@ -19,7 +19,7 @@ résultat réel vérifié ; historique complet ; tout tourne dans le cloud (aucu
 Les fonctions de calcul sont pures (aucun réseau) ; la soumission réelle passe par le rappel `soumettre_un`."""
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 try:
@@ -175,9 +175,28 @@ def actualiser_file(chemin, clips, decisions, campagnes, publications, instant):
         return "erreur"
 
 
-def _commandes_soumission(commandes: list[dict], jour: str, vues: set[str]) -> dict | None:
-    """Dernière commande de soumission non encore vue, pour la demande du jour. None sinon."""
+def _parse_instant(s):
+    """Horodatage ISO → datetime aware (UTC si naïf). None si illisible."""
+    try:
+        d = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+        return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+# Durée de validité d'une autorisation (demande du propriétaire, 31/12) : valable jusqu'au traitement,
+# dans la limite de 48 h, tant que la vidéo / le lien / le compte / la campagne restent identiques et éligibles.
+VALIDITE_AUTORISATION_H = 48
+
+
+def _commandes_soumission(commandes: list[dict], jour: str, vues: set[str],
+                          maintenant: datetime | None = None,
+                          limite_h: int = VALIDITE_AUTORISATION_H) -> dict | None:
+    """Dernière commande de soumission non encore vue et ENCORE VALIDE (≤ limite_h après son horodatage `le`,
+    quel que soit le jour de la demande). None sinon. Une décision ultérieure (refus/report) l'emporte toujours ;
+    la correspondance exacte (codes + sélection lien/campagne) avec la demande du jour est revérifiée dans `appliquer`."""
     pertinentes = ("soumettre_2424", "refuser_soumission_2424", "reporter_soumission_2424")
+    limite = (maintenant - timedelta(hours=limite_h)) if maintenant else None
     trouvee = None
     for cmd in commandes:
         if cmd.get("action") not in pertinentes:
@@ -185,8 +204,10 @@ def _commandes_soumission(commandes: list[dict], jour: str, vues: set[str]) -> d
         if cmd.get("id") in vues:
             trouvee = None  # ne jamais revenir à une décision plus ancienne
             continue
-        if (cmd.get("demande") or jour) != jour:   # ne vaut que pour la demande du jour
-            continue
+        if limite is not None:
+            le = _parse_instant(cmd.get("le"))
+            if le is None or le < limite:   # autorisation expirée (> limite_h) : à renouveler
+                continue
         trouvee = cmd                              # la dernière gagne (ordre des commandes)
     return trouvee
 
@@ -210,11 +231,14 @@ def appliquer(fichier_soum: dict, commandes: list[dict], campagnes: dict, jour: 
         return {"fichier": fichier_soum, "campagnes": campagnes, "soumissions": [], "journal": journal,
                 "notification": ""}
     vues = set(fichier_soum.get("commandes_vues") or [])
-    cmd = _commandes_soumission(commandes, jour, vues)
+    cmd = _commandes_soumission(commandes, jour, vues, _parse_instant(maintenant))
     if cmd and cmd.get("source") == "studio":
         ids = cmd.get("codes")
         exact = {x["code"]: [x["campagne"], x["lien"]] for x in demande["items"]}
-        if (cmd.get("demande") != jour or cmd.get("par") != "proprietaire"
+        # Plus de verrou « demande du jour » : la validité est la fenêtre de 48 h (voir _commandes_soumission).
+        # On exige toujours que les codes autorisés ET leur sélection (campagne+lien) correspondent EXACTEMENT
+        # à la demande du jour encore éligible — si la vidéo, le lien, le compte ou la campagne changent, refus.
+        if (cmd.get("par") != "proprietaire"
                 or not isinstance(ids, list) or not ids or not all(isinstance(x, str) for x in ids)
                 or len(set(ids)) != len(ids) or any(x not in exact for x in ids)
                 or cmd.get("selection") != {x: exact[x] for x in ids}):
