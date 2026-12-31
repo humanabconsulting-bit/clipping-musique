@@ -12,9 +12,10 @@ from __future__ import annotations
 from pathlib import Path
 
 GROS_PLAN, NET, PETIT = 0.17, 0.085, 0.05     # hauteur du visage / hauteur de l'image finale 9:16
+SEUL_MIN = 0.12            # en dessous, « personne seule » n'est pas fiable
 NETTETE_MIN = 150.0        # visage flou ou en mouvement : jamais en miniature
 DUREE_SCAN = 90.0
-VERSION = 1
+VERSION = 2            # 31/12 : relecture avec le détecteur précis (il ne démarrait pas sur GitHub)
 
 
 def _apres_recadrage(v, W: int, H: int, centre: float | None) -> tuple[float, float, float] | None:
@@ -65,7 +66,8 @@ def analyser(video: Path, detecteur=None, pas: float = 0.25, limite: float = DUR
                 vues.append([round(k / ips, 2), None, 0, 0.0, round(float(gris.mean()), 1)])
         k += 1
     cap.release()
-    return {"version": VERSION, "largeur": W, "hauteur": H, "duree": round(total, 2), "vues": vues}
+    precis = bool(getattr(det, "mp", True))        # détecteur de secours : résultat utilisé, jamais gardé en mémoire
+    return {"version": VERSION if precis else 0, "largeur": W, "hauteur": H, "duree": round(total, 2), "vues": vues}
 
 
 def fenetres(a: dict, duree: float, debut_min: float = 0.0, debut_max: float | None = None) -> list[dict]:
@@ -86,7 +88,8 @@ def fenetres(a: dict, duree: float, debut_min: float = 0.0, debut_max: float | N
             continue
         if sorted(x[3] for x in lot)[len(lot) // 2] < NETTETE_MIN or net < NETTETE_MIN:
             continue
-        seul = max(x[2] for x in lot) <= 1
+        # un petit visage dans une scène large ne prouve rien : d'autres personnes y sont souvent non détectées (M0218)
+        seul = max(x[2] for x in lot) <= 1 and taille >= SEUL_MIN
         note = min(taille, 0.35) * 10 + (1.0 if seul else 0) + min(net, 300) / 300 + (0.5 if 45 <= lum <= 200 else -0.5) \
             + len(vus) / len(r)
         out.append({"depart": t, "centre": centre, "taille": round(taille, 3), "gros_plan": taille >= GROS_PLAN,

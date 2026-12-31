@@ -34,7 +34,7 @@ runs:
       shell: bash
       run: |
         if [ "${{ inputs.lourd }}" = "true" ]; then
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-noto-core > /dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-noto-core libegl1 libgles2 libgl1 > /dev/null
           if [ "${{ steps.cache-outils.outputs.cache-hit }}" != "true" ]; then
             pip install -q torch torchaudio --index-url https://download.pytorch.org/whl/cpu
             pip install -q -r requirements.txt demucs

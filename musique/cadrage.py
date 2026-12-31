@@ -44,8 +44,9 @@ class _Detecteur:
             opts = vision.FaceDetectorOptions(base_options=mpt.BaseOptions(model_asset_path=str(MODELE)),
                                               min_detection_confidence=0.5)
             self.mp = (mp, vision.FaceDetector.create_from_options(opts))
-        except Exception:
+        except Exception as e:  # noqa: BLE001
             self.mp = None
+            print(f"[ALERTE] détecteur de visages précis indisponible ({type(e).__name__}: {str(e)[:120]}) : détecteur de secours", flush=True)
         try:
             import cv2
             self.haar = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")

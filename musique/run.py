@@ -653,12 +653,11 @@ def _ouvrir_sur_artiste(c: dict, choix: list[dict], params: dict, cfg: dict, qmi
             prof["origine"] == "annotation" and bool(prof["artistes"])
     memoire = DATA / "ouvertures_analyse.json"
     analyses = lire(memoire, {}) or {}
-    n = len(analyses)
     neuf = ouverture.choisir(plans, d, visuels.chemin_plan, analyses, variantes.ouvertures(memes),
                              [(x.get("empreinte") or {}).get("debut") for x in memes if not x.get("ecartee")], variantes.empreinte_source,
                              seul, pris=dedans, log=log)
-    if len(analyses) != n:
-        ecrire(memoire, analyses)
+    ecrire(memoire, analyses)
+    ecrire(TRAVAIL / memoire.name, analyses)         # la sauvegarde repart des données à jour : copie gardée à part
     if not neuf:
         c["ouverture"] = {"exigee": True, "a_verifier": True, "motif": "aucune image claire et inédite de l'artiste dans sa banque"}
         log("   ouverture : aucune image claire de l'artiste → à vérifier dans Studio", "alerte")
@@ -1260,6 +1259,7 @@ def etape_sauvegarde() -> None:
     statut = "approuve" if cfg.get("auto_approuver") else "en_attente"
     numero = max([int(str(x.get("code", "M0"))[1:] or 0) for x in clips] + [0])
     _garder_morceaux(etat, log)
+    _garder_ouvertures()
     _garder_paroles(etat, log)          # avant l'écriture des fiches : le relevé brut n'y reste pas
     for c in etat["prets"]:
         if not c.get("code") or any(x.get("code") == c["code"] and x["id"] != c["id"] for x in clips):
@@ -1313,6 +1313,14 @@ def _garder_paroles(etat: dict, log) -> None:
         pv.enregistrer_auto(x["cle"], x["debut"], x["mots"], x["origine"], base)
     ecrire(pv.FICHIER, base)
     log(f"Bibliothèque de paroles : {len(lots)} relevé(s) gardé(s), corrections du propriétaire intactes")
+
+
+def _garder_ouvertures() -> None:
+    """Analyses d'images déjà faites : ajoutées au fichier À JOUR, pour ne lire chaque vidéo qu'une fois."""
+    from . import ouverture
+    neuves = {k: v for k, v in (lire(TRAVAIL / "ouvertures_analyse.json", {}) or {}).items() if v.get("version") == ouverture.VERSION}
+    if neuves:
+        ecrire(DATA / "ouvertures_analyse.json", {**(lire(DATA / "ouvertures_analyse.json", {}) or {}), **neuves})
 
 
 def _garder_morceaux(etat: dict, log) -> None:
