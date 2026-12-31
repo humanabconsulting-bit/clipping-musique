@@ -248,7 +248,9 @@ def deposer(fichiers: list[Path], release: str, artiste: str) -> list[str]:
                     os.link(f, envoi)
                 except OSError:
                     shutil.copyfile(f, envoi)
-            r = subprocess.run(["gh", "release", "upload", release, str(envoi), "--clobber"],
+            # un master déjà en ligne (clips-…) n'est jamais remplacé (31/12)
+            remplacer = [] if release.startswith("clips-") else ["--clobber"]
+            r = subprocess.run(["gh", "release", "upload", release, str(envoi), *remplacer],
                                capture_output=True, text=True)
         if r.returncode != 0:
             print(f"✘ {propre.name} : {r.stderr.strip()[-200:]}")

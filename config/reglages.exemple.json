@@ -29,7 +29,6 @@
   "budget_montage_minutes": 50,
   "hashtags": "#RapFR #Rap",
   "auto_approuver": false,
-  "supprimer_apres_heures": 72,
   "fuseau": "Europe/Paris",
   "publication_auto": false,
   "buffer_file_max": 10,

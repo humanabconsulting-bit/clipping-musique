@@ -8,7 +8,7 @@ Pour la musique il n'y a qu'une chaîne TikTok : pas de « paires » ni de pack 
   2. PROGRAMMATION : quand le créneau est dans moins de `fenetre_heures` (6 h), la vidéo est déposée sur
      le dépôt public tampon puis programmée sur Buffer (file gratuite : 10 posts max par chaîne) ;
   3. NETTOYAGE : retirée du dépôt public dès que Buffer l'a publiée (ou 12 h après le créneau),
-     supprimée des Releases GitHub 72 h après publication.
+     jamais des Releases GitHub : les masters sont conservés sans limite de durée (31/12).
 Rien ne part sans validation (auto_approuver = false par défaut).
 
 Usage : python -m musique.publier            (planning + programmation + nettoyage)
@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import exploitation, agence, archivage, buffer, chef, cloud, comptes, controles, registre, suivi
+from . import exploitation, agence, buffer, chef, cloud, comptes, controles, registre, suivi
 from .commun import CLIPS, DATA, DECISIONS, artiste, ecrire, lire, maintenant, reglages
 
 ALERTE_MARQUE = ("⚠ {code} : {artiste} est en « contenu de marque » : l'API Buffer ne permet pas (à notre "
@@ -253,15 +253,6 @@ def programmer(cfg: dict, clips: dict, decisions: dict, maintenant_utc: datetime
     return total
 
 
-def publication_prouvee(d: dict, statuts: dict) -> bool:
-    """31/12 : un master n'est supprimé que si la vidéo est RÉELLEMENT en ligne (lien TikTok relevé, ou tous ses posts
-    « sent » chez Buffer) et sans échec noté. « publie » seul peut n'être qu'un envoi programmé puis refusé."""
-    posts = [i["post"] for i in (d.get("buffer") or {}).values() if i.get("post")]
-    if d.get("echec_publication") or any(statuts.get(p) == "error" for p in posts):
-        return False
-    return bool(d.get("lien_tiktok")) or (bool(posts) and all(statuts.get(p) == "sent" for p in posts))
-
-
 def nettoyer(cfg: dict, clips: list[dict], decisions: dict, maintenant_utc: datetime) -> None:
     # 1. Dépôt public : retrait dès que Buffer a publié (ou 12 h après le créneau)
     statuts, tous = {}, {}
@@ -298,20 +289,8 @@ def nettoyer(cfg: dict, clips: list[dict], decisions: dict, maintenant_utc: date
                     print(f"Dépôt public : {d['cloud_id']} retirée")
             except Exception as e:
                 print(f"Suppression {d['cloud_id']} : {e}")
-    # 2. Releases : suppression 72 h après publication
-    limite = maintenant_utc - timedelta(hours=cfg.get("supprimer_apres_heures", 72))
-    for c in clips:
-        d, v = decisions.get(c["id"], {}), c.get("video") or {}
-        if d.get("statut") != "publie" or not d.get("publie_le") or v.get("type") != "release":
-            continue
-        if datetime.fromisoformat(d["publie_le"].replace("Z", "+00:00")) > limite:
-            continue
-        if c.get("code") in archivage.protegees(cfg) or not publication_prouvee(d, statuts):
-            continue            # 31/12 : référence protégée, échec ou doute → le master est gardé
-        r = subprocess.run(["gh", "release", "delete-asset", v["tag"], v["nom"], "-y"], capture_output=True, text=True)
-        if r.returncode == 0 or "not found" in (r.stderr or "").lower():
-            c["video"] = {"type": "supprime", "nom": v["nom"], "supprime_le": maintenant()}
-            print(f"Release : {c.get('code')} supprimée (publiée depuis plus de 72 h)")
+    # 2. Masters (Releases « clips-… ») : JAMAIS effacés (31/12, P0 du propriétaire). L'ancien réglage
+    # `supprimer_apres_heures` n'est plus lu ; tests/test_conservation.py empêche son retour.
 
 
 def maintenant_code(code: str) -> None:

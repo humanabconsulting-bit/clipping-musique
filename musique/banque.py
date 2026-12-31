@@ -280,6 +280,8 @@ def decouper_existantes(banque: str = GENERALE) -> int:
 
 def nettoyer(banque: str, minimum: int) -> None:
     """Supprime d'une banque les vidéos trop petites (côté court < minimum px) : fichier ET fiche d'index."""
+    if not banque.startswith("banque"):     # 31/12 : jamais une vidéo finale (clips-…), un son ou une récupération
+        raise SystemExit(f"« {banque} » n'est pas une banque : rien n'est supprimé")
     index = lire_index()
     fiches = index.get(banque, {})
     a_supprimer = [n for n, f in fiches.items() if min(f.get("largeur", 0), f.get("hauteur", 0)) < minimum]

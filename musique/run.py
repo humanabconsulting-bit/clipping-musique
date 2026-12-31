@@ -1293,7 +1293,8 @@ def etape_envoi() -> None:
             subprocess.run(["gh", "release", "create", tag, "--title", f"Clips musique {tag[6:]}",
                             "--notes", "Clips générés automatiquement."], check=True, capture_output=True)
         for c in etat["prets"]:
-            subprocess.run(["gh", "release", "upload", tag, c["chemin"], "--clobber"], check=True, capture_output=True)
+            # sans --clobber : un master déjà en ligne n'est jamais écrasé (31/12)
+            subprocess.run(["gh", "release", "upload", tag, c["chemin"]], check=True, capture_output=True)
             c["video"] = {"type": "release", "tag": tag, "nom": c["fichier"]}
             log(f"Envoyé sur GitHub : {c['fichier']}")
     else:

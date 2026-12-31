@@ -251,26 +251,6 @@ class Paroles(unittest.TestCase):
         self.assertNotIn("paroles_auto", etat["prets"][0])
 
 
-class Masters(unittest.TestCase):
-    """7. Un master n'est supprimé que si la publication est prouvée."""
-    def supprimes(self, d, statut):
-        c = dict(id="i", code="M1", video=dict(type="release", tag="t", nom="a.mp4"))
-        d = dict(dict(statut="publie", publie_le="2026-01-01T00:00:00Z", buffer={"b": dict(post="p", prevu="2026-01-01T00:00:00+00:00")}), **d)
-        with patch.object(publier.subprocess, "run") as r, patch.object(publier.buffer, "organisations", return_value=[dict(id="o")]), \
-                patch.object(publier.buffer, "posts", return_value=[dict(id="p", status=statut)]), \
-                patch.object(publier, "lire", return_value={}), patch("builtins.print"):
-            r.return_value.returncode = 0
-            publier.nettoyer(config(), [c], {"i": d}, datetime(2026, 2, 1, tzinfo=timezone.utc))
-        return c["video"]["type"] == "supprime"
-
-    def test_preuves(self):
-        self.assertTrue(self.supprimes({}, "sent"))
-        self.assertFalse(self.supprimes({}, "error"))
-        self.assertFalse(self.supprimes({}, "scheduled"))
-        self.assertFalse(self.supprimes(dict(echec_publication="refusé", lien_tiktok="x"), "scheduled"))
-        self.assertTrue(self.supprimes(dict(lien_tiktok="x"), "autre"))
-
-
 class Pauses(unittest.TestCase):
     """9. Le chef d'agence obéit aux pauses de Studio, pas seulement à celles des réglages."""
     def test_pause_studio(self):
