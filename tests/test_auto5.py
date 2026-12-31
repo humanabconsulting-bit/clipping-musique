@@ -10,13 +10,16 @@ class Auto(unittest.TestCase):
         return s.candidats_auto(self.d,self.items,cmd or [],self.mode,self.now)
     def test_on(self):
         self.assertEqual(self.choix(),{'M1':'R'})
-        for action in s.ACTIONS_STUDIO:
+        for action in s.ACTIONS_STUDIO[1:]:
             self.assertFalse(self.choix([dict(action=action,codes=['M1'])]))
+            self.assertFalse(self.choix([dict(action=action)]))          # commande incomplète : dans le doute, bloquée
     def test_off(self):
         self.mode['auto']=False
         self.assertFalse(self.choix())
     def test_ancien(self):
-        self.mode['le']=self.now
+        self.mode['le']=self.now                   # activé après la publication : rattrapage (chantier 2)
+        self.assertEqual(self.choix(),{'M1':'R'})
+        self.mode['le']='2027-01-03T18:00:00Z'     # réglage daté du futur : refusé
         self.assertFalse(self.choix())
     def test_verif(self):
         self.d['decisions']['1'].pop('lien_verifie_le')

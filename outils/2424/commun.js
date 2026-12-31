@@ -48,6 +48,7 @@ const FICHIERS = {
   campagnes: () => fichier('campagnes.json'),
   publications: () => fichier('publications_2424.json'),
   stats: () => fichier('stats_2424.json'),
+  session: () => fichier('session_2424.json'),
   journal: () => fichier('journal_2424.json'),
 };
 

@@ -15,7 +15,7 @@ test.after(() => F.nettoyer());
 /** o.auto : mode automatique ; o.reel : état du faux site ; o.gh : pannes GitHub ; o.prepare(data, w) : cas particulier. */
 async function essai(t, o, auCas) {
   const reel = { videos: [], ...o.reel };
-  const site = await F.demarrer({ reel });
+  const site = await F.demarrer({ reel, session: o.session });
   try {
     const dir = F.preparerDonnees({ auto: { actif: true, dry_run: false } });
     F.environnement(dir, site.base, { DRY_RUN: 'false', STUDIO_AUTO_REV: o.auto ? 'R' : '' });
@@ -36,7 +36,8 @@ async function essai(t, o, auCas) {
     for (const [n, d] of Object.entries(data)) w(n, d);
     const gh = G.brancher(t, dir, o.gh);
     if (o.prepare) o.prepare({ data, w, gh, reel });
-    const lancer = () => S.principal({ argv: [ID, LIEN, '--confirmer', LIEN], env: process.env, sortie: () => {}, sortir: false });
+    const lancer = () => S.principal({ argv: [ID, LIEN, '--confirmer', LIEN], env: process.env, sortie: () => {}, sortir: false,
+      fetcher: async () => { if (o.tiktok === 'panne') throw new Error('réseau'); return { ok: !o.tiktok, status: o.tiktok || 200, json: async () => ({ author_unique_id: o.auteur || 'clipgamebybon4' }) }; } });
     const r = o.deux ? await Promise.all([lancer(), lancer()]) : await lancer();
     const p = C.lireJSON(path.join(dir, 'data', 'publications_2424.json'), {}).publications[LIEN];
     await auCas({ r, p, gh, w, data, lancer, reel, envois: () => site.requetes.filter((x) => x.chemin === '/api/soumettre').length });
@@ -63,8 +64,40 @@ test('même vidéo sous un autre compte dans « Mes vidéos » : bloquée', (t) 
   { reel: { videos: [LIEN.replace('bon4', 'bon1')] } }, bloque(/Compte à vérifier/)));
 test('OFF : aucune autorisation automatique', (t) => essai(t, { auto: true,
   prepare: ({ data, w }) => w('mode_soumission', { ...data.mode_soumission, auto: false }) }, bloque(/Contrôle final/)));
-test('publication antérieure à l\'activation : jamais rattrapée', (t) => essai(t, { auto: true,
-  prepare: ({ data, w }) => w('mode_soumission', { ...data.mode_soumission, le: h(-1.5) }) }, bloque(/Contrôle final/)));
+test('rattrapage : vidéo publiée avant l\'activation, encore éligible → envoyée une fois', (t) => essai(t, { auto: true,
+  prepare: ({ data, w }) => w('mode_soumission', { ...data.mode_soumission, le: h(-0.5) }) },
+  ({ r, p, envois }) => { assert.ok(r.ok, JSON.stringify(r.erreur)); assert.equal(envois(), 1); assert.equal(p.mode, 'auto'); }));
+test('compte exclu du mode automatique : rien envoyé', (t) => essai(t, { auto: true,
+  prepare: ({ data, w }) => w('mode_soumission', { ...data.mode_soumission, comptes_exclus: ['@clipgamebybon4'] }) }, bloque(/Contrôle final/)));
+for (const [nom, cmd, ok] of [['refus antérieur', { action: 'refuser_soumission_2424' }, false], ['report sans date', { action: 'reporter_soumission_2424' }, false],
+  ['report encore valable', { action: 'reporter_soumission_2424', jusqu_au: h(5) }, false], ['report terminé', { action: 'reporter_soumission_2424', jusqu_au: h(-1) }, true]]) {
+  test(`mode ON et ${nom} : ${ok ? 'envoi permis' : 'rien envoyé'}`, (t) => essai(t, { auto: true,
+    prepare: ({ w }) => w('commandes_studio', { commandes: [{ ...cmd, codes: ['M9999'], le: h(-10) }] }) },
+  ok ? ({ r, envois }) => { assert.ok(r.ok, JSON.stringify(r.erreur)); assert.equal(envois(), 1); } : bloque(/validation Studio absente/)));
+}
+test('vidéo supprimée de TikTok : rien envoyé', (t) => essai(t, { auto: true, tiktok: 404 }, bloque(/indisponible/)));
+test('lien TikTok d\'un autre auteur : rien envoyé', (t) => essai(t, { auteur: 'autre' }, bloque(/autre compte/)));
+test('TikTok injoignable : contrôle récent accepté, contrôle ancien refusé (mode ON)', async (t) => {
+  await essai(t, { auto: true, tiktok: 'panne' }, ({ envois }) => assert.equal(envois(), 1));
+  t.mock.restoreAll();
+  await essai(t, { auto: true, tiktok: 'panne', prepare: ({ data, w }) =>
+    w('decisions', { x: { ...data.decisions.x, publie_le: h(-200), lien_verifie_le: h(-199) } }) }, bloque(/non vérifiable/));
+});
+test('lien TikTok modifié dans nos données après l\'autorisation : rien envoyé', (t) => essai(t, { prepare: ({ data, w }) =>
+  w('decisions', { x: { ...data.decisions.x, lien_tiktok: LIEN.replace(/9$/, '8') } }) }, bloque(/validation Studio absente/)));
+test('participation pas acceptée : rien envoyé', (t) => essai(t, { prepare: ({ data, w }) => { data.campagnes.campagnes[ID].statut = 'EN_ATTENTE_PARTICIPATION'; w('campagnes', data.campagnes); } },
+  bloque(/pas rejointe/)));
+test('session 2424 expirée : rien envoyé, verrou posé', (t) => essai(t, { session: false }, bloque(/reconnecte-toi/)));
+test('coupure avant le clic (page « Soumettre » injoignable) : rien envoyé, rien réservé', (t) => essai(t, { reel: { coupe: '/submit' } }, (x) => {
+  assert.equal(x.r.ok, false); assert.equal(x.envois(), 0); assert.equal(x.p, undefined); assert.deepEqual(x.gh.reservation(), []);
+}));
+test('redémarrage après une interruption : la réservation sur GitHub empêche un 2e envoi', (t) => essai(t, { reel: { reponse: 'perdue' } },
+  async ({ w, lancer, envois }) => {
+    const n = envois();
+    w('publications_2424', { version: 1, publications: {} });      // nouvelle machine : registre local perdu
+    const r = await lancer();
+    assert.match(r.erreur.message, /RESERVATION_EXISTANTE/); assert.equal(envois(), n);
+  }));
 test('autorisation manuelle de plus de 48 h : expirée', (t) => essai(t, { age: -49 }, bloque(/validation Studio absente/)));
 test('OFF juste avant le clic : rien envoyé, réservation annulée, reprise possible après ON', (t) => {
   let couper;

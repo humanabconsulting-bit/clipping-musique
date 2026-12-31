@@ -19,6 +19,7 @@ const C = require('../commun');
 const { vide } = require('../donnees');
 const { executer } = require('../lancer');
 const { RE_TIKTOK, soumettre } = require('./soumettre-video');
+const { publique } = require('../finale');
 const STATUTS_REJOINTS = new Set(['REJOINTE', 'CONTENUS_DISPONIBLES', 'MONTAGE_EN_COURS', 'EN_ATTENTE_VALIDATION',
   'APPROUVEE', 'PROGRAMMEE', 'PUBLIEE', 'SOUMISE', 'SUIVIE']);
 
@@ -53,20 +54,6 @@ function file(decisions, campagnes, pubs, regl) {
     out.push({ cid, code: d.code || cid, campagne: d.campagne, lien, motifs });
   }
   return out;
-}
-
-/** Vidéo publique ? oEmbed officiel de TikTok (sans session, lecture seule). */
-async function publique(lien, fetcher = fetch) {
-  try {
-    const r = await fetcher(`https://www.tiktok.com/oembed?url=${encodeURIComponent(lien)}`, { signal: AbortSignal.timeout(20000) });
-    if (!r.ok) return { ok: false, raison: `oEmbed ${r.status}` };
-    const j = await r.json();
-    const auteur = String(j.author_unique_id || (String(j.author_url || '').match(/@([^/?]+)/) || [])[1] || '').toLowerCase();
-    if (auteur && auteur !== compteDuLien(lien)) return { ok: false, raison: 'auteur différent du lien' };
-    return { ok: true };
-  } catch (e) {
-    return { ok: false, raison: `oEmbed injoignable (${e.name})` };
-  }
 }
 
 async function soumettreAuto({ opts, journal, simulation, env, chromium, fetcher }) {

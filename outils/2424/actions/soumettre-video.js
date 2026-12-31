@@ -54,7 +54,7 @@ function controleStudio(id, lien, maintenant=new Date(), rev="", frais=false) {
     : x?.action==='soumettre_2424' && x.source==='studio' && x.par==='proprietaire' &&
       Array.isArray(x.codes) && x.codes.includes(it.code)).at(-1);
   if(!rev && (!cmd || !Number.isFinite(Date.parse(cmd.le)) || Date.parse(cmd.le)>maintenant.getTime() || cmd.action!=='soumettre_2424' || (maintenant.getTime()-Date.parse(cmd.le))>VALIDITE_MS))refuser();
-  if(rev && cmd)refuser();
+  if(rev && F.veto(commandes,it.code,maintenant))refuser();
   const sel = rev ? [id,it.lien] : cmd.selection?.[it.code];
   if(sel?.[0]!==id||sel?.[1]!==it.lien||
      !it.date_fin||it.date_fin<jour||it.lien.replace('https://tiktok.com/','https://www.tiktok.com/')!==lien||
@@ -66,13 +66,16 @@ function controleStudio(id, lien, maintenant=new Date(), rev="", frais=false) {
      d.soumise_le||d.soumission_2424!=='A_SOUMETTRE'||numero(d.lien_tiktok)!==numero(lien)||
      d.chaine!==lien.split('/')[3]||d.lien_tiktok.split('/')[3]!==d.chaine)refuser();
   if(rev) F.modeValide(frais?F.distant('mode_soumission'):local('mode_soumission.json'),rev,d,maintenant);
-  return it;
+  return {...it, controle_le:[d.lien_controle_le,d.lien_verifie_le].filter(Boolean).sort((a,b)=>Date.parse(a)-Date.parse(b)).at(-1)};
 }
 
 function noterSoumise(pubs, id, lien, deja, trace) {
-  pubs.publications[lien] = { lien, campagne: id, ...trace, compte: lien.split("/")[3], statut: 'SOUMISE', statut_site: deja ? 'deja_soumise' : 'soumise',
-    soumise_le: new Date().toISOString().slice(0, 10), derniere_verification: new Date().toISOString(), historique: [] };
-  pubs.maj = new Date().toISOString();
+  const le = new Date().toISOString();
+  const avant = pubs.publications[lien] || {};
+  pubs.publications[lien] = { ...avant, lien, campagne: id, ...trace, compte: lien.split("/")[3], statut: 'SOUMISE', statut_site: deja ? 'deja_soumise' : 'soumise',
+    soumise_le: le.slice(0, 10), confirmee_le: le, derniere_verification: le,
+    historique: [...(avant.historique || []), { le, de: avant.statut || null, vers: 'SOUMISE', motif: 'vue dans « Mes vidéos »' }] };
+  pubs.maj = le;
   C.ecrireJSON(C.FICHIERS.publications(), pubs);
 }
 
@@ -96,7 +99,7 @@ async function dejaSurSite(s, id, lien) {
   throw new C.PageChangee(`« Mes vidéos » illisible avant envoi (${attendu ?? '?'} annoncée(s), ${liens.length} lue(s)) : rien envoyé`);
 }
 
-async function soumettre(id, lien, { opts, journal, simulation, env, chromium }) {
+async function soumettre(id, lien, { opts, journal, simulation, env, chromium, fetcher }) {
   if (lien===opts.confirmer && typeof lien==='string' && lien.startsWith('https://tiktok.com/')) {
     lien = lien.replace('https://tiktok.com/','https://www.tiktok.com/');
     opts = {...opts, confirmer:lien};
@@ -144,7 +147,8 @@ async function soumettre(id, lien, { opts, journal, simulation, env, chromium })
     const bouton = s.page.getByRole('button', { name: /Soumettre la vid[ée]o/i });
     if (!(await bouton.count())) throw new C.PageChangee('bouton « Soumettre la vidéo » introuvable');
     await champ.first().fill(lien);
-    controleStudio(id, lien, new Date(), rev, true);          // réglage, refus et décisions relus sur main
+    const frais = controleStudio(id, lien, new Date(), rev, true);   // réglage, refus et décisions relus sur main
+    await F.verifierPublique(lien, frais.controle_le, !!rev, fetcher);
     const reservation = F.reserver(id, lien, rev);            // une seule session peut continuer pour cette vidéo
     try {
       controleStudio(id, lien, new Date(), rev, true);        // OFF ou refus arrivé pendant la réservation
@@ -156,16 +160,21 @@ async function soumettre(id, lien, { opts, journal, simulation, env, chromium })
       throw e;
     }
     // Garder une trace avant le clic. Une réponse incertaine exige une vérification humaine.
-    pubs.publications[lien]={...trace,lien,campagne:id,statut:'A_VERIFIER',tentative_le:new Date().toISOString()};
+    pubs.publications[lien]={...trace,lien,campagne:id,statut:'A_VERIFIER',tentative_le:new Date().toISOString(),
+      historique:[{le:new Date().toISOString(),de:null,vers:'A_VERIFIER',motif:'clic sur « Soumettre la vidéo »'}]};
     C.ecrireJSON(C.FICHIERS.publications(),pubs);
     await bouton.first().click();
     await s.page.waitForTimeout(4000);
     await s.page.waitForLoadState('networkidle').catch(() => {});
-    const page = await N.texte(s.page);
+    const page = await N.texte(s.page).catch(() => '');       // page perdue après le clic : « Mes vidéos » fera foi
     const deja = /D[ée]j[àa] soumise/i.test(page);
     // 28/12 : jamais « soumise » sans preuve : la vidéo doit apparaître dans « Mes vidéos ». Aucun 2e envoi.
-    await A.allerA(s, `/clipper/campaigns/${id}`);
-    await N.cliquerOnglet(s.page, 'Mes vidéos');
+    for (let k = 0; ; k++) {                                  // coupure de réseau : 3 lectures au plus, jamais un 2e clic
+      try { await A.allerA(s, `/clipper/campaigns/${id}`); await N.cliquerOnglet(s.page, 'Mes vidéos'); break; } catch (e) {
+        if (k >= 2 || e.code === 'SESSION_EXPIREE') throw e;
+        await s.page.waitForTimeout(2000 * (k + 1));
+      }
+    }
     const numero = lien.split('/').pop();
     const visible = await s.page.locator(`a[href*="${numero}"]`).first().waitFor({ state: 'attached', timeout: 10000 }).then(() => true, () => false);
     const exact = visible && await s.page.locator('a[href*="tiktok.com/"]').evaluateAll(
@@ -183,8 +192,8 @@ async function soumettre(id, lien, { opts, journal, simulation, env, chromium })
   }
 }
 
-async function principal({ argv, env, sortie, chromium, sortir } = {}) {
-  return executer('soumettre-video', (ctx) => soumettre(ctx.opts._[0], ctx.opts._[1], { ...ctx, chromium }), { argv, env, sortie, sortir });
+async function principal({ argv, env, sortie, chromium, sortir, fetcher } = {}) {
+  return executer('soumettre-video', (ctx) => soumettre(ctx.opts._[0], ctx.opts._[1], { ...ctx, chromium, fetcher }), { argv, env, sortie, sortir });
 }
 
 if (require.main === module) principal();

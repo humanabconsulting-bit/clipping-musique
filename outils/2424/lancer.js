@@ -17,6 +17,14 @@ function options(argv = process.argv.slice(2)) {
   return o;
 }
 
+/** État de la session pour Studio (jamais la session elle-même) : dernière lecture réussie ou expiration constatée. */
+function noterSession(etat) {
+  const avant = C.lireJSON(C.FICHIERS.session(), {});
+  const le = new Date().toISOString();
+  C.ecrireJSON(C.FICHIERS.session(), { version: 1, etat, le, depuis: avant.etat === etat ? avant.depuis || le : le,
+    derniere_reussie: etat === 'ok' ? le : avant.derniere_reussie || null });
+}
+
 /**
  * Lance `travail(contexte)` avec toutes les protections. Ne réessaie JAMAIS.
  * Retourne { ok, resultat | erreur } ; `sortir: true` fixe process.exitCode.
@@ -47,11 +55,13 @@ async function executer(nom, travail, { argv, env = process.env, sortie, sortir 
     journal('debut', { script: nom, simulation });
     const resultat = await travail({ opts, journal, reglages, simulation, env });
     if (verrou && planifie) { C.leverVerrouSession(cheminJournal); journal('verrou_session_leve', { par: 'passage_planifie' }); }
+    if (nom.startsWith('lire-')) noterSession('ok');
     journal('fin', { script: nom });
     res = { ok: true, resultat };
   } catch (e) {
     // le 1er constat garde sa date : un passage planifié sait ainsi que le propriétaire a déjà été prévenu
     if (e instanceof C.SessionExpiree && !C.verrouSession(cheminJournal)) C.poserVerrouSession(cheminJournal);
+    if (e instanceof C.SessionExpiree) { try { noterSession('expiree'); } catch (x) { /* données absentes */ } }
     const code = e instanceof C.Erreur2424 ? e.code : 'INATTENDUE';
     journal('erreur', { script: nom, code, message: e.message });
     res = { ok: false, erreur: { code, message: C.masquer(e.message) } };

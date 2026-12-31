@@ -27,7 +27,7 @@ from pathlib import Path
 
 FICHIERS = ("data/journal_2424.json", "data/assets_artifact.json", "data/decisions.json", "data/campagnes.json",
             "data/agence.json", "data/publications_2424.json", "data/bibliotheque_2424.json",
-            "data/soumissions_2424.json", "data/revenus_2424.json")
+            "data/soumissions_2424.json", "data/revenus_2424.json", "data/stats_2424.json", "data/session_2424.json")
 # 31/12 : réservations d'envoi 2424 (un petit fichier par vidéo) et réglage ON/OFF de Studio
 DOSSIER_TENTATIVES = "data/tentatives_2424/"
 STUDIO_SEUL = ("data/mode_soumission.json",)    # écrit seulement par Studio sur main : une branche ne l'écrase JAMAIS
@@ -194,6 +194,9 @@ def campagnes(base: dict, autres: list[dict], conflits: list) -> dict:
                     m[ch] = x[ch]
             if RANG.get(x.get("statut"), 0) > RANG.get(m.get("statut"), 0) and x.get("statut") in ("REJOINTE", "TERMINEE"):
                 m["statut"] = x["statut"]
+            rel = {_cle(r): r for r in [*(m.get("budget_releves") or []), *(x.get("budget_releves") or [])]}
+            if rel:
+                m["budget_releves"] = sorted(rel.values(), key=lambda r: str(r.get("le")))[-60:]
             h = m.get("historique") or []
             vus = {_cle(e) for e in h}
             h += [e for e in (x.get("historique") or []) if _cle(e) not in vus]
@@ -223,16 +226,61 @@ def agence(base: dict, autres: list[dict]) -> dict:
     return res
 
 
+def _numero(lien) -> str:
+    m = re.search(r"/video/(\d+)", str(lien or ""))
+    return m[1] if m else str(lien or "")
+
+
+def stats(base: dict | None, autres: list[dict]) -> dict | None:
+    """Relevés de vues (31/12) : union, un seul relevé par vidéo et par instant, jamais une valeur effacée."""
+    if base is None and not autres:
+        return None
+    res = dict(base or {"version": 1, "maj": None})
+    par = {}
+    for d in [base, *autres]:
+        for r in (d or {}).get("releves") or []:
+            par.setdefault((_numero(r.get("lien")), str(r.get("le"))), r)
+    res["releves"] = sorted(par.values(), key=lambda r: (str(r.get("le")), _numero(r.get("lien"))))
+    res["maj"] = max([x for x in [(d or {}).get("maj") for d in [base, *autres]] if x], default=None)
+    return res
+
+
 def publications(base: dict, autres: list[dict]) -> dict:
     """Vidéos soumises sur 2424media : union par lien (28/12), main conservé pour un lien déjà connu, sauf une
     soumission CONFIRMÉE sur la branche alors que main attendait encore la vérification."""
-    res = dict(base or {"version": 1, "maj": None})
-    pubs = dict(res.get("publications") or {})
+    res = json.loads(json.dumps(base or {"version": 1, "maj": None}))
+    pubs = res.get("publications") or {}
+    cles = {_numero(lien): lien for lien in pubs}              # même vidéo avec ou sans « www » : une seule fiche
+    lectures = res.get("lectures") or {}
     for a in autres:
         for lien, v in ((a or {}).get("publications") or {}).items():
-            if (v or {}).get("statut") == "SOUMISE" and (pubs.get(lien) or {}).get("statut") == "A_VERIFIER":
-                pubs[lien] = v
-            pubs.setdefault(lien, v)
+            lien = cles.setdefault(_numero(lien), lien)
+            m = pubs.get(lien)
+            if not isinstance(m, dict) or not isinstance(v, dict):
+                pubs.setdefault(lien, v)
+                continue
+            hist = {_cle(e): e for e in [*(m.get("historique") or []), *(v.get("historique") or [])]}
+            recente = str(v.get("derniere_verification") or "") > str(m.get("derniere_verification") or "")
+            if v.get("statut") == "SOUMISE" and m.get("statut") == "A_VERIFIER":
+                m.update({k: x for k, x in v.items() if x is not None})
+            elif recente and v.get("statut") == m.get("statut"):
+                for k in ("statut_site", "soumise_le", "derniere_verification"):
+                    if v.get(k):
+                        m[k] = v[k]
+                m.pop("absente_site_le", None)
+                if v.get("absente_site_le"):
+                    m["absente_site_le"] = v["absente_site_le"]
+            for k, x in v.items():
+                if m.get(k) is None and k != "absente_site_le":
+                    m[k] = x
+            if hist:
+                m["historique"] = sorted(hist.values(), key=lambda e: str(e.get("le") or e.get("t") or ""))
+        for cid, x in ((a or {}).get("lectures") or {}).items():
+            quand = lambda y: max(str(y.get("le") or ""), str(y.get("erreur_le") or ""))  # noqa: E731
+            if quand(x) > quand(lectures.get(cid) or {}):
+                lectures[cid] = x
+    if lectures:
+        res["lectures"] = lectures
     res["publications"] = pubs
     res["maj"] = max([x for x in [res.get("maj"), *[(a or {}).get("maj") for a in autres]] if x], default=None)
     return res
@@ -242,6 +290,7 @@ def soumissions(base: dict, autres: list[dict]) -> dict:
     """File des soumissions (31/12) : main fait foi pour la demande ; on reporte les commandes déjà appliquées (jamais
     rejouées) et les résultats des envois de la MÊME demande (un succès l'emporte toujours)."""
     res = json.loads(json.dumps(base or {}))
+    tent = {_cle(r): r for d in [base, *autres] for r in (d or {}).get("tentatives") or []}
     for a in autres:
         a = json.loads(json.dumps(a or {}))
         if not res:
@@ -264,6 +313,8 @@ def soumissions(base: dict, autres: list[dict]) -> dict:
             m["statut"] = "SOUMISE" if all(x["lien"] in faits for x in m.get("items") or []) else "SOUMISE_PARTIEL"
         elif m.get("statut") == "EN_ATTENTE" and b.get("statut") in ("REFUSEE", "REPORTEE"):
             m["statut"] = b["statut"]
+    if tent:                                                   # historique des tentatives : union
+        res["tentatives"] = sorted(tent.values(), key=lambda r: str(r.get("le")))[-1000:]
     return res
 
 
@@ -330,6 +381,9 @@ def consolider(dossier: Path, ecrire: bool = False, fetch: bool = True) -> dict:
         "data/bibliotheque_2424.json": bibliotheque(base["data/bibliotheque_2424.json"], br["data/bibliotheque_2424.json"]),
         "data/soumissions_2424.json": soumissions(base["data/soumissions_2424.json"], br["data/soumissions_2424.json"]),
         "data/revenus_2424.json": revenus(base["data/revenus_2424.json"], br["data/revenus_2424.json"]),
+        "data/stats_2424.json": stats(base["data/stats_2424.json"], br["data/stats_2424.json"]),
+        "data/session_2424.json": max((x for x in [base["data/session_2424.json"], *br["data/session_2424.json"]] if x),
+                                      key=lambda x: str(x.get("le")), default=None),
     }
     reservations = tentatives(dossier, rapport["branches"], rapport["conflits"])
     rapport["repris"] = sorted(set(rapport["repris"]))
@@ -359,6 +413,13 @@ def consolider(dossier: Path, ecrire: bool = False, fetch: bool = True) -> dict:
         for f, v in reservations.items():
             (dossier / f).parent.mkdir(parents=True, exist_ok=True)
             (dossier / f).write_text(json.dumps(v, ensure_ascii=False) + "\n", encoding="utf-8")
+        try:          # rapprochement TikTok / registre / gains : corrige le certain, liste le reste (aucun envoi)
+            sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+            from musique import suivi2424
+            r2 = suivi2424.passer(dossier)
+            rapport["rapprochement"] = {k: len(v) for k, v in r2.items()}
+        except Exception as e:  # noqa: BLE001 — le suivi n'empêche jamais la consolidation
+            rapport["rapprochement"] = {"erreur": type(e).__name__}
         if branches:
             from datetime import datetime, timezone
             suivi["branches_traitees"].update({b: shas[b] for b in branches})

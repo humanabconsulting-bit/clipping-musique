@@ -345,7 +345,8 @@ class Statistiques(unittest.TestCase):
         v = res["videos"]["M1"]
         self.assertEqual(v["ages"]["24h"]["vues"], 4500)
         self.assertEqual(v["ages"]["7j"]["vues"], 9000)
-        self.assertEqual(res["preferences"]["heures"]["@b4"][0], "21:00")
+        self.assertEqual(res["preferences"]["horaires_observes"]["@b4"][0], "21:00")
+        self.assertNotIn("heures", res["preferences"])        # 31/12 : les statistiques ne changent jamais les horaires
         self.assertEqual(res["preferences"]["ambiances"][0], "nuit,ville")
         self.assertEqual(res["preferences"]["duree"], "40-45")
         # la production en tient compte, sans sortir de 30–45 s

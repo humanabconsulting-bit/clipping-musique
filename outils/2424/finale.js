@@ -11,12 +11,45 @@ const BRANCHE_SECOURS = 'claude/reservations-2424';   // si la session n'a pas l
 
 function stop(motif = 'Contrôle final 2424 incomplet ou autorisation modifiée') { throw new ActionBloquee(motif); }
 
-/** Réglage « soumission automatique » de Studio : seulement les publications faites APRÈS l'activation. */
+/** Réglage « soumission automatique » de Studio : anciennes vidéos comprises (01/01), comptes exclus jamais. */
 function modeValide(m, rev, d, now) {
   const [active, publiee, verifiee] = [m?.le, d?.publie_le, d?.lien_verifie_le].map((x) => Date.parse(x));
+  const exclus = m?.comptes_exclus ?? [];
   if (!rev || m?.auto !== true || m.source !== 'studio' || m.par !== 'proprietaire' || m.revision !== rev
-    || !COMPTES_MUSIQUE.includes(d.chaine) || d.echec_publication
-    || !(active < publiee && publiee <= verifiee && verifiee <= +now)) stop();
+    || !Array.isArray(exclus) || exclus.some((x) => String(x).toLowerCase() === String(d.chaine).toLowerCase())
+    || !COMPTES_MUSIQUE.includes(d.chaine) || d.echec_publication || d.indisponible_le || d.verification_requise
+    || !(active <= +now && publiee <= verifiee && verifiee <= +now)) stop();
+}
+
+/** Dernière décision du propriétaire qui interdit l'envoi automatique (même règle que veto() dans musique/suivi2424.py). */
+function veto(commandes, code, now) {
+  const d = commandes.filter((x) => (['refuser_soumission_2424', 'reporter_soumission_2424'].includes(x?.action)
+    ? !Array.isArray(x.codes) || x.codes.includes(code)
+    : x?.action === 'soumettre_2424' && Array.isArray(x.codes) && x.codes.includes(code))).at(-1);
+  if (!d || d.action === 'soumettre_2424') return false;
+  return d.action === 'refuser_soumission_2424' || !(Date.parse(d.jusqu_au) <= +now);
+}
+
+/** Vidéo publique ? oEmbed officiel de TikTok (sans session, lecture seule). `absente` = réponse nette, pas une panne. */
+async function publique(lien, fetcher = fetch) {
+  const compte = (String(lien).match(/tiktok\.com\/@([^/]+)\//) || [])[1]?.toLowerCase() || '';
+  try {
+    const r = await fetcher(`https://www.tiktok.com/oembed?url=${encodeURIComponent(lien)}`, { signal: AbortSignal.timeout(20000) });
+    if (!r.ok) return { ok: false, raison: `oEmbed ${r.status}`, ...([400, 404, 410].includes(r.status) ? { absente: true } : {}) };
+    const j = await r.json();
+    const auteur = String(j.author_unique_id || (String(j.author_url || '').match(/@([^/?]+)/) || [])[1] || '').toLowerCase();
+    if (auteur && auteur !== compte) return { ok: false, raison: 'auteur différent du lien', absente: true };
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, raison: `oEmbed injoignable (${e.name})` };
+  }
+}
+
+/** Encore en ligne ? TikTok injoignable d'ici : le mode automatique exige un contrôle de moins de 72 h (fait par GitHub). */
+async function verifierPublique(lien, controleLe, auto, fetcher, now = new Date()) {
+  const v = await publique(lien, fetcher);
+  if (v.absente) stop(`vidéo TikTok indisponible ou d'un autre compte (${v.raison})`);
+  if (!v.ok && auto && !(+now - Date.parse(controleLe) <= 72 * 3600e3)) stop('présence de la vidéo sur TikTok non vérifiable');
 }
 
 const chemin = (url) => new URL(url).pathname.replace(/\/$/, '');
@@ -114,4 +147,4 @@ function reserver(id, lien, rev) {
   };
 }
 
-module.exports = { COMPTES_MUSIQUE, BRANCHE_SECOURS, modeValide, verifierApercu, verifierEnvoi, distant, reserver };
+module.exports = { COMPTES_MUSIQUE, BRANCHE_SECOURS, veto, publique, verifierPublique, modeValide, verifierApercu, verifierEnvoi, distant, reserver };

@@ -17,7 +17,9 @@ function pageReelle(onglet, r) {
   const corps = {
     '': d('Fin de campagne prévue', 'Peut être plus tôt si le budget est atteint', r.fin || '09 janv. 2099', 'Budget de la campagne',
       '940,00 €', `Utilisé à 29 % · reste ${r.reste ?? '672,03'} €`, '1,10 €', 'pour 1 000 vues valides'),
-    '/videos': r.videos.length ? d(`${r.videos.length} vidéos soumises`) + r.videos.map((v) => `<p><a href="${v}">Voir</a></p>`).join('')
+    '/videos': r.tableau ? d(`${r.tableau.length} vidéos soumises`) + `<table>${r.tableau.map((v) => `<tr><td><p>Légende</p><a href="${v.lien}">Voir</a></td>${
+      [v.vues, v.likes ?? 1, 0, 0, '44s', v.statut || 'Suivie', v.date || '31 déc. 2026'].map((x) => `<td>${x}</td>`).join('')}</tr>`).join('')}</table>`
+      : r.videos.length ? d(`${r.videos.length} vidéos soumises`) + r.videos.map((v) => `<p><a href="${v}">Voir</a></p>`).join('')
       : d("Aucune vidéo pour l'instant"),
     '/submit': r.fermee ? d('Soumissions fermées') : `<div>Lien de la vidéo</div><input id="l" placeholder="https://www.tiktok.com/@pseudo/video/…">
       <button ${r.desactive ? 'disabled' : ''} onclick="fetch('/api/soumettre?lien='+encodeURIComponent(l.value),{method:'POST'}).catch(()=>{})">Soumettre la vidéo</button>`,
@@ -40,7 +42,11 @@ function demarrer({ session = true, liste = 'liste.html', offre = 'offre.html', 
     };
     if (reel && req.method === 'POST' && url.pathname === '/api/soumettre') {
       if (reel.reponse !== 'perdue') reel.videos.push(url.searchParams.get('lien'));
-      if (reel.reponse) return req.socket.destroy();         // réseau coupé après le clic
+      if (reel.reponse) {                                     // réseau coupé après le clic, réponse déjà commencée
+        res.writeHead(200, { 'content-length': '99' });      // (coupure sans aucune réponse : Chromium rejoue seul la requête)
+        res.write('x');
+        return setTimeout(() => req.socket.destroy(), 50);
+      }
       res.writeHead(200); return res.end('{}');
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(200); return res.end('{}'); }
@@ -56,6 +62,7 @@ function demarrer({ session = true, liste = 'liste.html', offre = 'offre.html', 
     if (!connecte) { res.writeHead(307, { location: '/login?callbackUrl=x' }); return res.end(); }
     const page = reel && url.pathname.match(/^\/clipper\/campaigns\/fauxrejointe00001(\/submit|\/videos|\/earnings)?$/);
     if (page) {
+      if (reel.coupe && reel.coupe === page[1]) return req.socket.destroy();
       if (reel.avantPage) reel.avantPage(page[1] || '', reel);
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       return res.end(pageReelle(page[1] || '', reel));

@@ -131,3 +131,14 @@ node --test --test-concurrency=1 outils/2424/tests/unitaires.test.js outils/2424
 - « Voir plus » : cliqué seulement s'il est purement local (pas un lien ni un bouton de formulaire) et s'il ne déclenche
   aucune requête ; sinon brief partiel avec `brief_complet: false` et un avertissement.
 - `lire-campagnes.js --detail <id>` : liste + UNE offre dans le même navigateur, fusionnées par identifiant.
+
+## Soumissions : mode auto, rattrapage et réception (chantier 2)
+- **Réglage** : `data/mode_soumission.json`, écrit seulement par Clipping Studio (`auto`, `comptes_exclus`, `revision`).
+  Absent, abîmé ou écrit par un autre : arrêté. Aucun script ne le modifie.
+- **Règles** (`musique/suivi2424.py`) : à l'activation, les anciennes vidéos encore admissibles sont comprises.
+  Un refus, un report en cours, un compte exclu ou un envoi au résultat incertain bloquent toujours.
+- **Avant chaque envoi** (`finale.js`) : réglage, décision, lien, compte et campagne relus en direct.
+- **Anti-doublon** : une réservation par numéro TikTok (`data/tentatives_2424/<numéro>.json`), posée avant le clic.
+  Après le clic, un lien non retrouvé passe à `A_VERIFIER` et n'est jamais renvoyé seul.
+- **Rapprochement** : à chaque consolidation, `data/rapprochement_2424.json` liste corrections certaines et divergences.
+- **Collecte** : `lire-gains.js` lit aussi « Mes vidéos » (`stats_2424.json`) ; `session_2424.json` garde seulement l'état.

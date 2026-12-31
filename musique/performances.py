@@ -37,19 +37,25 @@ def norm(t: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", t).strip()
 
 
+def cle_video(lien) -> str:
+    """Le même lien existe avec et sans « www » : on compare le numéro de la vidéo."""
+    m = re.search(r"/video/(\d+)", str(lien or ""))
+    return m[1] if m else str(lien or "")
+
+
 def derniers_releves(stats: dict) -> dict[str, dict]:
     res = {}
     for r in sorted(stats.get("releves", []), key=lambda r: r.get("le") or ""):
         if r.get("lien"):
-            res[r["lien"]] = r
+            res[cle_video(r["lien"])] = r
     return res
 
 
 def code_par_lien(publications: dict, decisions: dict) -> dict[str, str]:
-    res = {lien: p["code"] for lien, p in (publications.get("publications") or {}).items() if p.get("code")}
+    res = {cle_video(lien): p["code"] for lien, p in (publications.get("publications") or {}).items() if p.get("code")}
     for code, d in decisions.items():
         if d.get("lien_tiktok"):
-            res.setdefault(d["lien_tiktok"], code)
+            res.setdefault(cle_video(d["lien_tiktok"]), code)
     return res
 
 
@@ -131,7 +137,7 @@ def preferences(res: dict, minimum: int | None = None, seuil: float = 1.2) -> di
         compte, h = k.split(" @ ", 1)
         heures.setdefault(compte, []).append(h)
     if heures:
-        out["heures"] = heures
+        out["horaires_observes"] = heures      # information seulement : les horaires de publication restent ceux du propriétaire
     if (a := bons("par_ambiance")):
         out["ambiances"] = a
     if (d := bons("par_duree")):
@@ -146,19 +152,19 @@ def calculer(clips: list[dict], decisions: dict, stats: dict, publications: dict
     par_code = {c.get("id") or c.get("code"): c for c in clips}
     camp_par_code = {}
     for lien, p in (publications.get("publications") or {}).items():
-        if p.get("campagne") and codes.get(lien):
-            camp_par_code[codes[lien]] = p["campagne"]
+        if p.get("campagne") and codes.get(cle_video(lien)):
+            camp_par_code[codes[cle_video(lien)]] = p["campagne"]
     videos = {}
     tous = {}
     for r in stats.get("releves", []):
         if r.get("lien"):
-            tous.setdefault(r["lien"], []).append(r)
+            tous.setdefault(cle_video(r["lien"]), []).append(r)
     for lien, r in releves.items():
         code = codes.get(lien)
         if not code or code not in par_code:
             continue
         d = decisions.get(code) or {}
-        videos[code] = {"lien": lien, "vues": r.get("vues") or 0, "likes": r.get("likes") or 0,
+        videos[code] = {"lien": r["lien"], "vues": r.get("vues") or 0, "likes": r.get("likes") or 0,
                         "commentaires": r.get("commentaires") or 0, "partages": r.get("partages") or 0,
                         "releve_le": r.get("le"),
                         "ages": a_l_age(tous.get(lien, []), d.get("publie_le") or d.get("prevu_le"))}

@@ -232,27 +232,9 @@ def _commandes_soumission(commandes: list[dict], items: list[dict], vues: set[st
 
 
 def candidats_auto(d, lot, commandes, mode, maintenant):
-    """Le réglage ne couvre que les nouvelles publications, jamais un choix individuel antérieur."""
-    if not isinstance(mode, dict) or mode.get("auto") is not True or mode.get("source") != "studio" or mode.get("par") != "proprietaire":
-        return {}
-    rev = mode.get("revision")
-    debut, fin = _parse_instant(mode.get("le")), _parse_instant(maintenant)
-    if not isinstance(rev, str) or not rev or not debut or not fin or debut >= fin:
-        return {}
-    ids = {x["code"]: x["id"] for x in d["clips"]}
-    out = {}
-    for it in lot:
-        code = it["code"]
-        if any(c.get("action") in ACTIONS_STUDIO and (not isinstance(c.get("codes"), list) or code in c["codes"]) for c in commandes):
-            continue
-        dec = d["decisions"].get(ids.get(code), {})
-        pub = _parse_instant(dec.get("publie_le"))
-        verif = _parse_instant(dec.get("lien_verifie_le"))
-        if dec.get("chaine") not in {"@clipgamebybon4","@clipsgamebybon1"} or dec.get("echec_publication"):
-            continue
-        if pub and verif and debut < pub <= verif <= fin and dec.get("soumission_2424") == "A_SOUMETTRE" and not dec.get("opposition") and not dec.get("doublon"):
-            out[code] = rev
-    return out
+    """Liens que le mode ON peut soumettre, anciennes vidéos comprises (règles : musique/suivi2424.py)."""
+    from .suivi2424 import candidats_auto as regle
+    return regle(d, lot, commandes, mode, maintenant)
 
 
 def appliquer(fichier_soum: dict, commandes: list[dict], campagnes: dict, jour: str, maintenant: str,
@@ -334,6 +316,8 @@ def appliquer(fichier_soum: dict, commandes: list[dict], campagnes: dict, jour: 
             res["incertain"] = True
         resultats.append(res)
         soumissions.append(dict(res))
+        if erreur != "simulation":              # journal permanent : une nouvelle tentative n'efface jamais la précédente
+            fichier_soum["tentatives"] = [*(fichier_soum.get("tentatives") or []), dict(res)][-1000:]
         if ok:
             deja_faits.add(lien)
         elif not incertain:
@@ -374,6 +358,7 @@ def _charger():
         "campagnes": lire(DATA / "campagnes.json", {"campagnes": {}}),
         "publications": lire(DATA / "publications_2424.json", {}),
         "soumissions": lire(DATA / "soumissions_2424.json", {}),
+        "mode": lire(DATA / "mode_soumission.json", {}),
     }
 
 
@@ -448,6 +433,17 @@ def main(argv=None):
         print("NOTIFICATION=" + (r["notification"] or "(aucune)"))
         return 0
 
+    # Mode ON : la file est refaite sur place, sans attendre le prochain passage du chef d'agence.
+    from .suivi2424 import instant, mode_valide, urgence
+    if mode_valide(d.get("mode"), instant(now) or datetime.now(timezone.utc)):
+        frais = preparer(d["clips"], d["decisions"], d["campagnes"]["campagnes"], d["publications"], d["soumissions"], jour, now)
+        if frais["raison"] in ("nouvelle", "deja_en_attente"):
+            dem = frais["fichier"]["demande"] = dict(frais["fichier"]["demande"])
+            dem["items"] = sorted(dem["items"], key=lambda x: (     # campagnes qui ferment ou s'épuisent d'abord
+                urgence(d["campagnes"]["campagnes"].get(x["campagne"], {}), instant(now))["reste_h"] or 1e9, x["code"]))
+            d["soumissions"] = frais["fichier"]
+            if not dry:
+                ecrire(d["DATA"] / "soumissions_2424.json", d["soumissions"])      # relu par l'action verrouillée
     # Une ancienne notification ne donne aucun droit sur un lien nouveau.
     offres = eligibles(d["clips"], d["decisions"], d["campagnes"]["campagnes"], d["publications"], jour)
     permis = {(x["code"], x["campagne"], x["lien"]) for x in offres}
@@ -465,10 +461,8 @@ def main(argv=None):
     # L'envoi réel n'existe que dans l'environnement qui détient la session 2424 : l'action y contrôle le site en direct.
     if not dry and os.environ.get("SESSION_2424_RESEAU") != "1":
         raise SystemExit("ENVIRONNEMENT_2424_REQUIS")
-    from .commun import lire
     commandes = [x for x in agence.charger_commandes() if x.get("source") == "studio"]
-    mode = lire(d["DATA"] / "mode_soumission.json", {})
-    auto = candidats_auto(d, lot, commandes, mode, now)
+    auto = candidats_auto(d, lot, commandes, d.get("mode"), now)
     r = appliquer(d["soumissions"], commandes, d["campagnes"]["campagnes"], jour, now,
                   soumettre_un=_soumettre_reel(dry), valables=valables, automatiques=auto)
     print(("SIMULATION (DRY_RUN) — aucune soumission réelle" if dry else "RÉEL") +

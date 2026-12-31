@@ -243,7 +243,7 @@ class Paroles(unittest.TestCase):
         ecrits = {}
         etat = dict(prets=[dict(paroles_auto=dict(cle="k", debut=5, origine="whisper", mots=[
             dict(debut=1, fin=2, mot="faux", confiance="moyenne"), dict(debut=8, fin=9, mot="suite", confiance="moyenne")]))])
-        with patch.object(run, "lire", lambda f, d: json.loads(json.dumps(base))), \
+        with patch.object(pv, "_lecture_stricte", lambda: json.loads(json.dumps(base))), \
                 patch.object(run, "ecrire", lambda f, x: ecrits.update(x)):
             run._garder_paroles(etat, RIEN)
         self.assertEqual([(m["mot"], m["statut"]) for m in ecrits["k"]["mots"]], [("juste", "valide"), ("suite", "auto")])

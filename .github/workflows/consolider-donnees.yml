@@ -39,6 +39,11 @@ jobs:
           python3 outils/consolider_branches.py donnees --ecrire > rapport.json
           python3 -c "import json;r=json.load(open('rapport.json'));print('branches', len(r['branches']));print('avant/après', r['avant_apres']);print('conflits', len(r['conflits']));print('autres fichiers', len(r['autres_fichiers']))"
           python3 -c "import json,sys;sys.exit(1 if json.load(open('rapport.json'))['autres_fichiers'] else 0)" || { echo "Fichiers inattendus sur une branche : consolidation arrêtée"; exit 1; }
+      - name: "🔎 Vidéos à soumettre encore en ligne (TikTok public, sans session, aucun envoi)"
+        continue-on-error: true
+        env:
+          DONNEES: donnees
+        run: python3 -m musique.suivi2424 controler-liens --ecrire
       - name: "💾 Sauvegarde dans main"
         run: |
           cd donnees
