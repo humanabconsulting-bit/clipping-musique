@@ -51,3 +51,11 @@ test('anti-doublon avec paramètres et domaine différent',()=>{
  const pubs={publications:{[lien.replace('www.','')+'?test=1']:{statut:'A_VERIFIER'}}}
  assert.throws(()=>verifierAutorisation(fiche,pubs,'C',lien,lien),/déjà soumise/)
 })
+test('une commande future ou un refus mal horodaté ne permettent aucun envoi',t=>{
+ const d=donnees(t),cmds=d['commandes_studio.json'].commandes
+ cmds[0].le='2031-02-01T13:00Z'
+ assert.throws(()=>controleStudio('C',lien,now))
+ cmds[0].le='2031-02-01T11:00Z'
+ cmds.push({...cmds[0],le:'?',action:'refuser_soumission_2424'})
+ assert.throws(()=>controleStudio('C',lien,now))
+})

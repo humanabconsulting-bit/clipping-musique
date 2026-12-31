@@ -207,7 +207,7 @@ def _commandes_soumission(commandes: list[dict], jour: str, vues: set[str],
         if limite is not None and cmd.get("action") == "soumettre_2424":   # un refus, même sans date, annule toujours
             trouvee = None                         # une autorisation plus ancienne ne ressert jamais
             le = _parse_instant(cmd.get("le"))
-            if le is None or le < limite:   # autorisation expirée (> limite_h) : à renouveler
+            if le is None or le < limite or le > maintenant:   # autorisation expirée (> limite_h) : à renouveler
                 continue
         trouvee = cmd                              # la dernière gagne (ordre des commandes)
     return trouvee

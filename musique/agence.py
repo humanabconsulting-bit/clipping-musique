@@ -1304,11 +1304,29 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
         tracklist = TracklistFiable(tracklist, etat.setdefault("tracklists", {}), maintenant_utc,
                                     pause=None if ecrire else (lambda s: None),
                                     passages_avant_demande=int(a.get("passages_avant_demande_tracklist", 3)))
-    jobs = besoins(evals, campagnes, clips, decisions, en_cours, a, sons, banque, stats_titres, medias=reg, assets=assets,
+    from . import exploitation
+    from .commun import DATA, lire
+    strict = a.get("stock_strict") is True
+    archives = lire(DATA / "archives_salle.json", {})
+    connexions = lire(DATA / "comptes_buffer.json", {})
+    inventaire = {}
+    contexte_stock = (cfg, clips, decisions, campagnes, archives, assets, connexions, maintenant_utc)
+    decisions_stock = decisions
+    if strict:
+        inventaire = exploitation.tableau(*contexte_stock)
+        decisions_stock = dict(decisions)
+        for clip in clips:
+            statut_stock = inventaire["videos"][clip["code"]]["etat"]
+            if statut_stock in ("archive", "reference", "doublon", "ecartee", "sans_fichier", "duree", "qualite"):
+                decisions_stock[clip["id"]] = dict(decisions.get(clip["id"], {}), opposition=True)
+    jobs = besoins(evals, campagnes, clips, decisions_stock, en_cours, a, sons, banque, stats_titres, medias=reg, assets=assets,
                    tracklist=tracklist, resoudre=resoudre)
     if jobs and a.get("attendre_paroles_studio") is True:
         from .commun import DATA, lire
         jobs = filtrer_attentes(jobs, evals, clips, decisions, lire(DATA / "paroles_verifiees.json", {}) or {})
+    if strict:
+        restant = sum(max(0,b["restant"]) for b in production.bilan_lancements(en_cours,clips).values())
+        jobs = exploitation.limiter(jobs, inventaire, restant, campagnes, maintenant_utc)
     res["montages"] = jobs
     for cid, ev in evals.items():          # son manquant : le moteur de récupération cherche partout (rien téléchargé ici)
         if ev.get("bloque") == "son manquant" and assets is not None:
@@ -1353,6 +1371,9 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
             if actif:
                 d = decisions.setdefault(c["id"], {})
                 d.setdefault("campagne", cid)
+            if strict and (d.get("campagne") not in (None,cid) or inventaire["videos"][c["code"]]["etat"] in
+                           ("reference","essai","archive","opposition","ecartee","conflit_compte","doublon")):
+                continue
             if not d.get("chaine_prevue") and etat_stock(c, decisions) == "prete" and not c.get("nudite"):
                 ch = None
                 for k in range(14):          # compte plein aujourd'hui : on regarde les jours suivants
@@ -1406,6 +1427,15 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
         etat.setdefault("journal", []).append({"le": maintenant_utc.isoformat(timespec="seconds"),
                                                **{k: (len(v) if isinstance(v, list) else v) for k, v in res.items()}})
         etat["journal"] = etat["journal"][-500:]
+    if actif:
+        try:
+            bilan = exploitation.tableau(*contexte_stock)
+            bilan["en_cours"] = sum(max(0,b["restant"]) for b in res["bilan_lancements"].values())
+            bilan["liens"] = exploitation.suivi_liens(clips, decisions, campagnes,
+                lire(DATA / "publications_2424.json", {}), charger_commandes(), maintenant_utc)
+            etat["exploitation"] = bilan
+        except (ValueError, KeyError, TypeError, AttributeError):
+            etat["exploitation"] = {"erreur": "inventaire incomplet"}
     res["evaluations"] = evals
     return res
 

@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import agence, buffer, cloud, controles, suivi
+from . import exploitation, agence, buffer, cloud, controles, suivi
 from .commun import CLIPS, DATA, DECISIONS, artiste, ecrire, lire, maintenant, reglages
 
 ALERTE_MARQUE = ("⚠ {code} : {artiste} est en « contenu de marque » : l'API Buffer ne permet pas (à notre "
@@ -76,6 +76,7 @@ def planifier(cfg: dict, clips: list[dict], decisions: dict, maintenant_utc: dat
         print("Pause générale (agence.pause) : aucune nouvelle vidéo planifiée")
         return 0
     finies = campagnes_finies()
+    contexte_stock = exploitation.contexte(cfg, clips, decisions, maintenant_utc)
     for ch in [c for c in cfg.get("chaines", []) if c.get("actif") and c["nom"] not in ag["comptes_en_pause"]]:
         # créneaux : 19 ou "15:30" (heure de France) → minutes depuis minuit
         heures = sorted(_minutes(h) for h in (ch.get("heures") or [18]))
@@ -98,6 +99,8 @@ def planifier(cfg: dict, clips: list[dict], decisions: dict, maintenant_utc: dat
                     and not c.get("ecartee")]          # écartée par le contrôle qualité : jamais programmée
         a_placer.sort(key=lambda c: (-(c.get("score") or 0)))
         for c in a_placer:
+            if not exploitation.garde(cfg, c, decisions.get(c["id"], {}), ch["nom"], maintenant_utc, contexte_stock):
+                continue
             fiche = artiste(cfg, c["artiste"])
             pb = controles.publiable(c, fiche, decisions.get(c["id"], {}))
             if pb:
@@ -109,6 +112,8 @@ def planifier(cfg: dict, clips: list[dict], decisions: dict, maintenant_utc: dat
             for j in range(0, 14):
                 jour = (maintenant_utc.astimezone(tz) + timedelta(days=j)).date()
                 if len(pris.get(jour, [])) >= par_jour or son in sons.get(jour, set()):
+                    continue
+                if not exploitation.garde(cfg, c, decisions.get(c["id"], {}), ch["nom"], maintenant_utc, contexte_stock, jour):
                     continue
                 for h in heures:
                     quand = datetime.combine(jour, datetime.min.time(), tz).replace(hour=h // 60, minute=h % 60)
@@ -138,6 +143,7 @@ def programmer(cfg: dict, clips: dict, decisions: dict, maintenant_utc: datetime
         print("Pause générale (agence.pause) : rien n'est envoyé à Buffer")
         return 0
     finies = campagnes_finies()
+    contexte_stock = exploitation.contexte(cfg, list(clips.values()), decisions, maintenant_utc)
     chaines = {ch["nom"]: ch for ch in cfg.get("chaines", []) if ch.get("actif") and ch.get("buffer_id")
                and ch["nom"] not in ag["comptes_en_pause"]}
     total, pleins = 0, set()
@@ -145,6 +151,9 @@ def programmer(cfg: dict, clips: dict, decisions: dict, maintenant_utc: datetime
         c = clips.get(cid)
         ch = chaines.get(d.get("chaine", ""))
         if not c or not ch or ch["nom"] in pleins or not d.get("prevu_le") or ch["buffer_id"] in (d.get("buffer") or {}):
+            continue
+        if contexte_stock is not None and (d.get("statut") != "approuve" or
+                not exploitation.garde(cfg, c, d, ch["nom"], maintenant_utc, contexte_stock)):
             continue
         quand = datetime.fromisoformat(d["prevu_le"])
         if quand < maintenant_utc + timedelta(minutes=10) or quand > maintenant_utc + timedelta(hours=cfg.get("fenetre_heures", 6)):

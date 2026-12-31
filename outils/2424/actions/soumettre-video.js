@@ -52,7 +52,7 @@ function controleStudio(id, lien, maintenant=new Date()) {
     ? !Array.isArray(x.codes) || x.codes.includes(it.code)
     : x?.action==='soumettre_2424' && x.source==='studio' && x.par==='proprietaire' &&
       Array.isArray(x.codes) && x.codes.includes(it.code)).at(-1);
-  if(!cmd || !Number.isFinite(Date.parse(cmd.le)) || cmd.action!=='soumettre_2424' || (maintenant.getTime()-Date.parse(cmd.le))>VALIDITE_MS)refuser();
+  if(!cmd || !Number.isFinite(Date.parse(cmd.le)) || Date.parse(cmd.le)>maintenant.getTime() || cmd.action!=='soumettre_2424' || (maintenant.getTime()-Date.parse(cmd.le))>VALIDITE_MS)refuser();
   const sel = cmd.selection?.[it.code];
   if(sel?.[0]!==id||sel?.[1]!==it.lien||
      !it.date_fin||it.date_fin<jour||it.lien.replace('https://tiktok.com/','https://www.tiktok.com/')!==lien||
