@@ -91,6 +91,27 @@ class Synchro(unittest.TestCase):
             sd.g = vrai
         self.assertEqual(len(n), 3)
 
+    def test_main_interdit_repli_sur_la_branche_de_la_session(self):
+        """Les sessions planifiées n'écrivent que sur leur branche claude/* : l'enregistrement est réussi, rien n'est perdu."""
+        sd.g(self.b, "checkout", "-q", "-b", "claude/essai")
+        self.ecrire(self.b, "publications_2424", {"version": 1, "publications": {L: {"statut": "SOUMISE", "lien": L}}})
+        self.ecrire(self.a, "decisions", {"i": {"soumission_2424": "A_SOUMETTRE", "lien_tiktok": L, "statut": "approuve"}})
+        self.pousser(self.a)
+        vrai, attentes = sd.g, []
+
+        def faux(d, *a, ok=True):
+            if a[0] == "push" and a[-1] == "HEAD:main":
+                return subprocess.CompletedProcess(a, 1, "", "remote: Permission denied (403)")
+            return vrai(d, *a, ok=ok)
+        sd.g = faux
+        try:
+            self.assertEqual(sd.enregistrer(self.b, "p", ["data/publications_2424.json"], attentes.append), 0)
+        finally:
+            sd.g = vrai
+        self.assertEqual(attentes, [])
+        self.assertEqual(sd.g(self.b, "ls-remote", "origin", "claude/essai").stdout.split()[0], sd.g(self.b, "rev-parse", "HEAD").stdout.strip())
+        self.assertEqual(self.lire(self.b, "decisions")["i"]["statut"], "approuve")
+
 
 class FaussesAlertes(unittest.TestCase):
     def voir(self, d, pubs):
