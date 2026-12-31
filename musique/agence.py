@@ -122,6 +122,16 @@ def pauses(commandes: list) -> dict:
 FIGES = ("publie", "manuel", "remplace")   # jamais réactivés ni republiés
 
 
+def conflit_report(c: dict, horaire: str, clips: list[dict], decisions: dict) -> str:
+    """Code de la vidéo de l'AUTRE compte qui a les mêmes extraits ce jour-là ("" = aucun)."""
+    from . import registre
+    from .commun import DATA, lire
+    reg = registre.construire(clips, decisions, registre.empreintes_sources(lire(DATA / "medias.json", {}),
+                                                                           lire(DATA / "empreintes_sources.json", {})))
+    r = registre.du_jour(reg[c["code"]], registre.jour(horaire) or "", reg) if c.get("code") in reg else []
+    return r[0]["avec"] if r else ""
+
+
 def appliquer_commandes(commandes: list, clips: list[dict], decisions: dict, deja: set) -> list[str]:
     """Refus, approbation et annulation demandés depuis le centre de contrôle → décisions. Chaque commande n'est
     appliquée qu'une fois (`deja` = identifiants déjà appliqués). Retourne les codes des vidéos dont un post
@@ -180,7 +190,10 @@ def appliquer_commandes(commandes: list, clips: list[dict], decisions: dict, dej
         elif cmd["action"] == "reporter":
             if d.get("buffer"):
                 continue        # déjà programmée : jamais déplacée ici (annuler puis reprogrammer reste manuel)
-            if cmd.get("horaire"):
+            if cmd.get("horaire") and (avec := conflit_report(c, cmd["horaire"], clips, decisions)):
+                d["collision"] = {"avec": avec, "correction": "autre_jour", "horaire_refuse": cmd["horaire"], "le": cmd.get("le")}
+            elif cmd.get("horaire"):
+                d.pop("collision", None)
                 d.update(horaire_propose=cmd["horaire"], reporte_le=cmd.get("le"))
         elif cmd["action"] == "annuler_publication":
             d["opposition"] = True
@@ -285,7 +298,7 @@ def comptes_utilisables(cfg: dict) -> dict:
     return {**cfg, "chaines": chaines}
 
 
-def evaluer(c: dict, crit: dict, artistes: dict, maintenant_utc: datetime) -> dict:
+def evaluer(c: dict, crit: dict, artistes: dict, maintenant_utc: datetime, etudier: bool = False) -> dict:
     """Décision pour UNE campagne + motifs lisibles. Ne lève jamais."""
     contraintes = []
     statut, site = c.get("statut", ""), norm(c.get("statut_site") or "")
@@ -357,6 +370,9 @@ def evaluer(c: dict, crit: dict, artistes: dict, maintenant_utc: datetime) -> di
         trop_bas.append(f"budget utilisé à {pct} %")
     if jours < crit["jours_restants_min"]:
         trop_bas.append(f"{jours} jour(s) restant(s)")
+    if trop_bas and etudier and restant > 0:       # 31/12 : un petit budget est étudié et signalé, jamais rejoint tout seul
+        return {"decision": "A_EXAMINER", "motifs": trop_bas, "contraintes": contraintes, "jours_restants": jours,
+                "artiste": artiste["cle"]}
     if trop_bas:
         return {"decision": "IGNORER", "motifs": trop_bas, "contraintes": contraintes, "jours_restants": jours,
                 "artiste": artiste["cle"]}
@@ -572,14 +588,14 @@ def noter_lancement(actifs, job, instant, run_id=None):
     cid = job["campagne"]
     entree = {"lance_le": instant.isoformat(timespec="seconds"), "nb": job["nb"],
               "artiste": job.get("artiste", ""), "titre": job.get("titre", "")}
-    for k in ("compte", "source"):
+    for k in ("compte", "source", "demande"):
         if job.get(k):
             entree[k] = job[k]
     if run_id:
         entree["run_id"] = run_id
     if job.get("projet"):
         pistes = actifs.get(cid, {}).get("pistes", {}).copy()
-        pistes[strategie.norm(job["titre"])] = entree.copy()
+        pistes[strategie.norm(job["titre"]) + (f" {job['compte']}" if job.get("par_compte") else "")] = entree.copy()
         entree.update(pistes=pistes, nb=sum(x["nb"] for x in pistes.values()))
     actifs[cid] = entree
 
@@ -1312,6 +1328,7 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
     actif = vrai(a["actif"]) and ecrire
     artistes = {x["cle"]: x for x in cfg.get("artistes", [])} if isinstance(cfg.get("artistes"), list) \
         else (cfg.get("artistes") or {})
+    from . import albums, chef, registre
     res = {"participer": [], "a_examiner": [], "produire": [], "arreter": [], "montages": [], "approuvees": [],
            "comptes": [], "erreurs": []}
     evals = {}
@@ -1329,7 +1346,7 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
     for cid, c in campagnes.items():
         try:
             c_eval = budget_confirme(c, cid, budgets, maintenant_utc)
-            ev = evaluer(c_eval, a["criteres"], artistes, maintenant_utc)
+            ev = evaluer(c_eval, a["criteres"], artistes, maintenant_utc, chef.actif(cfg))
             if c_eval.get("budget_a_confirmer"):
                 ev.setdefault("motifs", []).append(c_eval["budget_a_confirmer"])
                 if ev.get("decision") == "PRODUIRE":
@@ -1384,11 +1401,14 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
                            "matiere": images(x["artiste"])} for x in rates]
         if actif:
             etat["interruptions"] = interruptions[-50:]
-    strict = a.get("stock_strict") is True
+    v2 = chef.actif(cfg)                   # chef d'agence V2 (31/12) : besoins réels, stock unique, registre commun
+    strict = a.get("stock_strict") is True or v2
     archives = lire(DATA / "archives_salle.json", {})
     connexions = lire(DATA / "comptes_buffer.json", {})
     inventaire = {}
-    contexte_stock = (cfg, clips, decisions, campagnes, archives, assets, connexions, maintenant_utc)
+    listes = albums.tracklists(campagnes, etat.get("tracklists"))
+    contexte_stock = (cfg, clips, decisions, campagnes, archives, assets, connexions, maintenant_utc,
+                      lire(DATA / "buffer_file.json", {}), listes)
     decisions_stock = decisions
     if strict:
         inventaire = exploitation.tableau(*contexte_stock)
@@ -1400,12 +1420,31 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
     # un morceau arrêté ne prend jamais la place d'un morceau prêt : on écarte d'abord, on coupe ensuite
     jobs = besoins(evals, campagnes, clips, decisions_stock, en_cours, dict(a, montages_max_par_passage=10**6), sons, banque,
                    stats_titres, medias=reg, assets=assets, tracklist=tracklist, resoudre=resoudre)
-    jobs = retirer_echecs(jobs, evals, clips, passages or [], interruptions, moteur, images, maintenant_utc)
-    jobs = jobs[: a["montages_max_par_passage"]]
-    if jobs and a.get("attendre_paroles_studio") is True:
+    if v2:
+        listes = albums.tracklists(campagnes, etat.get("tracklists"))     # albums vérifiés pendant ce passage compris
+        contexte_stock = (*contexte_stock[:-1], listes)
+        inventaire = exploitation.tableau(*contexte_stock)
+        empreintes = {**registre.empreintes_sources(reg, lire(DATA / "empreintes_sources.json", {})), **EMPREINTES}
+        paroles_v = lire(DATA / "paroles_verifiees.json", {}) or {}
+
+        def utilisables(js):
+            js = retirer_echecs(js, evals, clips, passages or [], interruptions, moteur, images, maintenant_utc)
+            return filtrer_attentes(js, evals, clips, decisions, paroles_v) if a.get("attendre_paroles_studio") is True else js
+        res["chef"] = chef.passage(
+            cfg, campagnes, evals, clips, decisions, etat, inventaire,
+            registre.construire(clips, decisions, empreintes, inventaire["videos"], lire(DATA / "reservations_extraits.json", []),
+                                maintenant_utc),
+            sons, banque or {}, listes, maintenant_utc, perf=_perf(), en_cours=en_cours,
+            bilan=production.bilan_lancements(en_cours, clips), filtrer=utilisables,
+            trouver=lambda cid, cle, t: audio_campagne(reg or {}, cid, cle, t, sons), autres=jobs)
+        jobs = chef.preparer(res["chef"]["jobs"], evals, ambiance, duree_cible()) if assets else []
+    jobs = [] if v2 and not assets else jobs if v2 else retirer_echecs(jobs, evals, clips, passages or [], interruptions, moteur, images, maintenant_utc)
+    if not v2:
+        jobs = jobs[: a["montages_max_par_passage"]]
+    if jobs and not v2 and a.get("attendre_paroles_studio") is True:
         from .commun import DATA, lire
         jobs = filtrer_attentes(jobs, evals, clips, decisions, lire(DATA / "paroles_verifiees.json", {}) or {})
-    if strict:
+    if strict and not v2:
         restant = sum(max(0,b["restant"]) for b in production.bilan_lancements(en_cours,clips).values())
         jobs = exploitation.limiter(jobs, inventaire, restant, campagnes, maintenant_utc)
     etats = None
@@ -1414,7 +1453,8 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
             etats = (inventaire or exploitation.tableau(*contexte_stock))["videos"]
         except (ValueError, KeyError, TypeError, AttributeError):
             pass                           # inventaire incomplet : comptage simple
-    jobs = attribuer_comptes(jobs, evals, cfg, clips, decisions, campagnes, a, en_cours, etats)
+    if not v2:                             # V2 : le compte est déjà choisi, selon le besoin de chacun
+        jobs = attribuer_comptes(jobs, evals, cfg, clips, decisions, campagnes, a, en_cours, etats)
     res["montages"] = jobs
     for cid, ev in evals.items():          # son manquant : le moteur de récupération cherche partout (rien téléchargé ici)
         if ev.get("bloque") == "son manquant" and assets is not None:
@@ -1444,9 +1484,12 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
     if actif and vrai(a["production_auto"]) and not vrai(a["pause"]) and lancer_montage:
         for j in jobs:
             try:
-                j["options"] = (j.get("options") or "") + f" --demande {identifiant_demande(j)}"
+                j["demande"] = identifiant_demande(j)
+                j["options"] = (j.get("options") or "") + f" --demande {j['demande']}"
                 rid = lancer_montage(j)
                 noter_lancement(en_cours, j, maintenant_utc, rid if isinstance(rid, int) else None)
+                etat.setdefault("demandes_lancees", {})[j["demande"]] = j["campagne"]
+                etat["demandes_lancees"] = dict(list(etat["demandes_lancees"].items())[-400:])
             except Exception as e:  # noqa: BLE001 — un montage raté n'empêche pas les autres
                 res["erreurs"].append(f"montage {j['campagne']} : {type(e).__name__}")
     # rattacher les vidéos à leur campagne et leur choisir un compte
@@ -1454,13 +1497,28 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
     for cid, ev in evals.items():
         if ev["decision"] != "PRODUIRE":
             continue
-        for c in clips_campagne(clips, ev["artiste"], titre_morceau(campagnes[cid])):
+        lancees = etat.get("demandes_lancees") or {}
+        if v2:       # album : seulement les vidéos demandées POUR cette campagne et de titre certain (jamais les anciennes)
+            siennes = [c for c in clips if (decisions.get(c["id"], {}).get("campagne") or lancees.get(c.get("demande"))) == cid
+                       and (cid not in listes or albums.rapprocher(c, decisions.get(c["id"], {}), campagnes[cid], cid,
+                                                                  listes[cid], reg)["niveau"] == "certain")]
+            if cid not in listes:      # campagne d'UN morceau : une vidéo montée pour un compte précis, au titre exact
+                siennes += [c for c in clips_campagne(clips, ev["artiste"], titre_morceau(campagnes[cid]))
+                            if c.get("compte_cible") and c.get("demande") and not decisions.get(c["id"], {}).get("campagne") and c not in siennes]
+        else:
+            siennes = clips_campagne(clips, ev["artiste"], titre_morceau(campagnes[cid]))
+        for c in siennes:
             d = decisions.get(c["id"], {})
             if actif:
                 d = decisions.setdefault(c["id"], {})
                 d.setdefault("campagne", cid)
             if strict and (d.get("campagne") not in (None,cid) or inventaire["videos"][c["code"]]["etat"] in
                            ("reference","essai","archive","opposition","ecartee","conflit_compte","doublon")):
+                continue
+            if v2:                                    # le compte est celui du montage ; l'horaire vient du planning unique
+                if actif and c.get("compte_cible") and not d.get("chaine_prevue"):
+                    d["chaine_prevue"] = c["compte_cible"]
+                    res["comptes"].append((c["code"], c["compte_cible"]))
                 continue
             if not d.get("chaine_prevue") and etat_stock(c, decisions) == "prete" and not c.get("nudite"):
                 ch = None
@@ -1522,6 +1580,12 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
             bilan["liens"] = exploitation.suivi_liens(clips, decisions, campagnes,
                 lire(DATA / "publications_2424.json", {}), charger_commandes(), maintenant_utc)
             etat["exploitation"] = bilan
+            if v2:
+                etat["chef"] = chef.pour_studio(res["chef"])
+                for x in res["chef"]["planning_avec_examen"]["lignes"]:     # horaire PROPOSÉ (rien n'est programmé ici)
+                    d = decisions.setdefault(next(c["id"] for c in clips if c.get("code") == x["code"]), {})
+                    if x.get("nouveau") and not (d.get("reporte_le") and (d.get("horaire_propose") or "") > maintenant_utc.isoformat()):
+                        d["horaire_propose"] = x["quand"].astimezone(timezone.utc).isoformat(timespec="seconds")
         except (ValueError, KeyError, TypeError, AttributeError):
             etat["exploitation"] = {"erreur": "inventaire incomplet"}
     res["evaluations"] = evals
@@ -1566,16 +1630,25 @@ def lancer_montage_cloud(job: dict) -> int | None:
     return None
 
 
+EMPREINTES: dict[str, str] = {}      # {fichier: sha256} donné par GitHub, rempli par releases_assets()
+
+
 def releases_assets() -> dict[str, list[str]]:
     """{release: [noms]} de toutes les Releases privées (lecture seule, une requête par release)."""
     r = subprocess.run(["gh", "api", "repos/humanabconsulting-bit/clipping-musique-donnees/releases", "--paginate",
-                        "--jq", ".[] | [.tag_name, ([.assets[].name] | join(\"\\t\"))] | join(\"\\n\")"],
+                        "--jq", ".[] | [.tag_name, ([.assets[] | .name + \"|\" + (.digest // \"\")] | join(\"\\t\"))] | join(\"\\n\")"],
                        capture_output=True, text=True, timeout=120)
     res = {}
     if r.returncode == 0:
         lignes = r.stdout.split("\n")
         for i in range(0, len(lignes) - 1, 2):
-            res[lignes[i]] = [n for n in lignes[i + 1].split("\t") if n]
+            res[lignes[i]] = []
+            for x in lignes[i + 1].split("\t"):
+                nom, _, empreinte = x.rpartition("|")
+                if nom:
+                    res[lignes[i]].append(nom)
+                    if empreinte.startswith("sha256:"):
+                        EMPREINTES[nom] = empreinte[7:]
     return res
 
 
@@ -1730,6 +1803,12 @@ def main(argv=None) -> int:
             cfg["artistes"] += res["artistes_ajoutes"]
             ecrire(CONFIG, cfg)
         ecrire(DATA / "performances.json", perf)
+        if EMPREINTES:
+            ecrire(DATA / "empreintes_sources.json", {**(lire(DATA / "empreintes_sources.json", {}) or {}), **EMPREINTES})
+        from . import registre
+        ecrire(DATA / "registre_extraits.json", {"maj": maintenant(), "videos": registre.construire(
+            clips, decisions, registre.empreintes_sources(reg, lire(DATA / "empreintes_sources.json", {})),
+            (etat.get("exploitation") or {}).get("videos"), lire(DATA / "reservations_extraits.json", []), now)})
         ecrire(fc, camp_fichier)
         ecrire(DECISIONS, decisions)
         ecrire(DATA / "agence.json", etat)

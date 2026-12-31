@@ -1,7 +1,7 @@
 name: Contrôle des comptes Buffer
 
-# Toutes les heures : chaque compte actif est-il encore accepté par Buffer ? Un compte refusé (clé expirée,
-# 401) est retiré de la capacité et du planning jusqu'à réparation. Quand un compte VIENT de tomber en panne,
+# Toutes les heures : la clé de chaque compte ouvre-t-elle BIEN sa chaîne TikTok (31/12), connectée et non bloquée ?
+# Un compte refusé, ou une clé qui ouvre un autre compte, est retiré de la capacité et du planning jusqu'à réparation. Quand un compte VIENT de tomber en panne,
 # ce passage échoue exprès : GitHub envoie aussitôt un e-mail d'alerte (une fois par panne).
 # Journal public : noms de comptes publics seulement, jamais de clé ni d'identifiant.
 on:
@@ -37,11 +37,12 @@ jobs:
           cd donnees
           git config user.name "clipping-musique-bot"
           git config user.email "clipping-musique-bot@users.noreply.github.com"
-          git add data/comptes_buffer.json
+          # file réelle de Buffer (heures, états, codes) : dépôt PRIVÉ seulement, jamais dans ce journal
+          git add data/comptes_buffer.json $(ls data/buffer_file.json 2>/dev/null)
           git diff --cached --quiet || { git commit -q -m "Comptes Buffer : contrôle de connexion"
             for i in 1 2 3 4; do git pull -q --rebase && git push -q && break; sleep $((i * 5)); done; }
       - name: "🔴 Alerte"
         if: steps.controle.outcome == 'failure'
         run: |
-          echo "::error::Un compte Buffer vient d'être refusé : renouveler sa clé dans les secrets GitHub."
+          echo "::error::Un compte Buffer vient d'être refusé ou n'ouvre pas le bon compte TikTok : voir le détail dans Studio."
           exit 1

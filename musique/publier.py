@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import exploitation, agence, buffer, cloud, controles, suivi
+from . import exploitation, agence, buffer, chef, cloud, comptes, controles, registre, suivi
 from .commun import CLIPS, DATA, DECISIONS, artiste, ecrire, lire, maintenant, reglages
 
 ALERTE_MARQUE = ("⚠ {code} : {artiste} est en « contenu de marque » : l'API Buffer ne permet pas (à notre "
@@ -75,19 +75,21 @@ def planifier(cfg: dict, clips: list[dict], decisions: dict, maintenant_utc: dat
     if agence.vrai(ag.get("pause")):
         print("Pause générale (agence.pause) : aucune nouvelle vidéo planifiée")
         return 0
+    if chef.actif(cfg):
+        return planifier_besoins(cfg, clips, decisions, maintenant_utc)
     finies = campagnes_finies()
     contexte_stock = exploitation.contexte(cfg, clips, decisions, maintenant_utc)
+    fiches = registre.construire(clips, decisions, registre.empreintes_sources(lire(DATA / "medias.json", {}),
+                                                                             lire(DATA / "empreintes_sources.json", {})))
     for ch in [c for c in cfg.get("chaines", []) if c.get("actif") and c["nom"] not in ag["comptes_en_pause"]]:
         # créneaux : 19 ou "15:30" (heure de France) → minutes depuis minuit
         heures = sorted(_minutes(h) for h in (ch.get("heures") or [18]))
         par_jour = ch.get("par_jour", len(heures))
         pris = {}  # jour → [heures prises]
-        sons = {}  # jour → {titres}
         for d in decisions.values():
             if d.get("chaine") == ch["nom"] and d.get("prevu_le"):
                 q = datetime.fromisoformat(d["prevu_le"]).astimezone(tz)
                 pris.setdefault(q.date(), []).append(q.hour * 60 + q.minute)
-                sons.setdefault(q.date(), set()).add(d.get("son", ""))
         a_placer = [c for c in clips if statut(c, decisions) == "approuve"
                     and not decisions.get(c["id"], {}).get("prevu_le")
                     and decisions.get(c["id"], {}).get("chaine_prevue") in (None, "", ch["nom"])
@@ -115,7 +117,11 @@ def planifier(cfg: dict, clips: list[dict], decisions: dict, maintenant_utc: dat
             place = None
             for j in range(0, 14):
                 jour = (maintenant_utc.astimezone(tz) + timedelta(days=j)).date()
-                if len(pris.get(jour, [])) >= par_jour or son in sons.get(jour, set()):
+                if len(pris.get(jour, [])) >= par_jour:
+                    continue
+                # 31/12 : plusieurs vidéos DIFFÉRENTES d'un même morceau le même jour sont permises ; jamais les mêmes
+                # extraits (musique ou images) sur l'autre compte le même jour.
+                if registre.du_jour({**fiches[c["code"]], "compte": ch["nom"]}, jour.isoformat(), fiches):
                     continue
                 if not exploitation.garde(cfg, c, decisions.get(c["id"], {}), ch["nom"], maintenant_utc, contexte_stock, jour):
                     continue
@@ -131,13 +137,41 @@ def planifier(cfg: dict, clips: list[dict], decisions: dict, maintenant_utc: dat
                 print(f"• {c.get('code')} : plus de créneau libre sur 14 jours")
                 continue
             pris.setdefault(place.date(), []).append(place.hour * 60 + place.minute)
-            sons.setdefault(place.date(), set()).add(son)
+            fiches[c["code"]].update(compte=ch["nom"], prevu=place.astimezone(timezone.utc).isoformat(timespec="seconds"))
             decisions.setdefault(c["id"], {}).update(
                 chaine=ch["nom"], son=son, prevu_le=place.astimezone(timezone.utc).isoformat(timespec="seconds"),
                 legende=decisions.get(c["id"], {}).get("legende") or c.get("legende", ""), maj=maintenant())
             decisions[c["id"]].pop("bloque", None)
             faits += 1
             print(f"✔ {c.get('code')} planifiée sur {ch['nom']} le {place:%d/%m à %Hh%M} (heure de France)")
+    return faits
+
+
+def planifier_besoins(cfg: dict, clips: list[dict], decisions: dict, maintenant_utc: datetime) -> int:
+    """Chef d'agence V2 : créneaux des 72 h remplis avec le stock UNIQUE, collisions entre comptes exclues."""
+    v = exploitation.vue(cfg, clips, decisions, maintenant_utc)
+    par_code = {c["code"]: c for c in clips if c.get("code")}
+    pl = chef.planning(cfg, v["tableau"], clips, decisions, v["camps"], v["registre"], maintenant_utc,
+                       chef.regles(cfg)["objectifs"]["couverture_heures"], False, v["scores"])
+    faits = 0
+    for x in pl["lignes"]:
+        if not x.get("nouveau"):
+            continue
+        c = par_code[x["code"]]
+        d = decisions.setdefault(c["id"], {})
+        pb = controles.publiable(c, artiste(cfg, c["artiste"]), dict(d, chaine=x["compte"]))
+        if pb:
+            d["bloque"] = pb
+            print(f"• {c['code']} non planifiée : {' ; '.join(pb)}")
+            continue
+        d.update(chaine=x["compte"], son=f"{c['artiste']}/{c.get('titre_son', '')}",
+                 prevu_le=x["quand"].astimezone(timezone.utc).isoformat(timespec="seconds"),
+                 legende=d.get("legende") or c.get("legende", ""), maj=maintenant())
+        d.pop("bloque", None)
+        faits += 1
+        print(f"✔ {c['code']} planifiée sur {x['compte']} le {x['quand']:%d/%m à %Hh%M} (heure de France)")
+    for code, x in pl["collisions"].items():
+        print(f"• {code} attend un autre jour : mêmes extraits que {x[0]['avec']} sur l'autre compte")
     return faits
 
 
@@ -148,6 +182,8 @@ def programmer(cfg: dict, clips: dict, decisions: dict, maintenant_utc: datetime
         return 0
     finies = campagnes_finies()
     contexte_stock = exploitation.contexte(cfg, list(clips.values()), decisions, maintenant_utc)
+    fiches = registre.construire(list(clips.values()), decisions, registre.empreintes_sources(
+        lire(DATA / "medias.json", {}), lire(DATA / "empreintes_sources.json", {})))
     chaines = {ch["nom"]: ch for ch in cfg.get("chaines", []) if ch.get("actif") and ch.get("buffer_id")
                and ch["nom"] not in ag["comptes_en_pause"]}
     total, pleins = 0, set()
@@ -166,6 +202,15 @@ def programmer(cfg: dict, clips: dict, decisions: dict, maintenant_utc: datetime
                 or d.get("opposition") or d.get("statut") == "rejete" or suspendue(d):
             print(f"• {c.get('code')} : campagne en pause, vidéo refusée ou suspendue ({suspendue(d) or '-'}), pas envoyée")
             continue
+        # Dernier contrôle avant l'envoi : l'horaire ou le compte a pu changer depuis le planning.
+        memes = registre.du_jour({**fiches[c["code"]], "compte": ch["nom"]}, registre.jour(quand), fiches) if c.get("code") else []
+        if memes:
+            d["collision"] = {"avec": memes[0]["avec"], "correction": memes[0]["correction"], "le": maintenant()}
+            d.pop("prevu_le", None)          # replacée un autre jour au prochain planning ; la vidéo n'est pas modifiée
+            fiches[c["code"]]["prevu"] = None
+            print(f"✘ {c.get('code')} pas envoyée : mêmes extraits que {memes[0]['avec']} sur l'autre compte le même jour")
+            continue
+        d.pop("collision", None)
         fiche = artiste(cfg, c["artiste"])
         # Contrôle typo : bloquant seulement si le réglage l'active (sinon simple observation).
         # Le diagnostic est celui écrit par le moteur de rendu (`typo_diag`) ; absent = pas de blocage.
@@ -289,6 +334,8 @@ def maintenant_code(code: str) -> None:
     else:
         ch = next(x for x in cfg.get("chaines", []) if x.get("actif") and x.get("buffer_id"))
     pb = controles.publiable(c, fiche, dict(d, chaine=ch["nom"]))
+    if (lire(DATA / "comptes_buffer.json", {}) or {}).get(ch["nom"], {}).get("ok") is False:
+        pb.append("connexion Buffer du compte à rétablir")
     if d.get("statut") != "approuve" and d.get("statut") != "publie":
         pb.append("vidéo pas validée dans la salle de projection")
     if pb:
@@ -402,26 +449,18 @@ def annuler_fins_de_campagne(cfg: dict, clips_l: list[dict], decisions: dict, ca
     return faits
 
 
-def verifier_comptes(cfg: dict, maintenant_utc: datetime, organisations=None) -> dict:
-    """Connexion réelle de chaque compte à Buffer (clé acceptée ?), notée dans data/comptes_buffer.json :
-    un compte refusé (401) sort de la capacité et du planning jusqu'au contrôle suivant réussi."""
-    etat = lire(DATA / "comptes_buffer.json", {}) or {}
-    avant = {k: (v or {}).get("ok") for k, v in etat.items()}
-    for ch in cfg.get("chaines", []):
-        if not ch.get("actif"):
-            continue
-        buffer.CLE = ch.get("buffer_cle", "BUFFER_API_KEY_MUSIQUE")
-        try:
-            (organisations or buffer.organisations)()
-            etat[ch["nom"]] = {"ok": True, "le": maintenant_utc.isoformat(timespec="seconds")}
-        except Exception as e:  # noqa: BLE001
-            code = "401" if "401" in str(e) else type(e).__name__
-            etat[ch["nom"]] = {"ok": False, "erreur": f"clé Buffer refusée ({code})" if code == "401" else code,
-                               "le": maintenant_utc.isoformat(timespec="seconds")}
-            print(f"✘ {ch['nom']} : connexion Buffer refusée ({code}) → hors capacité et hors planning")
+def verifier_comptes(cfg: dict, maintenant_utc: datetime, client=None) -> dict:
+    """Connexion réelle de chaque compte à Buffer, notée dans data/comptes_buffer.json : clé acceptée ET bonne chaîne
+    TikTok ET chaîne connectée (musique/comptes.py). Sinon le compte sort de la capacité, du planning et des envois."""
+    avant = lire(DATA / "comptes_buffer.json", {}) or {}
+    etat = comptes.verifier(cfg, avant, maintenant_utc, client or buffer)
+    for n, v in etat.items():
+        if v.get("ok") is False:
+            print(f"✘ {n} : {v.get('erreur')} → hors capacité et hors planning")
     ecrire(DATA / "comptes_buffer.json", etat)
-    return {"nouvelles_pannes": [n for n, v in etat.items() if v.get("ok") is False and avant.get(n) is not False],
-            "reparés": [n for n, v in etat.items() if v.get("ok") is True and avant.get(n) is False]}
+    return {"nouvelles_pannes": [n for n, v in etat.items() if v.get("ok") is False and (
+                (avant.get(n) or {}).get("ok") is not False or (avant.get(n) or {}).get("etat", v.get("etat")) != v.get("etat"))],
+            "reparés": [n for n, v in etat.items() if v.get("ok") is True and (avant.get(n) or {}).get("ok") is False]}
 
 
 def main(planning_seul: bool = False) -> None:
@@ -468,11 +507,18 @@ if __name__ == "__main__" and sys.argv[1:2] == ["comptes"]:
     # contrôle horaire (workflow comptes-buffer.yml) : un compte qui VIENT de tomber en panne fait échouer le
     # passage → GitHub envoie aussitôt un e-mail d'alerte au propriétaire (une seule fois par panne)
     r = verifier_comptes(reglages(), datetime.now(timezone.utc))
+    try:                       # file réelle de Buffer → dépôt PRIVÉ ; le journal public ne montre que des nombres
+        f_ = exploitation.relire_file(reglages(), lire(CLIPS, []), lire(DECISIONS, {}), datetime.now(timezone.utc), buffer)
+        ecrire(DATA / "buffer_file.json", f_)
+        print("File Buffer relue :", ", ".join(f"{n} {v['etat']}" for n, v in f_["comptes"].items()), f"— {len(f_['ecarts'])} écart(s)")
+    except Exception as e:  # noqa: BLE001 — la file est une information en plus, jamais un blocage
+        print(f"file Buffer non relue : {type(e).__name__}")
     for n in r["reparés"]:
         print(f"✔ {n} : connexion Buffer rétablie")
     if r["nouvelles_pannes"]:
-        print("🔴 ALERTE : connexion Buffer refusée pour " + ", ".join(r["nouvelles_pannes"])
-              + " → renouveler la clé (secret GitHub) ; ce compte est retiré du planning en attendant")
+        etats = lire(DATA / "comptes_buffer.json", {})
+        print("🔴 ALERTE : " + " ; ".join(f"{n} : {etats[n].get('erreur')}" for n in r["nouvelles_pannes"])
+              + " → clé Buffer à corriger ; ce compte est retiré du planning en attendant")
         sys.exit(2)
     print("Comptes Buffer : contrôle fait")
     sys.exit(0)

@@ -26,6 +26,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
@@ -387,7 +388,74 @@ def _visuels_pour(c: dict, params: dict, cfg: dict, fiche: dict, log, faits: lis
     raise visuels.VisuelsRefuses(f"visuels « {choix_v} » inconnus (banque | clip_artiste | pexels)")
 
 
-def _choix_son(c: dict, params: dict, cfg: dict, fiche: dict, segs: list, qmin: int, mots: list, faits: list, log) -> list[dict]:
+def _registre(etat: dict, c: dict, log=None):
+    """Registre commun à jour (vidéos + extraits réservés par les montages en cours) → (empreintes, concurrentes).
+    Concurrentes = vidéos du même morceau destinées à l'AUTRE compte. Vide si le chef V2 est coupé ou sans compte."""
+    from . import chef, registre
+    if not chef.actif(reglages()) or not c.get("compte_cible") or c.get("essai") or c.get("demo"):
+        return None, []
+    clips = _clips_frais() + etat.get("prets", [])
+    emp = registre.empreintes_sources(lire(DATA / "medias.json", {}), lire(DATA / "empreintes_sources.json", {}))
+    maint = datetime.now(timezone.utc)
+    reg = registre.construire(clips, lire(DATA / "decisions.json", {}), emp, None,
+                              lire(DATA / "reservations_extraits.json", []), maint)
+    reg.pop(c["code"], None)
+    f = registre.fiche(c, {}, emp)
+    return emp, registre.concurrentes(reg, c["compte_cible"], f["artiste"], f["titre"], f["son"], registre.jour(maint))
+
+
+def _reserver(c: dict, emp: dict, log) -> list[dict]:
+    """Réserve le passage et les extraits de `c` dans le dépôt privé. Retourne les réservations concurrentes gênantes."""
+    from . import registre
+    if not sur_github():
+        return []                   # essai local : rien n'est écrit dans le dépôt de données
+    maint = datetime.now(timezone.utc)
+    verrou = registre.Verrou(DATA.parent)
+    try:
+        return registre.reserver(verrou.dossier, [registre.reservation(registre.fiche(c, {}, emp), os.environ.get("GITHUB_RUN_ID", ""), maint)],
+                                 maint, verrou.git, pause=time.sleep)
+    finally:
+        verrou.fermer()
+
+
+def reserver_passages(etat: dict, params: dict, cfg: dict, log) -> None:
+    """AVANT tout rendu : chaque vidéo prend un passage que l'autre compte n'utilise pas pour ce morceau. Passage imposé
+    par le brief, ou plus de passage libre : gardé, mais noté (les deux versions ne sortiront pas le même jour)."""
+    dmin, dmax = duree_bornes(params.get("duree"), cfg)
+    analyse, mots = lire(TRAVAIL / "analyse.json", {}), lire(TRAVAIL / "mots_morceau.json", [])
+    for c in etat["candidats"]:
+        c["compte_cible"] = params.get("compte", "") or c.get("compte_cible", "")
+        if params.get("essai") or params.get("identite"):
+            c["essai"] = True
+        from . import registre
+        for _ in range(4):
+            emp, autres = _registre(etat, c)
+            if emp is None:
+                break
+            pris = registre.passages_pris(autres)
+            gene = [x for x in pris if registre.commun(c["debut"], c["fin"], *x) > registre.MARGE_AUDIO]
+            if gene and c.get("source_passage") not in ("impose", "campagne") and not params.get("refaire"):
+                siens = [(x["debut"], x["fin"]) for x in etat["candidats"] if x is not c]
+                neuf = passages.choisir(analyse, mots, 1, dmin, dmax, deja=pris + siens) \
+                    or passages.choisir(analyse, mots, 1, dmin, dmax, deja=pris)
+                if neuf:
+                    n = neuf[0]
+                    log(f"   {c['code']} : passage {mmss(c['debut'])} déjà pris par l'autre compte → {mmss(n['debut'])}–{mmss(n['fin'])}")
+                    c.update(debut=n["debut"], fin=n["fin"], duree=round(n["fin"] - n["debut"], 2), score=n["score"], type=n["type"],
+                             source_passage=n.get("source_passage", "auto"), details=n["details"],
+                             passages_alternatifs=n.get("alternatives", []), passage_doute=bool(n.get("doute")))
+                    gene = []
+            if gene:
+                c["passage_partage"] = "impose" if c.get("source_passage") in ("impose", "campagne") else "aucun_autre"
+                log(f"   {c['code']} : même passage que l'autre compte ({c['passage_partage']}) → jamais le même jour", "alerte")
+                break
+            if not _reserver(c, emp, log):
+                break
+    sauver_etat(etat)
+
+
+def _choix_son(c: dict, params: dict, cfg: dict, fiche: dict, segs: list, qmin: int, mots: list, faits: list, log,
+               autres: list | None = None, emp: dict | None = None) -> list[dict]:
     """Choix des plans (mode son). 31/12 : un manque de matière simplifie la composition au lieu d'échouer :
     demande telle quelle → sans contrainte d'ambiance ni série. L'ouverture reste toujours inédite."""
     from . import univers
@@ -404,8 +472,8 @@ def _choix_son(c: dict, params: dict, cfg: dict, fiche: dict, segs: list, qmin: 
         try:
             plans = visuels.filtrer_qualite(_visuels_pour(c, p, cfg, fiche, log, faits), qmin, log, regles_qualite(params, cfg))
             plans = [dict(x, regulier=True) if univers.categorie(x) == "artiste" else x for x in plans]
-            choix = visuels.choisir_plans(plans, segs, c["id"], mots, cfg.get("themes_paroles"), recents, deja,
-                                          (c.get("composition") or {}).get("variante") == "E")
+            choix = _choisir_libres(plans, segs, c, mots, cfg, recents, deja, autres, emp, log,
+                                    (c.get("composition") or {}).get("variante") == "E")
             pb = univers.motifs({univers.categorie(dict(x.get("plan") or {}, nom=x["nom"], origine=x["origine"])) for x in choix})
             if pb:
                 raise visuels.VisuelsRefuses(" ; ".join(pb))
@@ -419,8 +487,25 @@ def _choix_son(c: dict, params: dict, cfg: dict, fiche: dict, segs: list, qmin: 
     raise visuels.VisuelsRefuses("aucun plan")
 
 
+def _choisir_libres(plans, segs, c, mots, cfg, recents, deja, autres, emp, log, intro: bool = False) -> list[dict]:
+    """visuels.choisir_plans sans les moments déjà pris par l'autre compte. Banque trop pauvre : le montage se fait quand
+    même, et le planning interdira de publier les deux vidéos le même jour."""
+    from . import registre
+    pris = registre.fenetres_prises(plans, autres or [], emp)
+    args = (plans, segs, c["id"], mots, cfg.get("themes_paroles"), recents, deja, intro)
+    try:
+        return visuels.choisir_plans(*args, reservees=pris) if pris else visuels.choisir_plans(*args)
+    except visuels.VisuelsRefuses:
+        if not pris:
+            raise
+        choix = visuels.choisir_plans(*args)
+        c["images_partagees"] = True
+        log("   pas assez d'images libres : certaines servent aussi à l'autre compte → jamais le même jour", "alerte")
+        return choix
+
+
 def _choix_base(c: dict, source: Path, segs: list, params: dict, cfg: dict, fiche: dict, qmin: int, log,
-                mots: list | None = None, faits: list | None = None) -> list[dict]:
+                mots: list | None = None, faits: list | None = None, autres: list | None = None, emp: dict | None = None) -> list[dict]:
     """Mode `base` : la vidéo fournie est la BASE (son et images synchronisés), avec de petits extraits
     (vidéos de l'artiste / lifestyle) glissés sur certaines mesures. Réglage `part_extraits` (0,3 = 30 %)."""
     from . import banque as bq
@@ -456,10 +541,8 @@ def _choix_base(c: dict, source: Path, segs: list, params: dict, cfg: dict, fich
             plans = [p for p in plans if p["nom"] != source.name]
             plans = visuels.filtrer_qualite(plans, qmin, log, regles_qualite(params, cfg))
             inserts.sort(key=lambda k: k != 0)  # l'ouverture éventuelle en premier (règle de la miniature)
-            for k, x in zip(inserts, visuels.choisir_plans(plans, [segs[k] for k in inserts], c["id"],
-                                                                       mots, cfg.get("themes_paroles"),
-                                                                       _plans_recents(),
-                                                                       deja if 0 in inserts else None)):
+            for k, x in zip(inserts, _choisir_libres(plans, [segs[k] for k in inserts], c, mots, cfg, _plans_recents(),
+                                                        deja if 0 in inserts else None, autres, emp, log)):
                 choix_ext[k] = x
         except visuels.VisuelsRefuses as e:
             log(f"   pas d'extraits ajoutés ({e}) : la vidéo de base seule", "alerte")
@@ -475,7 +558,7 @@ def _choix_base(c: dict, source: Path, segs: list, params: dict, cfg: dict, fich
 
 
 def _choix_football(c: dict, params: dict, cfg: dict, source: Path, segs_beat: list, mots: list, duree: float,
-                    etat: dict, log, beats: list | None = None) -> tuple[list[dict], list]:
+                    etat: dict, log, beats: list | None = None, autres: list | None = None, emp: dict | None = None) -> tuple[list[dict], list]:
     """28/12 — formats Football (méthode TIMAR) : A1 (artiste ~3 s puis un seul joueur), A2 (alternance artiste /
     joueur sur les phrases), B (football intégral). Jamais de lifestyle, jamais deux footballeurs."""
     from . import football
@@ -498,6 +581,11 @@ def _choix_football(c: dict, params: dict, cfg: dict, source: Path, segs_beat: l
             premier = (2.4, 3.6)
     segs = football.segments(segs_beat, mots, duree, premier)
     interdits = [x.get("ouverture_empreinte") for x in meme if x.get("ouverture_empreinte")]
+    # 31/12 : une séquence prise par l'autre compte pour ce morceau est écartée tant qu'il en reste d'autres
+    pris = {(x["source"], round(x["a"])) for f in autres or [] for x in f.get("extraits") or []}
+    from . import registre
+    libres = [p for p in passages if (registre.source(p.get("source") or p.get("nom"), emp), round(float(p.get("debut") or 0))) not in pris]
+    passages = libres if len(libres) >= max(3, len(passages) // 2) else passages
     deja_vus = {pl.get("passage") for x in meme for pl in (x.get("plans") or []) if pl.get("passage")}
     if any(p.get("decoupe") == football.DECOUPE for p in passages):   # 28/12 : actions complètes
         temps = [round(x - c["debut"], 3) for x in (beats or []) if c["debut"] < x < c["debut"] + duree]
@@ -782,17 +870,26 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
         segs = montage_beat.coupes(analyse, c["debut"], c["fin"], pas_max=1 if c["mode"] == "base" else 2)
         qmin = params.get("qualite_min")
         qmin = int(qmin if qmin not in (None, "") else cfg.get("qualite_min_px", 720))
-        if params.get("refaire"):
-            choix, segs = _choix_refaire(params["refaire"], source, log)
-            c["corrige_de"] = params["refaire"]
-        elif params.get("football"):
-            choix, segs = _choix_football(c, params, cfg, source, segs, mots, duree, etat, log, analyse.get("beats"))
-        elif c["mode"] == "base":
-            choix = _choix_base(c, source, segs, params, cfg, fiche, qmin, log, mots,
-                                lire(CLIPS, []) + etat.get("prets", []))
-        else:
-            faits = lire(CLIPS, []) + etat.get("prets", [])
-            choix = _choix_son(c, params, cfg, fiche, segs, qmin, mots, faits, log)
+        for essai in range(4):
+            emp, autres = _registre(etat, c)       # extraits de l'autre compte, relus juste avant de choisir
+            if params.get("refaire"):
+                choix, segs = _choix_refaire(params["refaire"], source, log)
+                c["corrige_de"] = params["refaire"]
+            elif params.get("football"):
+                choix, segs = _choix_football(c, params, cfg, source, segs, mots, duree, etat, log, analyse.get("beats"), autres, emp)
+            elif c["mode"] == "base":
+                choix = _choix_base(c, source, segs, params, cfg, fiche, qmin, log, mots,
+                                    lire(CLIPS, []) + etat.get("prets", []), autres, emp)
+            else:
+                faits = lire(CLIPS, []) + etat.get("prets", [])
+                choix = _choix_son(c, params, cfg, fiche, segs, qmin, mots, faits, log, autres, emp)
+            c["plans"] = [{"nom": x["nom"], "depart": x["depart"], "duree": x["duree"], "origine": x["origine"],
+                           "debut_source": round(float((x.get("plan") or {}).get("debut") or 0) + float(x["depart"] or 0), 3)} for x in choix]
+            if emp is None or c.get("passage_partage") or c.get("images_partagees") or params.get("refaire"):
+                break                              # rien à réserver, ou versions déjà réservées à des jours différents
+            if not _reserver(c, emp, log):
+                break
+            log(f"   extraits pris entre-temps par l'autre compte : nouveau choix ({essai + 1})")
         chemins = [visuels.chemin_plan(x["plan"]) for x in choix]
         c["visuels_source"] = choix[0]["origine"] if choix else ""
         c["plans"] = [{"nom": x["nom"], "depart": x["depart"], "duree": x["duree"], "origine": x["origine"],
@@ -888,6 +985,7 @@ def etape_montage() -> None:
     import time
     debut = time.time()
     budget = cfg.get("budget_montage_minutes", 50) * 60
+    reserver_passages(etat, params, cfg, log)
     dmin, _ = duree_bornes(params.get("duree"), cfg)
     for i, c in enumerate(etat["candidats"]):
         if time.time() - debut > budget:
@@ -915,6 +1013,14 @@ def etape_montage() -> None:
                 fini = _corriger_ouverture(c, fini, deja_faits, log) or fini
                 c.update(fichier=fini.name, chemin=str(fini), taille_mo=round(fini.stat().st_size / 1e6, 2))
             c.pop("_rendu", None)
+            emp, autres = _registre(etat, c)      # contrôle APRÈS montage : ce qui reste commun impose un autre jour
+            if autres:
+                from . import registre
+                f_ = registre.fiche(c, {}, emp)
+                communs = {a["code"]: cols for a in autres if (cols := registre.collisions(f_, a))}
+                if communs:
+                    c["collisions_comptes"] = {k: registre.correction(v, f_["impose"]) for k, v in communs.items()}
+                    log(f"   extraits communs avec {', '.join(communs)} (autre compte) : jamais publiées le même jour", "alerte")
             c["duree_libre"] = bool(params.get("duree_libre"))
             qc = controles.avant_salle(c, cfg)
             c["controle_qualite"] = qc
