@@ -32,7 +32,9 @@ Détail et historique de chaque décision : `HISTORIQUE.md` (à lire seulement s
 4. Deux vidéos ne commencent jamais par la même image ; 1er plan différent de toutes les vidéos du même son.
 5. Vidéos lifestyle différentes à chaque extrait (celles des 4 dernières vidéos en dernier).
 6. Maître libx264 CRF 17 preset slow ; c'est TOUJOURS lui qu'on envoie à Buffer (la version 13 Mo = aperçu seulement).
-7. Droits : seulement banque lifestyle du propriétaire, clip officiel du MÊME artiste (fichier préfixé par sa clé), Pexels libre.
+6 bis. **Séries, compositions A–G, stock, paroles, comptes : décisions définitives du 31/12 dans `docs/REGLES_ARTISTIQUES.md`.
+   Le lire avant tout montage ; NE PLUS reposer ces questions au propriétaire.**
+7. Droits : extraits de séries acceptés (Snowfall, MobLand : `droits_valides`) ; sinon seulement banque lifestyle du propriétaire, clip officiel du MÊME artiste (fichier préfixé par sa clé), Pexels libre.
    Jamais le clip d'un autre artiste ni une autre musique. Publication refusée tant que `accord` n'est pas `true`.
    `contenu_de_marque: true` → « Publicité » dans la légende + rappel de cocher l'option à la main.
 8. Paroles : fichier fourni > LRCLIB / lyrics.ovh vérifiées (≥ 35 % de mots entendus) > Whisper large-v3-turbo sur la voix

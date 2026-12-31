@@ -54,6 +54,14 @@ def typo(compte: str, decision: dict, fichier=None) -> str:
 _TYPO_BLOQUANTS = {"A_REFAIRE", "COMPTE_A_VERIFIER"}
 
 
+COMPTES_DU_STYLE = {"calligraphie_rose": "clipgamebybon4", "neon_rouge": "clipsgamebybon1", "orange_kinetic": "clipsgamebybon1"}
+
+
+def compte_du_style(c: dict) -> str:
+    """Compte auquel appartient l'écriture de la vidéo ("" si aucune identité n'est notée : anciennes vidéos)."""
+    return "" if c.get("essai") else COMPTES_DU_STYLE.get(c.get("identite") or "", "")
+
+
 def publiable(c: dict, fiche: dict, decision: dict, typo_diag: str | None = None) -> list[str]:
     """Raisons qui empêchent la publication (vide = publiable).
     `typo_diag` : diagnostic typographique précalculé (voir typo()) ; il n'est pris en compte
@@ -77,6 +85,13 @@ def publiable(c: dict, fiche: dict, decision: dict, typo_diag: str | None = None
     cible, prevu = nom(c.get("compte_cible")), nom(decision.get("chaine") or decision.get("chaine_prevue"))
     if cible and prevu and cible != prevu:
         pb.append(f"compte à confirmer : montée pour @{cible}, prévue sur @{prevu}")
+    # 31/12 : sans compte noté, l'écriture dit pour quel compte la vidéo a été faite (rose = Bon4, orange = Bon1).
+    style = compte_du_style(c)
+    if style and prevu in COMPTES_DU_STYLE.values() and prevu != style:
+        pb.append(f"écriture du compte @{style}, prévue sur @{prevu}")
+    # 31/12 : paroles incertaines → jamais publiées sans la case « paroles relues » cochée par le propriétaire.
+    if c.get("paroles_a_verifier") and not decision.get("paroles_ok"):
+        pb.append("paroles incertaines : à relire avant publication")
     if typo_diag in _TYPO_BLOQUANTS:
         pb.append(f"typographie non conforme ({typo_diag})")
     return pb

@@ -18,18 +18,52 @@ def test_categories_et_interdits():
     assert u.motifs({"serie:snowfall", "lifestyle"})  # pas d'artiste : composition non prévue
 
 
-def test_filtrer_une_seule_serie_et_jamais_celle_d_une_autre_variante():
-    plans = [P("snow-fall-1.mp4", origine="generale"), P("harry-da-soza.mp4", origine="generale"),
-             P("jetski.mp4", origine="generale"), P("lecrime_a.mp4", origine="artiste")]
-    out = u.filtrer(plans, "lecrime", "DAY-DATE", "x", clips=[], log=lambda *_: None)
-    cats = {u.categorie(p) for p in out}
-    assert len([c for c in cats if c.startswith("serie:")]) == 1 and {"lifestyle", "artiste"} <= cats
-    deja = [{"code": "M0300", "artiste": "lecrime", "titre_son": "DAY-DATE (feat. X)", "plans": [P("snow-fall-1.mp4")]}]
-    out = u.filtrer(plans, "lecrime", "DAY-DATE", "y", clips=deja, log=lambda *_: None)
-    assert {u.categorie(p) for p in out} == {"serie:mobland", "lifestyle", "artiste"}
-    deja.append({"code": "M0301", "artiste": "lecrime", "titre_son": "DAY-DATE", "plans": [P("harry-da-soza.mp4")]})
-    out = u.filtrer(plans, "lecrime", "DAY-DATE", "z", clips=deja, log=lambda *_: None)
-    assert {u.categorie(p) for p in out} == {"lifestyle", "artiste"}      # jamais une 2e série en complément
+SOMBRE = "la police a la frontière, c'est la guerre avec l'ennemi"
+PLANS = [P("snow-fall-1.mp4", origine="generale", duree=18), P("harry-da-soza.mp4", origine="generale", duree=11),
+         P("jetski.mp4", origine="generale", duree=9), P("lecrime_a.mp4", origine="artiste", duree=9)]
+
+
+def fait(code, *noms, **k):
+    return dict(code=code, artiste="lecrime", titre_son="RED FLAG (feat. X)", plans=[P(n) for n in noms], **k)
+
+
+def cats(paroles, clips, force=""):
+    v = u.choisir_variante(PLANS, "lecrime", "RED FLAG", paroles, clips, force)
+    return v, {u.categorie(p) for p in u.appliquer_variante(PLANS, v)}
+
+
+def test_une_seule_serie_et_jamais_celle_d_une_autre_variante():
+    v, c = cats(SOMBRE, [])
+    assert len([x for x in c if x.startswith("serie:")]) == 1 and {"lifestyle", "artiste"} <= c
+    deux = [fait("M1", "snow-fall-1.mp4"), fait("M2", "jetski.mp4")]
+    assert cats(SOMBRE, deux)[1] == {"serie:mobland", "lifestyle", "artiste"}
+    tout = deux + [fait("M3", "harry-da-soza.mp4"), fait("M4", "jetski.mp4")]
+    assert cats(SOMBRE, tout)[1] == {"lifestyle", "artiste"}      # jamais une série déjà prise
+
+
+def test_series_seulement_si_les_paroles_collent():
+    assert u.paroles_sombres("Dans son cœur son ennemi, elle va tomber love") == []      # un seul mot
+    assert cats("Dans son cœur son ennemi, elle va tomber love", [])[1] == {"lifestyle", "artiste"}
+    assert "frontiere" in u.paroles_sombres(SOMBRE)
+
+
+def test_compositions_differentes_et_series_mises_en_avant():
+    lots, clips = [], []
+    for i in range(4):
+        v, c = cats(SOMBRE, clips)
+        lots.append(v["variante"])
+        clips.append(fait(f"M{i}", *(["snow-fall-1.mp4"] if v["serie"] == "snowfall" else
+                                   ["harry-da-soza.mp4"] if v["serie"] else ["jetski.mp4"])))
+    assert lots == ["A", "B", "C", "E"]
+    v, _ = cats(SOMBRE, [])
+    assert [p["nom"] for p in u.appliquer_variante(PLANS, v) if p.get("vedette")] == ["harry-da-soza.mp4"]
+    assert "lifestyle" not in cats(SOMBRE, [], "D")[1]
+    assert cats("", [], "F")[1] == {"artiste"}
+
+
+def test_pas_de_serie_sans_artiste():
+    sans = [p for p in PLANS if p["origine"] != "artiste"]
+    assert u.choisir_variante(sans, "dakeez", "X", SOMBRE, [])["serie"] is None
 
 
 def test_controle_avant_salle():

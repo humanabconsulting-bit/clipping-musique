@@ -9,12 +9,12 @@ Une série déjà prise par une variante d'un morceau n'est pas reprise pour un 
 Matière insuffisante → on complète avec l'artiste ou le lifestyle (si la composition le prévoit), JAMAIS
 avec une deuxième série.
 
-Contrôle n° 1 (avant montage) : `filtrer` ne laisse dans les plans proposés qu'une seule série (réservée).
+Contrôle n° 1 (avant montage) : `choisir_variante` + `appliquer_variante` ne laissent qu'une seule série (réservée).
 Contrôle n° 2 (après production, avant la salle) : `controle` (appelé par controles.avant_salle)."""
 from __future__ import annotations
 
-import hashlib
 import re
+import unicodedata
 
 from .commun import DATA, lire
 
@@ -99,21 +99,69 @@ def series_prises(artiste: str, titre: str, clips: list[dict] | None = None, sau
     return prises
 
 
-def filtrer(plans: list[dict], artiste: str, titre: str, graine: str = "", clips: list[dict] | None = None,
-            log=print) -> list[dict]:
-    """Contrôle n° 1 : une seule série au plus dans les plans proposés au montage, jamais une série déjà prise
-    par une autre variante de ce morceau. Les autres séries sont retirées (jamais utilisées en complément)."""
+# 31/12 (règles permanentes du propriétaire, voir docs/REGLES_ARTISTIQUES.md) : les séries servent surtout aux morceaux
+# sombres / hardcore / énervés, ou quand les paroles parlent de leur univers. Au moins 2 mots DIFFÉRENTS sont exigés :
+# un seul mot (« mon ennemi » dans une chanson d'amour) ne suffit pas.
+MOTS_SOMBRES = set("""arme armes armee kalash glock gun calibre balle balles tirer tire tuer tue mort morts sang guerre
+soldat soldats hitman venger vengeance ennemi ennemis haine seum rage traitre traitres trahison police keufs flics conde
+condes prison cellule hagra drogue coke stup stups shit bicrave deal dealer trafic kilos plaquette gang mafia cartel braquage
+cercueil enfer maudit cite tess quartier bendo rue ghetto valise frontiere cagoule otage menace""".split())
+
+
+def paroles_sombres(paroles: str) -> list[str]:
+    """Mots du passage qui collent à l'univers des séries (vide si moins de 2 mots différents)."""
+    t = "".join(ch for ch in unicodedata.normalize("NFKD", (paroles or "").lower()) if not unicodedata.combining(ch))
+    trouves = sorted(set(re.findall(r"[a-z]+", t)) & MOTS_SOMBRES)
+    return trouves if len(trouves) >= 2 else []
+
+
+VARIANTES = {"A": "artiste + une série + lifestyle", "B": "artiste + lifestyle en alternance",
+             "C": "artiste + une autre série + lifestyle", "D": "artiste + une série seulement",
+             "E": "intro artiste puis lifestyle", "F": "clip officiel seul"}
+
+
+def choisir_variante(plans: list[dict], artiste: str, titre: str, paroles: str, clips: list[dict], force: str = "",
+                     duree: float = 30.0) -> dict:
+    """Composition de CETTE vidéo. Change à chaque variante du morceau ; ce sont des possibilités, pas une obligation :
+    faute de matière on revient à une composition plus simple. G (football) reste le moteur football.py."""
+    k = _cle_morceau(artiste, titre)
+    faits = [c for c in clips if not c.get("ecartee") and not c.get("remplacee_par") and not c.get("essai")
+             and _cle_morceau(c.get("artiste", ""), c.get("titre_son", "")) == k]
+    rang = len(faits)
+    de_artiste = [p for p in plans if categorie(p) == "artiste"]
     dispo = sorted({categorie(p)[6:] for p in plans if categorie(p).startswith("serie:")})
-    if not dispo:
-        return plans
     prises = series_prises(artiste, titre, clips) if titre else {}
     libres = [s for s in dispo if s not in prises]
-    garde = None
-    if libres:   # choix stable mais différent selon la variante (graine = passage / compte / heure)
-        garde = libres[int(hashlib.sha1(f"{titre}|{graine}".encode()).hexdigest(), 16) % len(libres)]
-    out = [p for p in plans if not categorie(p).startswith("serie:") or categorie(p)[6:] == garde]
-    log(f"Univers : {'série ' + SERIES.get(garde, {}).get('nom', garde) + ' réservée' if garde else 'aucune série libre'}"
-        f" ; écartées : {', '.join(s for s in dispo if s != garde) or '-'}")
+    mots = paroles_sombres(paroles)
+    r = {"serie": None, "mots": mots, "rang": rang}
+    if force and force not in VARIANTES:
+        raise ValueError(f"composition « {force} » inconnue ({', '.join(VARIANTES)})")
+    # toutes les compositions du propriétaire contiennent l'artiste : pas de série sans image de l'artiste
+    if libres and de_artiste and (force in ("A", "C", "D") or (not force and mots and rang % 2 == 0)):
+        r["serie"] = libres[(rang // 2) % len(libres)]
+        riche = sum(p.get("duree", 0) for p in de_artiste) >= duree and len(de_artiste) >= 6
+        r["variante"] = force or ("D" if riche and rang % 4 == 2 else "C" if prises else "A")
+    elif force == "F" and de_artiste:
+        r["variante"] = "F"
+    elif de_artiste and (force == "E" or (not force and rang % 4 == 3)):
+        r["variante"] = "E"
+    else:
+        r["variante"] = "B"
+    return r
+
+
+def appliquer_variante(plans: list[dict], v: dict) -> list[dict]:
+    """Plans permis par la composition ; une seule série au plus, mise en avant (`vedette`)."""
+    out = []
+    for p in plans:
+        cat = categorie(p)
+        if cat.startswith("serie:"):
+            if cat[6:] != v["serie"]:
+                continue
+            p = dict(p, vedette=True)
+        elif cat == "lifestyle" and v["variante"] in ("D", "F"):
+            continue
+        out.append(p)
     return out
 
 

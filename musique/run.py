@@ -320,7 +320,7 @@ def _passage_prioritaire(params: dict, fiche: dict, analyse: dict, audio: Path, 
 
 
 # ---------------------------------------------------------------- étape 2 : montage
-def _visuels_pour(c: dict, params: dict, cfg: dict, fiche: dict, log) -> list[dict]:
+def _visuels_pour(c: dict, params: dict, cfg: dict, fiche: dict, log, faits: list | None = None) -> list[dict]:
     mode = c["mode"]
     if c.get("demo"):  # plans de synthèse (couleurs et mouvements différents), rien n'est téléchargé
         plans = []
@@ -339,10 +339,33 @@ def _visuels_pour(c: dict, params: dict, cfg: dict, fiche: dict, log) -> list[di
         if invites:
             log(f"   featuring : vidéos de {', '.join(invites)} ajoutées à celles de {fiche['nom']}")
         titre = c.get("titre_son") or ""
-        plans = visuels.plans_banque(fiche["cle"], sources, tags, invites, titre) or \
-            visuels.plans_banque(fiche["cle"], sources, invites=invites, titre=titre)
         from . import univers   # 28/12 : une seule série par vidéo, jamais celle d'une autre variante du morceau
-        plans = univers.filtrer(plans, fiche["cle"], titre, graine=f"{c.get('debut', '')}|{c.get('compte_cible', '')}|{params.get('graine', '')}", log=log)
+        tous = visuels.plans_banque(fiche["cle"], sources, invites=invites, titre=titre)
+        plans = tous
+        if tags:
+            # 31/12 : l'ambiance demandée est une PRÉFÉRENCE. Trop peu de plans → toute la banque, ambiance en tête.
+            voulus = visuels.plans_banque(fiche["cle"], sources, tags, invites, titre)
+            qmin = params.get("qualite_min")
+            qmin = int(qmin if qmin not in (None, "") else cfg.get("qualite_min_px", 720))
+            try:
+                bons = visuels.filtrer_qualite([dict(p) for p in voulus], qmin, lambda *a: None, regles_qualite(params, cfg))
+            except visuels.VisuelsRefuses:
+                bons = []
+            if visuels.suffisants(bons, float(c.get("fin") or 30) - float(c.get("debut") or 0)) \
+                    and any(univers.categorie(p) == "lifestyle" for p in bons):
+                noms = {p["nom"] for p in voulus}      # l'ambiance choisit le lifestyle ; artiste et séries restent
+                plans = voulus + [p for p in tous if p["nom"] not in noms and univers.categorie(p) != "lifestyle"]
+            else:
+                noms = {p["nom"] for p in voulus}
+                plans = [dict(p, ambiance_voulue=True) if p["nom"] in noms else p for p in tous]
+                log(f"   ambiance « {', '.join(tags)} » : {len(bons)} plan(s) utilisable(s), trop peu → banque élargie")
+        faits = lire(CLIPS, []) if faits is None else faits
+        v = univers.choisir_variante(plans, fiche["cle"], titre, c.get("paroles", ""), faits, params.get("composition", ""),
+                                     float(c.get("fin") or 30) - float(c.get("debut") or 0))
+        plans = univers.appliquer_variante(plans, v)
+        c["composition"] = v
+        log(f"   composition {v['variante']} : {univers.VARIANTES[v['variante']]}"
+            + (f" (série {univers.SERIES.get(v['serie'], {}).get('nom', v['serie'])})" if v["serie"] else ""))
         if not plans:
             raise visuels.VisuelsRefuses(
                 f"aucune vidéo pour {fiche['nom']} dans : {', '.join(sources)}. Dépose des vidéos dans les Releases "
@@ -357,6 +380,38 @@ def _visuels_pour(c: dict, params: dict, cfg: dict, fiche: dict, log) -> list[di
         mots = [t for t in (params.get("tags") or "").split(",") if t.strip()] or fiche.get("pexels_mots")
         return visuels.plans_pexels(mots, log=log)
     raise visuels.VisuelsRefuses(f"visuels « {choix_v} » inconnus (banque | clip_artiste | pexels)")
+
+
+def _choix_son(c: dict, params: dict, cfg: dict, fiche: dict, segs: list, qmin: int, mots: list, faits: list, log) -> list[dict]:
+    """Choix des plans (mode son). 31/12 : un manque de matière simplifie la composition au lieu d'échouer :
+    demande telle quelle → sans contrainte d'ambiance ni série. L'ouverture reste toujours inédite."""
+    from . import univers
+    memes = variantes.meme_son(faits, c["artiste"], c.get("titre_son", ""), c["code"])
+    deja = variantes.ouvertures(memes)
+    recents = _plans_recents()
+    for x in memes:                       # mêmes extraits d'une variante à l'autre : en dernier recours seulement
+        for nom in {p["nom"] for p in x.get("plans") or [] if p.get("origine") != "base"}:
+            recents[nom] = recents.get(nom, 0) + 1
+    essais = [params]
+    if params.get("tags") or not params.get("composition"):
+        essais.append(dict(params, tags="", composition="B"))
+    for i, p in enumerate(essais):
+        try:
+            plans = visuels.filtrer_qualite(_visuels_pour(c, p, cfg, fiche, log, faits), qmin, log, regles_qualite(params, cfg))
+            plans = [dict(x, regulier=True) if univers.categorie(x) == "artiste" else x for x in plans]
+            choix = visuels.choisir_plans(plans, segs, c["id"], mots, cfg.get("themes_paroles"), recents, deja,
+                                          (c.get("composition") or {}).get("variante") == "E")
+            pb = univers.motifs({univers.categorie(dict(x.get("plan") or {}, nom=x["nom"], origine=x["origine"])) for x in choix})
+            if pb:
+                raise visuels.VisuelsRefuses(" ; ".join(pb))
+            if (c.get("composition") or {}).get("variante") == "E" and choix[0]["origine"] != "artiste":
+                c["composition"]["variante"] = "B"      # pas d'ouverture inédite de l'artiste : alternance
+            return choix
+        except visuels.VisuelsRefuses as e:
+            if i == len(essais) - 1:
+                raise
+            log(f"   composition impossible ({e}) : nouvel essai avec toute la banque, sans série", "alerte")
+    raise visuels.VisuelsRefuses("aucun plan")
 
 
 def _choix_base(c: dict, source: Path, segs: list, params: dict, cfg: dict, fiche: dict, qmin: int, log,
@@ -392,7 +447,7 @@ def _choix_base(c: dict, source: Path, segs: list, params: dict, cfg: dict, fich
     if inserts:
         try:
             plans = _visuels_pour(dict(c, mode="son"), dict(params, visuels=params.get("visuels") or "banque"),
-                                  cfg, fiche, log)
+                                  cfg, fiche, log, faits)
             plans = [p for p in plans if p["nom"] != source.name]
             plans = visuels.filtrer_qualite(plans, qmin, log, regles_qualite(params, cfg))
             inserts.sort(key=lambda k: k != 0)  # l'ouverture éventuelle en premier (règle de la miniature)
@@ -626,6 +681,8 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
         if not verifiees and not c.get("demo") and mots:
             try:
                 pv.enregistrer_auto(k_par, c["debut"], mots, origine)
+                c["paroles_auto"] = {"cle": k_par, "debut": c["debut"], "origine": origine,
+                                     "mots": [{k: w.get(k) for k in ("debut", "fin", "mot", "confiance")} for w in mots]}
             except Exception as e:  # noqa: BLE001
                 log(f"   bibliothèque de paroles non mise à jour ({e})", "alerte")
         c["paroles_cle"] = k_par
@@ -729,12 +786,8 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
             choix = _choix_base(c, source, segs, params, cfg, fiche, qmin, log, mots,
                                 lire(CLIPS, []) + etat.get("prets", []))
         else:
-            plans = _visuels_pour(c, params, cfg, fiche, log)
-            plans = visuels.filtrer_qualite(plans, qmin, log, regles_qualite(params, cfg))
-            deja = variantes.ouvertures(variantes.meme_son(lire(CLIPS, []) + etat.get("prets", []), c["artiste"],
-                                                           c.get("titre_son", ""), c["code"]))
-            choix = visuels.choisir_plans(plans, segs, c["id"], mots, cfg.get("themes_paroles"),
-                                           _plans_recents(), deja)
+            faits = lire(CLIPS, []) + etat.get("prets", [])
+            choix = _choix_son(c, params, cfg, fiche, segs, qmin, mots, faits, log)
         chemins = [visuels.chemin_plan(x["plan"]) for x in choix]
         c["visuels_source"] = choix[0]["origine"] if choix else ""
         c["plans"] = [{"nom": x["nom"], "depart": x["depart"], "duree": x["duree"], "origine": x["origine"],
@@ -911,6 +964,7 @@ def etape_sauvegarde() -> None:
     clips = lire(CLIPS, [])
     statut = "approuve" if cfg.get("auto_approuver") else "en_attente"
     numero = max([int(str(x.get("code", "M0"))[1:] or 0) for x in clips] + [0])
+    _garder_paroles(etat, log)          # avant l'écriture des fiches : le relevé brut n'y reste pas
     for c in etat["prets"]:
         if not c.get("code") or any(x.get("code") == c["code"] and x["id"] != c["id"] for x in clips):
             numero += 1
@@ -923,11 +977,14 @@ def etape_sauvegarde() -> None:
     ecrire(CLIPS, clips)
     passages_ = lire(PASSAGES, [])
     fin = maintenant()
+    from . import controle_montage
+    p_ = etat.get("params", {})
     passages_.append({
         "id": etat["id"], "debut": etat["debut"], "fin": fin, "params": etat.get("params", {}),
         "trouves": len(etat["candidats"]), "prets": len(etat["prets"]), "erreurs": etat["erreurs"],
         "statut": "ok" if etat["erreurs"] == 0 else ("partiel" if etat["prets"] else "echec"),
         "codes": [c["code"] for c in etat["prets"]], "journal": etat.get("journal", []),
+        "moteur": controle_montage.empreinte_moteur(), "matiere": controle_montage.matiere(DATA, p_.get("artiste", "")),
     })
     ecrire(PASSAGES, passages_[-200:])
     log(f"Passage terminé : {len(etat['prets'])} clip(s) ajouté(s) "
@@ -935,6 +992,21 @@ def etape_sauvegarde() -> None:
     ecrire(EN_DIRECT, {"passage": etat["id"], "etape": "termine", "statut": "termine", "maj": fin,
                        "dernier_message": f"{len(etat['prets'])} clip(s) ajouté(s)",
                        "progression": etat["progression"]})
+
+
+def _garder_paroles(etat: dict, log) -> None:
+    """31/12 : le workflow recharge les données juste avant la sauvegarde ; les paroles relevées pendant le montage
+    étaient donc perdues. Elles sont rejouées ici sur la bibliothèque À JOUR : `enregistrer_auto` ne touche jamais un mot
+    validé ni une zone corrigée par le propriétaire, même si la correction est arrivée pendant le montage."""
+    from . import paroles_verifiees as pv
+    lots = [c.pop("paroles_auto") for c in etat["prets"] if c.get("paroles_auto")]
+    if not lots:
+        return
+    base = lire(pv.FICHIER, {}) or {}
+    for x in lots:
+        pv.enregistrer_auto(x["cle"], x["debut"], x["mots"], x["origine"], base)
+    ecrire(pv.FICHIER, base)
+    log(f"Bibliothèque de paroles : {len(lots)} relevé(s) gardé(s), corrections du propriétaire intactes")
 
 
 def identite_du_compte(cfg: dict, compte: str, force: str = "") -> dict:
@@ -1001,6 +1073,8 @@ def main() -> int:
     p.add_argument("--rapide", action="store_true", help="paroles en ligne sans séparer la voix (plus rapide)")
     p.add_argument("--duree-libre", dest="duree_libre", action="store_true",
                    help="vidéo déjà montée (bibliothèque 2424, brief qui l'autorise) : garder sa durée d'origine")
+    p.add_argument("--composition", default="", choices=["", "A", "B", "C", "D", "E", "F"],
+                   help="composition imposée (docs/REGLES_ARTISTIQUES.md) ; vide = choisie selon le morceau et les variantes")
     p.add_argument("--compte", default="", help="compte TikTok de destination (choisit l'identité visuelle)")
     p.add_argument("--identite", default="", choices=["", "calligraphie_rose", "orange_kinetic", "neon_rouge"],
                    help="forcer un profil graphique (essais)")

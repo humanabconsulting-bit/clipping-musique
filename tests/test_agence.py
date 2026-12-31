@@ -72,7 +72,7 @@ class Production(unittest.TestCase):
                  "b": campagne("ARTISTEB - COLOMBE", "ArtisteB", statut="REJOINTE")}
         # a : 4 variantes au départ ; b : son absent → signalée, sans bloquer a
         res = agence.cycle(cfg(), camps, [], {}, {}, ["artistea_minuit.mp3"], MAINTENANT)
-        self.assertEqual([(j["campagne"], j["nb"]) for j in res["montages"]], [("a", 4)])
+        self.assertEqual([(j["campagne"], j["nb"]) for j in res["montages"]], [("a", 2)])   # 31/12 : 2 par compte et par passage
         self.assertEqual(res["evaluations"]["b"]["bloque"], "son manquant")
         # 4 faites dont 3 publiées → stock prêt de 1 < 2 → 1 de plus
         clips = [clip(f"M{i}") for i in range(4)]
@@ -255,7 +255,7 @@ class AlbumStock(unittest.TestCase):
             res = ag.cycle(cfg(), {"c": c}, clips, dec, {}, ["artistea_minuit.mp3"], MAINTENANT,
                            tracklist=lambda *_: ["Minuit"], banque={"banque-artistea": {f"v{i}.mp4": {"largeur": 1080, "hauteur": 1920} for i in range(3)}})
         self.assertTrue(res["montages"], res["evaluations"]["c"] if "evaluations" in res else res)
-        self.assertEqual(res["montages"][0]["nb"], 2)
+        self.assertEqual(res["montages"][0]["nb"], 1)       # 31/12 : partagé entre les 2 comptes, un par passage
 
 
 class VideoDeBase(unittest.TestCase):

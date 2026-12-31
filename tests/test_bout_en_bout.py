@@ -97,8 +97,9 @@ class Scenario(unittest.TestCase):
         self.assertEqual(res["arreter"], ["close"])
         self.assertEqual(camps["nouvelle"]["statut"], "EN_ATTENTE_PARTICIPATION")
         self.assertIn("fake react interdit", " ".join(res["evaluations"]["nouvelle"]["contraintes"]))
-        # 8 : 4 variantes lancées par campagne rejointe, jamais pour la campagne close
-        self.assertEqual(sorted((j["campagne"], j["nb"]) for j in lances), [("rejointe", 4), ("seconde", 4)])
+        # 8 : variantes lancées par campagne rejointe, jamais pour la campagne close (31/12 : 4 = 2 par compte,
+        # un compte par passage, car le compte décide de l'écriture)
+        self.assertEqual(sorted((j["campagne"], j["nb"]) for j in lances), [("rejointe", 2), ("seconde", 2)])
         # la participation (simulée) aboutit : la nouvelle campagne entre en production au passage suivant
         camps["nouvelle"]["statut"] = "REJOINTE"
         # les montages arrivent (3 h plus tard) : 4 vidéos par campagne
@@ -110,7 +111,7 @@ class Scenario(unittest.TestCase):
                               "video": {"type": "release", "tag": "clips-2026-12", "nom": f"M{n:04d}.mp4"}})
         t1 = T0 + timedelta(hours=3)
         res = ag.cycle(self.cfg, camps, clips, dec, etat, sons, t1, ecrire=True, lancer_montage=lances.append)
-        self.assertIn(("nouvelle", 4), [(j["campagne"], j["nb"]) for j in res["montages"]])
+        self.assertIn(("nouvelle", 2), [(j["campagne"], j["nb"]) for j in res["montages"]])
         self.assertEqual({dec[c["id"]]["campagne"] for c in clips}, {"rejointe", "seconde"})
         comptes = {dec[c["id"]].get("chaine_prevue") for c in clips}
         self.assertEqual(comptes, {"@compteA", "@compteB"}, "réparties sur les deux comptes")

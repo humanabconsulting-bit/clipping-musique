@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import re
 import shlex
 import sys
 from datetime import datetime, timedelta, timezone
@@ -41,6 +42,54 @@ def doublon(data, empreinte, maintenant):
         else:
             return True
     return False
+
+
+def empreinte_moteur(racine=None):
+    """Version du moteur de montage : un correctif déployé redonne sa chance à un morceau arrêté."""
+    racine = Path(racine or Path(__file__).resolve().parent)
+    h = hashlib.sha256()
+    for f in sorted(racine.glob("*.py")):
+        h.update(f.name.encode() + f.read_bytes())
+    return h.hexdigest()[:12]
+
+
+def matiere(data, artiste):
+    """Fichiers d'images disponibles pour cet artiste : de nouvelles images redonnent aussi sa chance au morceau."""
+    b = lire(Path(data) / "banque.json", {})
+    return sum(1 for k in ("banque-generale", f"banque-{artiste}") for n in (b.get(k) or {}) if "#" not in n)
+
+
+def cause_echec(p, clips):
+    """Cause d'un passage sans aucune vidéo utilisable, sans les nombres (« segment 9 » = « segment 12 »). "" = réussi."""
+    if p.get("cause"):
+        texte = p["cause"]
+    elif not p.get("codes"):
+        texte = next((x.get("msg", "") for x in reversed(p.get("journal") or []) if x.get("niveau") == "erreur"), "aucune vidéo produite")
+    else:
+        faits = [clips.get(x) or {} for x in p["codes"]]
+        if not all(c.get("ecartee") for c in faits):
+            return ""
+        texte = "écartée : " + " ; ".join(m for c in faits for m in (c.get("controle_qualite") or {}).get("motifs", []))
+    return re.sub(r"\d+(?:[.,]\d+)?", "#", texte).replace("✘", "").strip()[:200]
+
+
+def echecs_repetes(passages, interruptions, clips, artiste, titre, moteur, nb_images, seuil=2):
+    """31/12 : cause des `seuil` DERNIERS essais du morceau s'ils ont tous échoué pareil, avec le même moteur et les
+    mêmes images ; sinon "". Une réussite, un correctif ou de nouvelles images remettent le compteur à zéro."""
+    from .agence import meme_titre
+    par_code = {c.get("code"): c for c in clips}
+    lot = []
+    for p in passages:
+        x = p.get("params") or {}
+        if x.get("artiste") == artiste and meme_titre(x.get("titre") or "", titre) and not x.get("refaire") and not x.get("identite"):
+            lot.append(p)
+    vus = {str(p.get("id")) for p in lot if p.get("id")}      # un même passage GitHub n'est compté qu'une fois
+    lot += [x for x in interruptions if str(x.get("id")) not in vus and x.get("artiste") == artiste and meme_titre(x.get("titre") or "", titre)]
+    lot = sorted(lot, key=lambda p: datetime.fromisoformat(p["fin"]))[-seuil:]
+    if len(lot) < seuil or any(p.get("moteur") != moteur or p.get("matiere") != nb_images for p in lot):
+        return ""
+    causes = {cause_echec(p, par_code) for p in lot}
+    return causes.pop() if len(causes) == 1 else ""
 
 
 def reserver(env, maintenant, git=None, essais=5):

@@ -269,6 +269,11 @@ def filtrer_qualite(plans: list[dict], minimum: int, log=print, regles: dict | N
     return bons
 
 
+def suffisants(plans: list[dict], duree: float) -> bool:
+    """Assez de matière pour une vidéo de `duree` s, coupes strictes comprises (31/12, Red Flag : 1 seul plan « pluie »)."""
+    return len({p["nom"] for p in plans}) >= max(6, duree / 4) and sum(p.get("duree", 0) for p in plans) >= 2 * duree
+
+
 def chemin_plan(p: dict) -> Path:
     if p.get("chemin"):
         return Path(p["chemin"])
@@ -293,7 +298,8 @@ def moment_voulu(p: dict, voulus: set, d: float, pris: list) -> float | None:
 
 def choisir_plans(plans: list[dict], coupes: list[tuple[float, float, float]], graine: str,
                   paroles: list[dict] | None = None, themes: dict | None = None,
-                  recents: dict | None = None, ouvertures_interdites: dict | None = None) -> list[dict]:
+                  recents: dict | None = None, ouvertures_interdites: dict | None = None,
+                  intro_artiste: bool = False) -> list[dict]:
     """Associe un plan à chaque segment (debut, fin, energie du segment).
     - ouvertures_interdites (23/12, règle 10) : vidéos sources déjà utilisées en OUVERTURE pour ce son → jamais
       au 1er segment (la 1re image sert de miniature) ;
@@ -307,6 +313,15 @@ def choisir_plans(plans: list[dict], coupes: list[tuple[float, float, float]], g
     """
     if not plans:
         raise VisuelsRefuses("aucun plan disponible")
+    if intro_artiste:      # composition E (31/12) : l'artiste ouvre la vidéo (~4 s), puis lifestyle seulement
+        n = next((k for k, x in enumerate(coupes) if x[0] >= 4), len(coupes))
+        try:
+            debut = _placer([p for p in plans if p.get("origine") == "artiste"], coupes[:n], graine, paroles, themes,
+                            recents, ouvertures_interdites, False)
+            return debut + (choisir_plans([p for p in plans if p.get("origine") != "artiste"], coupes[n:], graine,
+                                          paroles, themes, recents) if coupes[n:] else [])
+        except VisuelsRefuses:
+            pass           # pas assez de matière pour cette composition : alternance habituelle
     try:
         return _placer(plans, coupes, graine, paroles, themes, recents, ouvertures_interdites, False)
     except VisuelsRefuses:
@@ -340,8 +355,19 @@ def _placer(plans, coupes, graine, paroles, themes, recents, ouvertures_interdit
                 s += 0.6 * bq.proximite_couleurs(ref, p)
             # DIVERSITÉ (demande du 09/12) : une vidéo différente à chaque extrait tant qu'il en reste,
             # et celles des dernières vidéos passent derrière toutes les autres
-            s -= 4.0 * utilises.get(p["nom"], 0)
-            s -= 3.0 * (recents or {}).get(p["nom"], 0)
+            if p.get("regulier"):
+                # 31/12 : l'artiste a souvent UN long clip, donc un seul nom : on compte ses passages de 8 s, pas le
+                # fichier, et il revient au moins un plan sur trois (toutes les compositions contiennent l'artiste)
+                s -= 4.0 * (utilises.get(p["nom"], 0) // max(1, int(p["duree"] / 8)))
+                if len(choix) >= 2 and not any(x["origine"] == p["origine"] for x in choix[-2:]):
+                    s += 6.0
+            else:
+                s -= 4.0 * utilises.get(p["nom"], 0)
+                s -= 3.0 * (recents or {}).get(p["nom"], 0)
+            if p.get("vedette"):
+                s += 2.5  # série réservée à cette vidéo : ses extraits sont réellement mis en avant
+            if p.get("ambiance_voulue"):
+                s += 1.2  # ambiance demandée, quand la banque a été élargie faute de plans
             if any(f in p["nom"].lower() for f in FAVORIS):
                 s += 1.0  # ambiances préférées du propriétaire (réglage `lifestyle_favoris`)
             if choix and choix[-1]["nom"] == p["nom"] and len(plans) > 1:
@@ -364,7 +390,7 @@ def _placer(plans, coupes, graine, paroles, themes, recents, ouvertures_interdit
         n = utilises.get(p["nom"], 0)
         marge = max(p["duree"] - d, 0)
         # moments différents du même plan : on avance dans la vidéo à chaque réutilisation
-        depart = (marge * ((n * 0.37 + rng.random() * 0.2) % 1.0)) if marge > 0 else 0.0
+        depart = (marge * ((n * 0.37 + rng.random() * (1.0 if p.get("regulier") else 0.2)) % 1.0)) if marge > 0 else 0.0
         # ÉTAPE 5 : on se place sur le MOMENT de la vidéo qui montre ce que disent les paroles (s'il est libre)
         cible = moment_voulu(p, voulus, d, fenetres.get(p["nom"], [])) if voulus else None
         depart = cible if cible is not None else depart

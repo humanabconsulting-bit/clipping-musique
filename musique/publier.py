@@ -204,6 +204,15 @@ def programmer(cfg: dict, clips: dict, decisions: dict, maintenant_utc: datetime
     return total
 
 
+def publication_prouvee(d: dict, statuts: dict) -> bool:
+    """31/12 : un master n'est supprimé que si la vidéo est RÉELLEMENT en ligne (lien TikTok relevé, ou tous ses posts
+    « sent » chez Buffer) et sans échec noté. « publie » seul peut n'être qu'un envoi programmé puis refusé."""
+    posts = [i["post"] for i in (d.get("buffer") or {}).values() if i.get("post")]
+    if d.get("echec_publication") or any(statuts.get(p) == "error" for p in posts):
+        return False
+    return bool(d.get("lien_tiktok")) or (bool(posts) and all(statuts.get(p) == "sent" for p in posts))
+
+
 def nettoyer(cfg: dict, clips: list[dict], decisions: dict, maintenant_utc: datetime) -> None:
     # 1. Dépôt public : retrait dès que Buffer a publié (ou 12 h après le créneau)
     statuts, tous = {}, {}
@@ -248,6 +257,8 @@ def nettoyer(cfg: dict, clips: list[dict], decisions: dict, maintenant_utc: date
             continue
         if datetime.fromisoformat(d["publie_le"].replace("Z", "+00:00")) > limite:
             continue
+        if not publication_prouvee(d, statuts):
+            continue            # 31/12 : échec ou doute → le master est gardé
         r = subprocess.run(["gh", "release", "delete-asset", v["tag"], v["nom"], "-y"], capture_output=True, text=True)
         if r.returncode == 0 or "not found" in (r.stderr or "").lower():
             c["video"] = {"type": "supprime", "nom": v["nom"], "supprime_le": maintenant()}
