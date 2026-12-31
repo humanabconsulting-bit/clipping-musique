@@ -92,6 +92,12 @@ def publiable(c: dict, fiche: dict, decision: dict, typo_diag: str | None = None
     # 31/12 : paroles incertaines → jamais publiées sans la case « paroles relues » cochée par le propriétaire.
     if c.get("paroles_a_verifier") and not decision.get("paroles_ok"):
         pb.append("paroles incertaines : à relire avant publication")
+    # 31/12 (V4, réglage agence.controle_paroles_v4, éteint par défaut) : texte gravé ≠ paroles corrigées depuis.
+    elif c.get("controle_paroles_v4") and not decision.get("paroles_ok"):
+        from .paroles_verifiees import motif
+        raison = motif(c)
+        if raison:
+            pb.append(raison)
     if typo_diag in _TYPO_BLOQUANTS:
         pb.append(f"typographie non conforme ({typo_diag})")
     return pb

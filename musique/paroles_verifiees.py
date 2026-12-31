@@ -36,11 +36,11 @@ def mots_valides(k: str, debut: float, fin: float, base: dict | None = None) -> 
     e = (base if base is not None else lire(FICHIER, {}) or {}).get(k)
     if not e:
         return None
-    dedans = [m for m in e.get("mots", []) if debut - 0.05 <= m["t"] < fin]
+    dedans = [m for m in e.get("mots", []) if debut <= m["t"] < fin]
     if not dedans or any(m.get("statut") != "valide" for m in dedans):
         return None
     zones = e.get("zones_valides") or []
-    if not any(a <= debut + 0.5 and b >= fin - 0.5 for a, b in zones):
+    if not any(a <= debut and b >= fin for a, b in zones):
         return None
     out = []
     for i, m in enumerate(dedans):
@@ -59,7 +59,7 @@ def enregistrer_auto(k: str, debut: float, mots: list[dict], origine: str, base:
               "source": origine, "confiance": w.get("confiance")} for w in mots]
     a, z = (neufs[0]["t"], neufs[-1]["f"]) if neufs else (0, 0)
     garde = [m for m in e["mots"] if m.get("statut") == "valide" or not (a - 0.05 <= m["t"] <= z + 0.05)]
-    neufs = [m for m in neufs if not any(za <= m["t"] <= zb for za, zb in zones)]
+    neufs = [m for m in neufs if not any(za <= m["t"] < zb for za, zb in zones)]
     e["mots"] = sorted(garde + neufs, key=lambda m: m["t"])
     e["maj"] = _maintenant()
     if base is None:
@@ -73,8 +73,8 @@ def corriger(k: str, debut: float, fin: float, mots: list[list], qui: str = "pro
     Les mots du passage sont remplacés et deviennent « valide » ; la zone est notée comme vérifiée."""
     b = base if base is not None else (lire(FICHIER, {}) or {})
     e = b.setdefault(k, {"mots": [], "zones_valides": [], "historique": []})
-    avant = [m["mot"] for m in e["mots"] if debut - 0.05 <= m["t"] < fin]
-    hors = [m for m in e["mots"] if not (debut - 0.05 <= m["t"] < fin)]
+    avant = [m["mot"] for m in e["mots"] if debut <= m["t"] < fin]
+    hors = [m for m in e["mots"] if not (debut <= m["t"] < fin)]
     nouveaux = []
     for i, (t, mot) in enumerate(mots):
         mot = re.sub(r"\s+", " ", str(mot)).strip()[:40]
@@ -97,7 +97,7 @@ def corriger(k: str, debut: float, fin: float, mots: list[list], qui: str = "pro
 def _fusion(zones: list[list[float]]) -> list[list[float]]:
     out: list[list[float]] = []
     for a, z in sorted(zones):
-        if out and a <= out[-1][1] + 0.05:
+        if out and a <= out[-1][1]:
             out[-1][1] = max(out[-1][1], z)
         else:
             out.append([a, z])
@@ -126,3 +126,40 @@ def appliquer_zones(k, debut, fin, mots, base=None):
     for a, b in zip(fusion, fusion[1:]):
         a["fin"] = min(a["fin"], b["debut"])
     return fusion
+
+
+def _lecture_stricte():
+    """Comme `lire`, mais un fichier abîmé lève une erreur au lieu de passer pour vide (il serait sinon écrasé)."""
+    import json
+    if not FICHIER.exists():
+        return {}
+    base = json.loads(FICHIER.read_text(encoding="utf-8"))
+    if not isinstance(base, dict):
+        raise ValueError("Bibliothèque invalide, écriture annulée")
+    return base
+
+
+def motif(c):
+    """Un texte corrigé après gravure ne corrige jamais le fichier vidéo déjà produit."""
+    if c.get("paroles_a_verifier") or c.get("revision_paroles_requise"):
+        return "paroles à vérifier, confirmer le passage et demander une nouvelle version"
+    if not c.get("paroles_cle") or not c.get("paroles_mots"):
+        return "texte ou version audio manquante"
+    try:
+        e=_lecture_stricte().get(c["paroles_cle"],{})
+        d,z=c["debut"],c["fin"]
+        if not z>d:
+            return "passage invalide"
+        zones=e.get("zones_valides") or []
+        def couvre(t):
+            return d<=t<z and any(a<=t<b for a,b in zones)
+        attendu=[(round(w["t"]*1000),w["mot"]) for w in e.get("mots",[])
+                 if w.get("statut")=="valide" and couvre(w["t"])]
+        rendu=[(round((d+t)*1000),mot) for t,mot in c["paroles_mots"] if couvre(round(d+t,3))]
+        if attendu!=rendu:
+            return "correction postérieure ou différente du rendu, nouvelle version requise"
+        if c.get("paroles_source")=="paroles_verifiees" and not mots_valides(c["paroles_cle"],d,z,{c["paroles_cle"]:e}):
+            return "preuve du passage validé indisponible"
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError):
+        return "vérification de la bibliothèque impossible"
+    return None

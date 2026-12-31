@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import exploitation, agence, buffer, cloud, controles, suivi
+from . import exploitation, agence, archivage, buffer, cloud, controles, suivi
 from .commun import CLIPS, DATA, DECISIONS, artiste, ecrire, lire, maintenant, reglages
 
 ALERTE_MARQUE = ("⚠ {code} : {artiste} est en « contenu de marque » : l'API Buffer ne permet pas (à notre "
@@ -261,8 +261,8 @@ def nettoyer(cfg: dict, clips: list[dict], decisions: dict, maintenant_utc: date
             continue
         if datetime.fromisoformat(d["publie_le"].replace("Z", "+00:00")) > limite:
             continue
-        if not publication_prouvee(d, statuts):
-            continue            # 31/12 : échec ou doute → le master est gardé
+        if c.get("code") in archivage.protegees(cfg) or not publication_prouvee(d, statuts):
+            continue            # 31/12 : référence protégée, échec ou doute → le master est gardé
         r = subprocess.run(["gh", "release", "delete-asset", v["tag"], v["nom"], "-y"], capture_output=True, text=True)
         if r.returncode == 0 or "not found" in (r.stderr or "").lower():
             c["video"] = {"type": "supprime", "nom": v["nom"], "supprime_le": maintenant()}

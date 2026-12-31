@@ -103,6 +103,18 @@ async function texte(page) {
   });
 }
 
+/** Page « Mes gains » : texte coupé DANS le navigateur avant « Coordonnées de paiement » (jamais transmis au programme),
+ *  et liens TikTok du détail par vidéo, dans l'ordre. */
+async function texteGains(page) {
+  await texte(page);                      // même garde que partout : bloc privé de la bibliothèque → arrêt
+  return page.evaluate(() => {
+    const t = ((document.querySelector('main') || document.body).innerText || '').split(/coordonn[ée]es de paiement|compte bancaire/i)[0];
+    const liens = [...document.querySelectorAll('a[href*="tiktok.com/"]')].map((a) => a.href.split(/[?#]/)[0])
+      .filter((h) => /\/video\/\d+$/.test(h));
+    return { texte: t, liens };
+  });
+}
+
 /** Cartes de campagnes : pour chaque lien de campagne, le plus grand bloc qui ne contient que CETTE campagne. */
 async function cartesCampagnes(page) {
   return page.$$eval('a[href*="/clipper/offres/"], a[href*="/clipper/campaigns/"]', (liens) => {
@@ -135,4 +147,4 @@ async function boutons(page) {
     .map((b) => (b.innerText || '').trim()).filter(Boolean));
 }
 
-module.exports = { RE_VOIR_PLUS, developperBrief, ONGLETS_AUTORISES, masquerFenetreBibliotheque, cliquerOnglet, texte, cartesCampagnes, liensExternes, boutons };
+module.exports = { RE_VOIR_PLUS, developperBrief, ONGLETS_AUTORISES, masquerFenetreBibliotheque, cliquerOnglet, texte, texteGains, cartesCampagnes, liensExternes, boutons };

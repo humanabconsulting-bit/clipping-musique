@@ -975,7 +975,12 @@ def etape_sauvegarde() -> None:
         if not c.get("code") or any(x.get("code") == c["code"] and x["id"] != c["id"] for x in clips):
             numero += 1
             c["code"] = f"{PREFIXE_CODE}{numero:04d}"
-        c["statut"] = statut
+        if (cfg.get("agence") or {}).get("controle_paroles_v4") is True and c.get("texte") in ("tout", "paroles"):
+            from . import paroles_verifiees as pv
+            c["controle_paroles_v4"] = True         # la vidéo sera recomparée à la bibliothèque juste avant l'envoi
+            if pv.motif(c):
+                c["paroles_a_verifier"] = c["revision_paroles_requise"] = True
+        c["statut"] = "en_attente" if c.get("revision_paroles_requise") else statut
         c["traite_le"] = maintenant()
         for k in ("chemin", "source_fichier"):
             c.pop(k, None)
@@ -1008,7 +1013,12 @@ def _garder_paroles(etat: dict, log) -> None:
     lots = [c.pop("paroles_auto") for c in etat["prets"] if c.get("paroles_auto")]
     if not lots:
         return
-    base = lire(pv.FICHIER, {}) or {}
+    try:
+        base = pv._lecture_stricte()
+    except (OSError, ValueError):
+        # fichier abîmé : surtout ne pas le remplacer (les corrections du propriétaire seraient perdues)
+        log("Bibliothèque de paroles illisible : gardée telle quelle, relevés de ce passage non ajoutés", "alerte")
+        return
     for x in lots:
         pv.enregistrer_auto(x["cle"], x["debut"], x["mots"], x["origine"], base)
     ecrire(pv.FICHIER, base)

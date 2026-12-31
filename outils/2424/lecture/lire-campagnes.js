@@ -11,6 +11,7 @@ const N = require('../navigation');
 const { analyserListe, analyserDetail, fusionnerListeDetail } = require('../analyse');
 const { fusionnerCampagnes, vide } = require('../donnees');
 const { executer } = require('../lancer');
+const { releverGains } = require('./lire-gains');
 
 async function lireCampagnes({ journal, env, chromium, detail = null, reference = new Date() }) {
   if (detail !== null && !/^[a-z0-9]{12,40}$/i.test(String(detail))) {
@@ -63,6 +64,10 @@ async function principal({ argv, env, sortie, chromium, sortir } = {}) {
     const bilan = fusionnerCampagnes(fichier, lues);
     C.ecrireJSON(C.FICHIERS.campagnes(), fichier);
     journal('campagnes_enregistrees', bilan);
+    // 31/12 : la même tâche planifiée relève aussi « Mes gains » ; un échec ici ne touche jamais la lecture des campagnes.
+    if (opts.planifie) {
+      try { await releverGains({ journal, env, chromium }); } catch (e) { journal('gains_non_lus', { code: e.code || 'INATTENDUE', message: e.message }); }
+    }
     return { ...lu, bilan };
   }, { argv, env, sortie, sortir });
 }

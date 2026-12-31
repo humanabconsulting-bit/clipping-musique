@@ -10,7 +10,25 @@ const os = require('os');
 const PAGES = path.join(__dirname, 'pages');
 const FAUSSE_SESSION = 'eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2R0NNIn0.FAUSSE-SESSION-DE-TEST-0123456789abcdef.zzz';
 
-function demarrer({ session = true, liste = 'liste.html', offre = 'offre.html', rejointe = 'campagne-rejointe.html' } = {}) {
+/** Pages d'une campagne comme sur le vrai site (relevé du 31/12/2026) : une adresse par onglet. */
+function pageReelle(onglet, r) {
+  const base = '/clipper/campaigns/fauxrejointe00001';
+  const d = (...l) => l.map((x) => `<div>${x}</div>`).join('');
+  const corps = {
+    '': d('Fin de campagne prévue', 'Peut être plus tôt si le budget est atteint', r.fin || '09 janv. 2099', 'Budget de la campagne',
+      '940,00 €', `Utilisé à 29 % · reste ${r.reste ?? '672,03'} €`, '1,10 €', 'pour 1 000 vues valides'),
+    '/videos': r.videos.length ? d(`${r.videos.length} vidéos soumises`) + r.videos.map((v) => `<p><a href="${v}">Voir</a></p>`).join('')
+      : d("Aucune vidéo pour l'instant"),
+    '/submit': r.fermee ? d('Soumissions fermées') : `<div>Lien de la vidéo</div><input id="l" placeholder="https://www.tiktok.com/@pseudo/video/…">
+      <button ${r.desactive ? 'disabled' : ''} onclick="fetch('/api/soumettre?lien='+encodeURIComponent(l.value),{method:'POST'}).catch(()=>{})">Soumettre la vidéo</button>`,
+    '/earnings': r.gains || '',
+  }[onglet];
+  return `<!doctype html><html lang="fr"><meta charset="utf-8"><main><h1>${r.titre || 'ARTISTE - SON'}</h1><div>${r.etat || 'En cours'}</div>
+    ${[['Aperçu', ''], ['Soumettre', '/submit'], ['Mes vidéos', '/videos'], ['Mes gains', '/earnings']].map(([t, u]) => `<div><a href="${base}${u}">${t}</a></div>`).join('')}
+    ${corps}</main></html>`;
+}
+
+function demarrer({ session = true, liste = 'liste.html', offre = 'offre.html', rejointe = 'campagne-rejointe.html', reel = null } = {}) {
   const requetes = [];
   const serveur = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://x');
@@ -20,6 +38,11 @@ function demarrer({ session = true, liste = 'liste.html', offre = 'offre.html', 
       res.writeHead(code, { 'content-type': 'text/html; charset=utf-8' });
       res.end(fs.readFileSync(path.join(PAGES, fichier)));
     };
+    if (reel && req.method === 'POST' && url.pathname === '/api/soumettre') {
+      if (reel.reponse !== 'perdue') reel.videos.push(url.searchParams.get('lien'));
+      if (reel.reponse) return req.socket.destroy();         // réseau coupé après le clic
+      res.writeHead(200); return res.end('{}');
+    }
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(200); return res.end('{}'); }
     if (url.pathname.startsWith('/_next/static/')) {
       res.writeHead(200, { 'content-type': url.pathname.endsWith('.css') ? 'text/css' : 'text/javascript' });
@@ -31,6 +54,12 @@ function demarrer({ session = true, liste = 'liste.html', offre = 'offre.html', 
     }
     if (url.pathname === '/login') return envoyer('login.html');
     if (!connecte) { res.writeHead(307, { location: '/login?callbackUrl=x' }); return res.end(); }
+    const page = reel && url.pathname.match(/^\/clipper\/campaigns\/fauxrejointe00001(\/submit|\/videos|\/earnings)?$/);
+    if (page) {
+      if (reel.avantPage) reel.avantPage(page[1] || '', reel);
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      return res.end(pageReelle(page[1] || '', reel));
+    }
     if (url.pathname === '/clipper/campaigns') return envoyer(liste);
     if (url.pathname === '/clipper/offres/fauxoffre00000001') return envoyer(offre);
     if (url.pathname === '/clipper/offres/fauxoffre00000002') return envoyer('offre.html');

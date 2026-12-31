@@ -134,6 +134,12 @@ def preparer(clips: list[dict], decisions: dict, campagnes: dict, publications: 
     courante = fichier_soum.get("demande") or {}
     items = eligibles(clips, decisions, campagnes, publications, jour)
     deja_decidee = courante.get("id") == jour and courante.get("statut") not in (None, "EN_ATTENTE")
+    if deja_decidee and courante.get("statut") in {"SOUMISE","SOUMISE_PARTIEL","REFUSEE","REPORTEE"}:
+        anciens = courante.get("items") or []
+        nouveaux = [x for x in items if not any(t["code"]==x["code"] or _id(t["lien"])==_id(x["lien"]) for t in anciens)]
+        if nouveaux:
+            fichier_soum["demande"] = dict(courante, items=anciens+nouveaux, statut="EN_ATTENTE")
+            return {"fichier": fichier_soum, "notification":"", "nb":len(nouveaux), "raison":"deja_en_attente"}
     if deja_decidee:
         return {"fichier": fichier_soum, "notification": "", "nb": 0, "raison": "deja_decidee"}
     if not items:
@@ -225,8 +231,32 @@ def _commandes_soumission(commandes: list[dict], items: list[dict], vues: set[st
     return res
 
 
+def candidats_auto(d, lot, commandes, mode, maintenant):
+    """Le réglage ne couvre que les nouvelles publications, jamais un choix individuel antérieur."""
+    if not isinstance(mode, dict) or mode.get("auto") is not True or mode.get("source") != "studio" or mode.get("par") != "proprietaire":
+        return {}
+    rev = mode.get("revision")
+    debut, fin = _parse_instant(mode.get("le")), _parse_instant(maintenant)
+    if not isinstance(rev, str) or not rev or not debut or not fin or debut >= fin:
+        return {}
+    ids = {x["code"]: x["id"] for x in d["clips"]}
+    out = {}
+    for it in lot:
+        code = it["code"]
+        if any(c.get("action") in ACTIONS_STUDIO and (not isinstance(c.get("codes"), list) or code in c["codes"]) for c in commandes):
+            continue
+        dec = d["decisions"].get(ids.get(code), {})
+        pub = _parse_instant(dec.get("publie_le"))
+        verif = _parse_instant(dec.get("lien_verifie_le"))
+        if dec.get("chaine") not in {"@clipgamebybon4","@clipsgamebybon1"} or dec.get("echec_publication"):
+            continue
+        if pub and verif and debut < pub <= verif <= fin and dec.get("soumission_2424") == "A_SOUMETTRE" and not dec.get("opposition") and not dec.get("doublon"):
+            out[code] = rev
+    return out
+
+
 def appliquer(fichier_soum: dict, commandes: list[dict], campagnes: dict, jour: str, maintenant: str,
-              soumettre_un=None, valables: set[str] | None = None) -> dict:
+              soumettre_un=None, valables: set[str] | None = None, automatiques=None) -> dict:
     """Applique les décisions du propriétaire pour la demande du jour, vidéo par vidéo.
 
     - refus / report : aucune soumission, statut noté quand plus rien n'est autorisé ni en attente.
@@ -249,6 +279,9 @@ def appliquer(fichier_soum: dict, commandes: list[dict], campagnes: dict, jour: 
     restants = [x for x in demande["items"] if x["lien"] not in deja_faits]
     vues = set(fichier_soum.get("commandes_vues") or [])
     decisions = _commandes_soumission(commandes, restants, vues, _parse_instant(maintenant))
+    for code, revision in (automatiques or {}).items():
+        if valables and code in valables and not any(x.get("code")==code and x.get("incertain") for x in resultats):
+            decisions.setdefault(code, {"action":"soumettre_2424", "id":f"auto-{revision}-{code}", "revision_auto":revision})
     if not decisions:
         return rien
     campagnes = dict(campagnes)
@@ -279,13 +312,15 @@ def appliquer(fichier_soum: dict, commandes: list[dict], campagnes: dict, jour: 
             continue
         # Autorisation écrite exigée par outils/2424/actions/soumettre-video.js.
         fiche = dict(campagnes.get(cid, {}))
-        fiche["autorisation_soumission"] = {"par": cmd.get("par") or "proprietaire", "le": jour,
+        auto = (automatiques or {}).get(code) if cmd.get("revision_auto") else None
+        if not auto:
+            fiche["autorisation_soumission"] = {"par": cmd.get("par") or "proprietaire", "le": jour,
                                             "note": f"autorisation depuis l'application le {maintenant} (demande {jour})"}
         campagnes[cid] = fiche
         incertain = False
         if soumettre_un is not None:
             try:
-                r = soumettre_un(cid, lien) or {}
+                r = (soumettre_un(cid, lien, auto) if auto else soumettre_un(cid, lien)) or {}
                 ok = r.get("ok") is True and not r.get("erreur")
                 erreur, incertain = r.get("erreur"), bool(r.get("incertain"))
                 if r.get("simulation"):
@@ -294,7 +329,7 @@ def appliquer(fichier_soum: dict, commandes: list[dict], campagnes: dict, jour: 
                 ok, erreur, incertain = False, type(e).__name__, True
         else:
             ok, erreur = False, "aucun_rappel"      # pas de réseau fourni → rien n'est soumis
-        res = {"code": code, "campagne": cid, "lien": lien, "ok": ok, "erreur": erreur}
+        res = {"mode":"auto" if auto else "manuel", "le":maintenant, "code": code, "campagne": cid, "lien": lien, "ok": ok, "erreur": erreur}
         if incertain:
             res["incertain"] = True
         resultats.append(res)
@@ -357,9 +392,9 @@ def _soumettre_reel(dry_run: bool):
     Succès = le registre `publications_2424.json` contient la vidéo au statut SOUMISE (écrit par l'action
     seulement après l'avoir vue dans « Mes vidéos »), jamais une simple phrase dans la sortie."""
     if dry_run:
-        return lambda cid, lien: {"simulation": True}
+        return lambda cid, lien, revision=None: {"simulation": True}
     import subprocess
-    def un(cid, lien):
+    def un(cid, lien, revision=None):
         import os
         from .commun import DATA, ecrire, lire, maintenant
 
@@ -370,19 +405,19 @@ def _soumettre_reel(dry_run: bool):
         try:
             camps = lire(DATA / "campagnes.json", {"campagnes": {}})
             fiche = camps["campagnes"][cid]
-            if not fiche.get("autorisation_soumission"):     # trace écrite de la validation faite dans Studio
+            if not revision and not fiche.get("autorisation_soumission"):     # trace écrite de la validation faite dans Studio
                 fiche["autorisation_soumission"] = {"par": "proprietaire", "le": jour_fr(),
                                                     "note": f"validée dans Studio, envoyée le {maintenant()}"}
                 ecrire(DATA / "campagnes.json", camps)
             p = subprocess.run(
                 ["node", "outils/2424/actions/soumettre-video.js", cid, lien, "--confirmer", lien],
-                capture_output=True, text=True, timeout=240, env={**os.environ, "DRY_RUN": "false"})
+                capture_output=True, text=True, timeout=240, env={**os.environ, "DRY_RUN": "false", "STUDIO_AUTO_REV":revision or ""})
             if p.returncode == 0 and registre({"SOUMISE"}):
                 return {"ok": True}
             sortie = (p.stdout or "") + (p.stderr or "")
             # l'action note le lien au registre AVANT de cliquer : présent sans succès = envoi peut-être fait
             return {"ok": False, "erreur": (sortie.strip().splitlines() or ["échec"])[-1][:200],
-                    "incertain": registre({"SOUMISE", "A_VERIFIER"})}
+                    "incertain": registre({"SOUMISE", "A_VERIFIER"}) or "RESERVATION_" in sortie}
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "erreur": type(e).__name__, "incertain": True}
     return un
@@ -430,8 +465,12 @@ def main(argv=None):
     # L'envoi réel n'existe que dans l'environnement qui détient la session 2424 : l'action y contrôle le site en direct.
     if not dry and os.environ.get("SESSION_2424_RESEAU") != "1":
         raise SystemExit("ENVIRONNEMENT_2424_REQUIS")
-    r = appliquer(d["soumissions"], [x for x in agence.charger_commandes() if x.get("source") == "studio"], d["campagnes"]["campagnes"], jour, now,
-                  soumettre_un=_soumettre_reel(dry), valables=valables)
+    from .commun import lire
+    commandes = [x for x in agence.charger_commandes() if x.get("source") == "studio"]
+    mode = lire(d["DATA"] / "mode_soumission.json", {})
+    auto = candidats_auto(d, lot, commandes, mode, now)
+    r = appliquer(d["soumissions"], commandes, d["campagnes"]["campagnes"], jour, now,
+                  soumettre_un=_soumettre_reel(dry), valables=valables, automatiques=auto)
     print(("SIMULATION (DRY_RUN) — aucune soumission réelle" if dry else "RÉEL") +
           f" | soumissions tentées={len(r['soumissions'])} ok={sum(1 for x in r['soumissions'] if x['ok'])}")
     if not dry and r["soumissions"]:

@@ -27,14 +27,17 @@ from pathlib import Path
 
 FICHIERS = ("data/journal_2424.json", "data/assets_artifact.json", "data/decisions.json", "data/campagnes.json",
             "data/agence.json", "data/publications_2424.json", "data/bibliotheque_2424.json",
-            "data/soumissions_2424.json")
+            "data/soumissions_2424.json", "data/revenus_2424.json")
+# 31/12 : réservations d'envoi 2424 (un petit fichier par vidéo) et réglage ON/OFF de Studio
+DOSSIER_TENTATIVES = "data/tentatives_2424/"
+STUDIO_SEUL = ("data/mode_soumission.json",)    # écrit seulement par Studio sur main : une branche ne l'écrase JAMAIS
 # Décision du propriétaire (salle de projection) : ces champs vont ensemble et suivent `maj_page` (29/12)
 GROUPE_PAGE = ("statut", "raison_tags", "raison_texte", "maj_page")
 SUIVI = "data/consolidation.json"    # branches déjà consolidées (commit) + journal compact
 FIGES = ("publie", "manuel", "remplace")        # une vidéo publiée / postée à la main / remplacée ne change plus
 CHAMPS_SITE = ("titre", "artiste_ou_streamer", "type", "remuneration", "budget_total", "budget_restant",
                "pourcentage_utilise", "date_fin", "brief", "brief_complet", "mise_en_ligne", "seuil_par_video",
-               "plafond_par_video", "plateformes", "ressources", "statut_site", "derniere_verification")
+               "plafond_par_video", "plateformes", "ressources", "statut_site", "gains", "gains_lus_le", "derniere_verification")
 RANG = {"DECOUVERTE": 0, "A_EXAMINER": 1, "PARTICIPER": 2, "EN_ATTENTE": 2, "REJOINTE": 3, "TERMINEE": 4,
         "IGNOREE": 4}
 TITRE_SUSPECT = re.compile(r"^(en attente|en cours|termin|rejoint|refus|valid)", re.I)
@@ -264,6 +267,38 @@ def soumissions(base: dict, autres: list[dict]) -> dict:
     return res
 
 
+def revenus(base: dict | None, autres: list[dict]) -> dict | None:
+    """Gains lus sur 2424media (31/12) : par campagne, la lecture la plus récente ; relevés = union sans doublon."""
+    res = json.loads(json.dumps(base or {}))
+    for a in autres:
+        for cid, x in ((a or {}).get("campagnes") or {}).items():
+            m = res.setdefault("campagnes", {}).get(cid) or {}
+            if str(x.get("lu_le") or "") > str(m.get("lu_le") or ""):
+                res["campagnes"][cid] = x
+        vus = {_cle(r) for r in res.get("releves") or []}
+        res["releves"] = sorted((res.get("releves") or []) + [r for r in (a or {}).get("releves") or [] if _cle(r) not in vus],
+                                key=lambda r: str(r.get("le")))
+        if str((a or {}).get("maj") or "") > str(res.get("maj") or ""):
+            res.update(maj=a["maj"], erreurs=a.get("erreurs") or [], version=a.get("version", 1))
+    return res or None
+
+
+def tentatives(dossier: Path, branches: dict, conflits: list) -> dict:
+    """Réservations présentes sur une branche mais pas sur main → à créer. Une réservation de main n'est jamais modifiée,
+    sauf « ANNULEE » → plus récente."""
+    res = {}
+    for b, changes in branches.items():
+        for f in changes:
+            if not f.startswith(DOSSIER_TENTATIVES):
+                continue
+            v, m = lire(dossier, b, f), res.get(f) or lire(dossier, "origin/main", f)
+            if v and (m is None or (m.get("statut") == "ANNULEE" and str(v.get("le")) > str(m.get("le")))):
+                res[f] = v
+            elif v and m != v:
+                conflits.append(f"{f} : réservation de main conservée")
+    return res
+
+
 def consolider(dossier: Path, ecrire: bool = False, fetch: bool = True) -> dict:
     if fetch:
         git(dossier, "fetch", "-q", "--prune", "origin")
@@ -279,7 +314,9 @@ def consolider(dossier: Path, ecrire: bool = False, fetch: bool = True) -> dict:
         mb = git(dossier, "merge-base", "origin/main", b).strip()
         changes = git(dossier, "diff", "--name-only", mb, b).split()
         rapport["branches"][b] = changes
-        rapport["autres_fichiers"] += [f"{b}: {f}" for f in changes if f not in FICHIERS]
+        rapport["autres_fichiers"] += [f"{b}: {f}" for f in changes
+                                       if f not in FICHIERS and f not in STUDIO_SEUL and not f.startswith(DOSSIER_TENTATIVES)]
+        rapport["conflits"] += [f"{f} modifié sur une branche : réglage de Studio (main) conservé" for f in changes if f in STUDIO_SEUL]
     base = {f: lire(dossier, "origin/main", f) for f in FICHIERS}
     br = {f: [lire(dossier, b, f) for b in branches if f in rapport["branches"][b]] for f in FICHIERS}
     res = {
@@ -292,7 +329,9 @@ def consolider(dossier: Path, ecrire: bool = False, fetch: bool = True) -> dict:
         "data/publications_2424.json": publications(base["data/publications_2424.json"], br["data/publications_2424.json"]),
         "data/bibliotheque_2424.json": bibliotheque(base["data/bibliotheque_2424.json"], br["data/bibliotheque_2424.json"]),
         "data/soumissions_2424.json": soumissions(base["data/soumissions_2424.json"], br["data/soumissions_2424.json"]),
+        "data/revenus_2424.json": revenus(base["data/revenus_2424.json"], br["data/revenus_2424.json"]),
     }
+    reservations = tentatives(dossier, rapport["branches"], rapport["conflits"])
     rapport["repris"] = sorted(set(rapport["repris"]))
     rapport["conflits"] = sorted(set(rapport["conflits"]))
     rapport["avant_apres"] = {
@@ -317,6 +356,9 @@ def consolider(dossier: Path, ecrire: bool = False, fetch: bool = True) -> dict:
             if v is None or (base.get(f) is None and not br.get(f)):
                 continue   # fichier absent de main et des branches : rien à créer
             (dossier / f).write_text(json.dumps(v, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        for f, v in reservations.items():
+            (dossier / f).parent.mkdir(parents=True, exist_ok=True)
+            (dossier / f).write_text(json.dumps(v, ensure_ascii=False) + "\n", encoding="utf-8")
         if branches:
             from datetime import datetime, timezone
             suivi["branches_traitees"].update({b: shas[b] for b in branches})

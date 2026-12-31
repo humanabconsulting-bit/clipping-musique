@@ -1262,6 +1262,8 @@ def approuver_par_exception(clips: list[dict], decisions: dict, cfg: dict, maint
             continue
         if maintenant_utc - datetime.fromisoformat(d["notifie_le"]) < delai:
             continue
+        if c.get("revision_paroles_requise"):
+            continue                    # paroles à relire : jamais approuvée sans la décision du propriétaire
         av = avertissements(c, cfg, d)
         if av:
             d["bloque"] = av

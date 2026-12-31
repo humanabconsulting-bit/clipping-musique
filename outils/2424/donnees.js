@@ -84,6 +84,9 @@ function fusionnerCampagnes(fichier, lues, maintenant = new Date().toISOString()
       bilan.mises_a_jour.push(lue.id);
     }
     const c = f.campagnes[lue.id];
+    if (Number.isFinite(lue.gains) && lue.gains>=0) {
+      c.gains=lue.gains; c.gains_lus_le=maintenant;
+    }
     // Une invitation déjà observée ne disparaît pas lors de la relecture de la liste.
     if (lue.bibliotheque_proposee === true) c.bibliotheque_proposee = true;
     // Constat d'un fait du site (pas une action) : campagne déjà rejointe ou terminée.

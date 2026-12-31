@@ -226,6 +226,70 @@ function analyserDetail(texte, { id, titreH1, liensRessources = [], boutons = []
   };
 }
 
+/** 31/12 : le site affiche les likes et leur taux collés (« 17 » + « 7.8% » → « 177.8% »). On ne garde les likes que si
+ *  une seule coupe redonne le taux affiché ; sinon null (jamais un nombre inventé). */
+function likesColles(t, vues) {
+  const m = String(t).trim().match(/^([\d.,\s]+)%$/);
+  if (!m) return nombreFr(t);
+  const possibles = new Set();
+  for (let i = 1; i < m[1].length; i++) {
+    const gauche = m[1].slice(0, i);
+    const taux = m[1].slice(i).replace(',', '.');
+    if (!/^\d+$/.test(gauche) || !/^\d{1,3}(\.\d+)?$/.test(taux) || /^0\d/.test(taux)) continue;
+    if (vues > 0 && Math.abs((+gauche * 100) / vues - +taux) <= 0.0501) possibles.add(+gauche);
+  }
+  return possibles.size === 1 ? [...possibles][0] : null;
+}
+
+const centimes = (t) => { const n = nombreFr(t); return n === null ? null : Math.round(n * 100); };
+
+/**
+ * Onglet « Mes gains » (…/earnings), format relevé le 31/12/2026 → montants en centimes, tels qu'affichés.
+ *  - campagne en cours : total « en attente », détail par vidéo (`liens` dans l'ordre de la page) et par compte ;
+ *  - campagne terminée : total, « Déjà reçu », « À venir » (2424 n'y donne pas le détail par compte).
+ * Les sommes doivent redonner le total affiché ; sinon PageChangee : rien n'est enregistré ni réparti au prorata.
+ */
+function analyserGains(texte, liens = []) {
+  const L = lignes(texte);
+  const apres = (re) => { const i = L.findIndex((l) => re.test(l)); return i < 0 ? null : centimes(L[i + 1]); };
+  const final = apres(/^total gagné sur cette campagne$/i);
+  if (final !== null) {
+    const m = L.join('\n').match(/Déjà reçu\s*:\s*([\d\s.,]+)€\s*·\s*À venir\s*:\s*([\d\s.,]+)€/i);
+    if (!m) throw new PageChangee('« Déjà reçu / À venir » absent');
+    const [recu, aVenir] = [centimes(m[1]), centimes(m[2])];
+    if (recu + aVenir !== final) throw new PageChangee('« Déjà reçu » + « À venir » différent du total');
+    return { etat: 'terminee', total: final, en_attente: 0, a_venir: aVenir, recu, comptes: null, videos: null };
+  }
+  const total = apres(/^gains acquis\b.*en attente de paiement$/i);
+  if (total === null) throw new PageChangee('total des gains absent');
+  const iVid = L.findIndex((l) => /^détail par vidéo$/i.test(l));
+  const iCpt = L.findIndex((l) => /^par compte tiktok$/i.test(l));
+  const videos = {};
+  if (iVid >= 0) {
+    const zone = L.slice(iVid + 1, iCpt > iVid ? iCpt : undefined);
+    const lus = zone.flatMap((l, i) => (/^\+\s*[\d\s.,]+€$/.test(l)
+      ? [{ centimes: centimes(l), vues: nombreFr((zone[i + 1] || '').match(/^([\d\s.,]+k?)\s*vues? payées?/i)?.[1]) }] : []));
+    if (lus.length !== liens.length) throw new PageChangee(`${lus.length} gain(s) pour ${liens.length} vidéo(s)`);
+    lus.forEach((x, i) => {
+      const m = String(liens[i]).match(/tiktok\.com\/(@[\w.-]+)\/video\/(\d+)/);
+      if (!m || videos[m[2]]) throw new PageChangee('lien TikTok illisible ou en double dans « Mes gains »');
+      videos[m[2]] = { compte: m[1].toLowerCase(), ...x };
+    });
+  }
+  const comptes = {};
+  if (iCpt >= 0) {
+    for (let i = iCpt + 1; i < L.length; i++) {
+      if (/^@[\w.-]+$/.test(L[i]) && /€$/.test(L[i + 1] || '')) comptes[L[i].toLowerCase()] = centimes(L[i + 1]);
+    }
+  } else for (const v of Object.values(videos)) comptes[v.compte] = (comptes[v.compte] || 0) + v.centimes;
+  const somme = (o, f = (x) => x) => Object.values(o).reduce((a, x) => a + f(x), 0);
+  if (somme(comptes) !== total) throw new PageChangee('total différent de la somme par compte');
+  if (iVid >= 0 && Math.abs(somme(videos, (x) => x.centimes) - total) > Object.keys(videos).length) {
+    throw new PageChangee('total trop différent de la somme par vidéo');
+  }
+  return { etat: 'en_cours', total, en_attente: total, a_venir: 0, recu: 0, comptes, videos };
+}
+
 /**
  * Onglet « Mes vidéos » d'une campagne rejointe → publications soumises.
  * Format relevé : une ligne « vues ⇥ likes ⇥ comm. ⇥ partages ⇥ durée ⇥ statut ⇥ soumis le », précédée de la légende.
@@ -236,7 +300,7 @@ function analyserPublications(texte, liens = [], reference = new Date()) {
   const annonce = String(texte).match(/(\d+)\s+vidéos?\s+soumises?/i);
   if (!annonce && !/Aucune pour l'instant|Aucune vidéo/i.test(texte)) throw new PageChangee('nombre de vidéos soumises absent');
   // 4 nombres (vues, likes, comm., partages) puis durée, statut, date — n'importe où dans la ligne.
-  const RE = /(?:^|\t)\s*([\d.,]+\s?[kM]?)\t([\d.,]+\s?[kM]?)\t([\d.,]+\s?[kM]?)\t([\d.,]+\s?[kM]?)\t([^\t]*)\t([^\t]+)\t([^\t]+)/;
+  const RE = /(?:^|\t)\s*([\d.,]+\s?[kM]?)\t([\d.,]+\s?[kM]?%?)\t([\d.,]+\s?[kM]?)\t([\d.,]+\s?[kM]?)\t([^\t]*)\t([^\t]+)\t([^\t]+)/;
   const pubs = [];
   for (let i = 0; i < L.length; i++) {
     const m = L[i].match(RE);
@@ -250,7 +314,7 @@ function analyserPublications(texte, liens = [], reference = new Date()) {
     pubs.push({
       lien: liens[pubs.length] || null,
       legende: legende.slice(0, 300),
-      vues: nombreFr(m[1]), likes: nombreFr(m[2]), commentaires: nombreFr(m[3]), partages: nombreFr(m[4]),
+      vues: nombreFr(m[1]), likes: likesColles(m[2], nombreFr(m[1])), commentaires: nombreFr(m[3]), partages: nombreFr(m[4]),
       duree: m[5].trim() || null, statut_site: m[6].trim(), soumise_le: dateFr(m[7], reference),
     });
   }
@@ -309,4 +373,4 @@ function fusionnerListeDetail(carte, detail, reference = new Date()) {
 }
 
 module.exports = { fusionnerListeDetail, corrigerDateFin, statutCarte, lignes, nombreFr, dateFr, idDepuisLien, remuneration, analyserCarte, analyserListe, analyserDetail,
-  analyserPublications };
+  analyserPublications, analyserGains, likesColles };

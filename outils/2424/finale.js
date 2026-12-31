@@ -1,0 +1,117 @@
+// Derniers contrôles juste avant un envoi à 2424media (31/12) : réglage Studio, page réelle, réservation unique.
+'use strict';
+
+const cp = require('node:child_process');
+const { ActionBloquee } = require('./commun');
+const { analyserDetail, corrigerDateFin, lignes } = require('./analyse');
+
+const COMPTES_MUSIQUE = ['@clipgamebybon4', '@clipsgamebybon1'];
+const DEPOT = 'repos/humanabconsulting-bit/clipping-musique-donnees';
+const BRANCHE_SECOURS = 'claude/reservations-2424';   // si la session n'a pas le droit d'écrire sur main
+
+function stop(motif = 'Contrôle final 2424 incomplet ou autorisation modifiée') { throw new ActionBloquee(motif); }
+
+/** Réglage « soumission automatique » de Studio : seulement les publications faites APRÈS l'activation. */
+function modeValide(m, rev, d, now) {
+  const [active, publiee, verifiee] = [m?.le, d?.publie_le, d?.lien_verifie_le].map((x) => Date.parse(x));
+  if (!rev || m?.auto !== true || m.source !== 'studio' || m.par !== 'proprietaire' || m.revision !== rev
+    || !COMPTES_MUSIQUE.includes(d.chaine) || d.echec_publication
+    || !(active < publiee && publiee <= verifiee && verifiee <= +now)) stop();
+}
+
+const chemin = (url) => new URL(url).pathname.replace(/\/$/, '');
+
+/** Page « Aperçu » : seule page qui montre le budget et la date de fin. */
+function verifierApercu(texte, id, titre, url, jour, reference = new Date()) {
+  if (chemin(url) !== `/clipper/campaigns/${id}`) stop('page de la campagne inattendue');
+  if (/soumissions?\s+(suspendues?|ferm[ée]es?)|participation refus[ée]e|en attente de d[ée]cision/i.test(texte)) {
+    stop('campagne suspendue ou fermée sur 2424media');
+  }
+  // Même correction que la lecture habituelle : le site affiche parfois une année passée pour une campagne ouverte.
+  const c = corrigerDateFin(analyserDetail(texte, { id, titreH1: titre, reference }), reference);
+  if (c.statut_site !== 'en_cours') stop('campagne qui n\'est plus en cours sur 2424media');
+  if (!(c.budget_restant > 0)) stop('budget restant absent ou épuisé sur 2424media');
+  if (!c.date_fin || c.date_fin < jour) stop('date de fin absente ou dépassée sur 2424media');
+}
+
+/** Page « Soumettre » (…/submit) : même campagne, toujours ouverte. Elle n'affiche ni budget ni date. */
+function verifierEnvoi(texte, id, titre, titreApercu, url) {
+  const base = `/clipper/campaigns/${id}`;
+  const L = lignes(texte);
+  if (![base, `${base}/submit`].includes(chemin(url)) || !titre || titre !== titreApercu) stop('page d\'envoi inattendue');
+  if (/soumissions?\s+(suspendues?|ferm[ée]es?)/i.test(texte)) stop('soumissions suspendues ou fermées par 2424media');
+  if (!L.some((l) => /^en cours$/i.test(l)) || L.some((l) => /^termin[ée]e$/i.test(l))) stop('campagne qui n\'est plus en cours sur 2424media');
+}
+
+function gh(args, input) {
+  return cp.execFileSync('gh', ['api', ...args], { encoding: 'utf8', timeout: 15000, maxBuffer: 32e6,
+    stdio: ['pipe', 'pipe', 'pipe'], ...(input ? { input: JSON.stringify(input) } : {}) });
+}
+const codeHttp = (e) => Number((String(e?.stderr || '').match(/HTTP (\d{3})/) || [])[1]) || 0;
+
+/** Version de `main` lue à l'instant : la copie locale peut dater du début du passage (OFF ou refus arrivé entre-temps). */
+function distant(nom) {
+  try {
+    return JSON.parse(gh([`${DEPOT}/contents/data/${nom}.json?ref=main`, '-H', 'Accept: application/vnd.github.raw+json']));
+  } catch { return stop('réglages Studio illisibles au moment de l\'envoi'); }
+}
+
+function lireReservation(fichier, branche) {
+  try {
+    const r = JSON.parse(gh([`${DEPOT}/contents/${fichier}?ref=${encodeURIComponent(branche)}`]));
+    return { sha: r.sha, ...JSON.parse(Buffer.from(r.content, 'base64').toString('utf8')) };
+  } catch (e) {
+    if (codeHttp(e) === 404) return null;
+    return stop('réservation illisible : rien envoyé');
+  }
+}
+
+/**
+ * Réservation unique d'une vidéo AVANT le clic : création atomique du fichier (GitHub refuse un 2e fichier du même nom).
+ * Deux passages simultanés → un seul continue. Une réservation « ANNULEE » (arrêt certain avant le clic) peut resservir ;
+ * une « TENTATIVE » sans suite reste bloquée : à vérifier dans « Mes vidéos », jamais renvoyée seule.
+ */
+function reserver(id, lien, rev) {
+  const numero = lien.split('/').pop();
+  if (!/^\d{15,22}$/.test(numero)) stop();
+  const fichier = `data/tentatives_2424/${numero}.json`;
+  const fiche = { campagne: id, lien, revision: rev || null, le: new Date().toISOString(), statut: 'TENTATIVE' };
+  let connue = null;
+  for (const branche of ['main', BRANCHE_SECOURS]) {
+    const r = lireReservation(fichier, branche);
+    if (!r) continue;
+    if (r.statut !== 'ANNULEE') stop('RESERVATION_EXISTANTE : envoi déjà tenté, à vérifier dans « Mes vidéos »');
+    connue = { branche, sha: r.sha };
+  }
+  const ecrire = (branche, sha, contenu) => JSON.parse(gh(['--method', 'PUT', `${DEPOT}/contents/${fichier}`, '--input', '-'],
+    { branch: branche, message: 'Réservation unique 2424', ...(sha ? { sha } : {}),
+      content: Buffer.from(JSON.stringify(contenu)).toString('base64') })).content.sha;
+  let branche = connue ? connue.branche : 'main';
+  let sha = null;
+  for (let essai = 0; !sha; essai++) {
+    try {
+      sha = ecrire(branche, connue?.sha, fiche);
+    } catch (e) {
+      const code = codeHttp(e);
+      if (code === 403 && branche === 'main' && !connue) {        // main interdit à cette session : branche commune
+        branche = BRANCHE_SECOURS;
+        try {
+          const tete = JSON.parse(gh([`${DEPOT}/git/ref/heads/main`])).object.sha;
+          gh(['--method', 'POST', `${DEPOT}/git/refs`, '--input', '-'], { ref: `refs/heads/${BRANCHE_SECOURS}`, sha: tete });
+        } catch (x) { if (codeHttp(x) !== 422) stop('réservation impossible : rien envoyé'); }   // 422 = existe déjà
+        continue;
+      }
+      // 409 = un autre commit au même instant : on revérifie que personne n'a réservé, puis on réessaie
+      if (code === 409 && essai < 3 && (!lireReservation(fichier, branche) || connue)) continue;
+      stop('RESERVATION_NON_CONFIRMEE : rien envoyé, à vérifier dans « Mes vidéos »');
+    }
+  }
+  return {
+    /** Arrêt certain AVANT le clic : la vidéo pourra être reprise. En cas d'échec, elle reste simplement bloquée. */
+    annuler(motif) {
+      try { ecrire(branche, sha, { ...fiche, statut: 'ANNULEE', motif: String(motif || '').slice(0, 160), annulee_le: new Date().toISOString() }); return true; } catch { return false; }
+    },
+  };
+}
+
+module.exports = { COMPTES_MUSIQUE, BRANCHE_SECOURS, modeValide, verifierApercu, verifierEnvoi, distant, reserver };
