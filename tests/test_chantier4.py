@@ -442,6 +442,11 @@ class Chef(unittest.TestCase):
         self.assertEqual((a["etat"], n.get("double"), k["examiner"]), ("planifie", True, 0))
         a, n, k = lot({"lien_tiktok": "https://tiktok.com/@demo/video/1"}, {})
         self.assertEqual(a["etat"], "publie")
+        # paroles à relire sur l'une, l'autre ou les deux : toujours UNE seule vidéo comptée
+        a, n, k = lot({}, {}, paroles_a_verifier=True)
+        self.assertEqual((a["etat"], a["corrigee_par"], n["etat"], k["examiner"]), ("corrigee", "M2", "paroles", 0))
+        a, n, k = lot({"statut": "approuve", "prevu_le": "2031-02-02T14:30:00+00:00"}, {}, paroles_a_verifier=True)
+        self.assertEqual((a["etat"], n["etat"], n.get("double")), ("planifie", "paroles", True))
 
     def test_defectueuse_ni_reserve_ni_a_examiner(self):
         from datetime import datetime, timezone
