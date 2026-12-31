@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import exploitation, agence, buffer, chef, cloud, comptes, controles, registre, suivi
+from . import agence, buffer, chef, cloud, comptes, controles, envois, exploitation, registre, releves, suivi, suspensions
 from .commun import CLIPS, DATA, DECISIONS, artiste, ecrire, lire, maintenant, reglages
 
 ALERTE_MARQUE = ("⚠ {code} : {artiste} est en « contenu de marque » : l'API Buffer ne permet pas (à notre "
@@ -74,6 +74,9 @@ def planifier(cfg: dict, clips: list[dict], decisions: dict, maintenant_utc: dat
     ag = agence.regl(cfg, agence.charger_commandes())
     if agence.vrai(ag.get("pause")):
         print("Pause générale (agence.pause) : aucune nouvelle vidéo planifiée")
+        return 0
+    if "programmation" in ag["suspendus"]:
+        print("Programmation suspendue dans Clipping Studio : aucune nouvelle vidéo planifiée")
         return 0
     if chef.actif(cfg):
         return planifier_besoins(cfg, clips, decisions, maintenant_utc)
@@ -180,6 +183,10 @@ def programmer(cfg: dict, clips: dict, decisions: dict, maintenant_utc: datetime
     if agence.vrai(ag.get("pause")):
         print("Pause générale (agence.pause) : rien n'est envoyé à Buffer")
         return 0
+    if "publications" in ag["suspendus"]:
+        print("Publications suspendues dans Clipping Studio : rien n'est envoyé à Buffer")
+        return 0
+    memoire, sauver = releves.intentions(maintenant_utc)
     finies = campagnes_finies()
     contexte_stock = exploitation.contexte(cfg, list(clips.values()), decisions, maintenant_utc)
     fiches = registre.construire(list(clips.values()), decisions, registre.empreintes_sources(
@@ -238,8 +245,15 @@ def programmer(cfg: dict, clips: dict, decisions: dict, maintenant_utc: datetime
                 d.pop("cloud_supprime", None)
             buffer.CLE = ch.get("buffer_cle", "BUFFER_API_KEY_MUSIQUE")
             texte = d.get("legende") or c.get("legende", "")
-            pid = buffer.programmer(ch["buffer_id"], "tiktok", texte, d["cloud_url"],
-                                    quand.strftime("%Y-%m-%dT%H:%M:%S.000Z"))
+            pid, present = envois.envoyer(
+                code=c["code"], chaine=ch["nom"], canal=ch["buffer_id"], texte=texte, quand=quand,
+                maintenant=maintenant_utc, intentions=memoire, sauver=sauver,
+                lire_posts=lambda: buffer.posts(buffer.organisations()[0]["id"], [ch["buffer_id"]]),
+                creer=lambda: buffer.programmer(ch["buffer_id"], "tiktok", texte, d["cloud_url"],
+                                                quand.strftime("%Y-%m-%dT%H:%M:%S.000Z")))
+            if present:
+                print(f"• {c['code']} : déjà dans Buffer, reprise sans nouvel envoi")
+            d.pop("envoi_a_verifier", None)
             d.setdefault("buffer", {})[ch["buffer_id"]] = {"post": pid, "chaine": ch["nom"], "le": maintenant(),
                                                            "prevu": quand.isoformat()}
             d.update(statut="publie", publie_le=quand.isoformat())
@@ -248,6 +262,9 @@ def programmer(cfg: dict, clips: dict, decisions: dict, maintenant_utc: datetime
             if fiche.get("contenu_de_marque"):
                 d["marque_a_cocher"] = True
                 print(ALERTE_MARQUE.format(code=c["code"], artiste=fiche["nom"]))
+        except envois.AVerifier as e:
+            d["envoi_a_verifier"] = {"motif": str(e), "le": maintenant()}
+            print(f"⚠ {c.get('code')} : à vérifier dans Buffer ({e}), pas renvoyée")
         except Exception as e:
             print(f"✘ {c.get('code')} : {e}")
     return total
@@ -305,6 +322,8 @@ def maintenant_code(code: str) -> None:
     c = next((x for x in clips_l if x.get("code") == code.strip().upper()), None)
     if not c:
         raise SystemExit(f"{code} introuvable")
+    if "publications" in suspensions.charger(DATA):
+        raise SystemExit("Publications suspendues dans Clipping Studio : rien n'est envoyé")
     d = decisions.setdefault(c["id"], {})
     fiche = artiste(cfg, c["artiste"])
     if nom_chaine:
@@ -313,6 +332,8 @@ def maintenant_code(code: str) -> None:
     else:
         ch = next(x for x in cfg.get("chaines", []) if x.get("actif") and x.get("buffer_id"))
     pb = controles.publiable(c, fiche, dict(d, chaine=ch["nom"]))
+    if d.get("envoi_a_verifier"):
+        pb.append("envoi précédent à vérifier dans Buffer")
     if (lire(DATA / "comptes_buffer.json", {}) or {}).get(ch["nom"], {}).get("ok") is False:
         pb.append("connexion Buffer du compte à rétablir")
     if d.get("statut") != "approuve" and d.get("statut") != "publie":
@@ -332,8 +353,13 @@ def maintenant_code(code: str) -> None:
         d["cloud_url"] = cloud.envoyer(Path(tmp) / v["nom"], c["code"])
     d.update(cloud_id=c["code"], cloud_le=maintenant())
     d.pop("cloud_supprime", None)
-    pid = buffer.programmer(ch["buffer_id"], "tiktok", d.get("legende") or c.get("legende", ""), d["cloud_url"], None,
-                              notification=notif)
+    try:
+        pid = buffer.programmer(ch["buffer_id"], "tiktok", d.get("legende") or c.get("legende", ""), d["cloud_url"], None,
+                                notification=notif)
+    except Exception as e:  # réponse perdue ou refus : jamais relancé sans vérifier Buffer
+        d["envoi_a_verifier"] = {"motif": f"publication immédiate sans réponse ({type(e).__name__})", "le": maintenant()}
+        ecrire(DECISIONS, decisions)
+        raise SystemExit(f"{c['code']} : résultat inconnu, à vérifier dans Buffer avant tout nouvel essai") from e
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     d.setdefault("buffer", {})[ch["buffer_id"]] = {"post": pid, "chaine": ch["nom"], "le": maintenant(), "prevu": now}
     if d.get("statut") == "publie" and d.get("chaine") and d["chaine"] != ch["nom"]:
@@ -465,8 +491,9 @@ def main(planning_seul: bool = False) -> None:
     agence.noter_lectures(etat, campagnes)
     ecrire(DATA / "agence.json", etat)
     try:
-        annuler_fins_de_campagne(cfg, clips_l, decisions, campagnes, maintenant_utc,
-                                 lectures=etat.get("lectures_budget"))
+        if "publications" not in suspensions.charger(DATA):     # arrêt d'urgence : aucune annulation silencieuse non plus
+            annuler_fins_de_campagne(cfg, clips_l, decisions, campagnes, maintenant_utc,
+                                     lectures=etat.get("lectures_budget"))
     except Exception as e:  # noqa: BLE001
         print(f"annulation des campagnes terminées impossible : {type(e).__name__}")
     n = planifier(cfg, clips_l, decisions, maintenant_utc)
