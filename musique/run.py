@@ -342,9 +342,13 @@ def _visuels_pour(c: dict, params: dict, cfg: dict, fiche: dict, log, faits: lis
         from . import univers   # 28/12 : une seule série par vidéo, jamais celle d'une autre variante du morceau
         tous = visuels.plans_banque(fiche["cle"], sources, invites=invites, titre=titre)
         plans = tous
+        demandee = ""
         if tags:
             # 31/12 : l'ambiance demandée est une PRÉFÉRENCE. Trop peu de plans → toute la banque, ambiance en tête.
             voulus = visuels.plans_banque(fiche["cle"], sources, tags, invites, titre)
+            # demandée par son NOM (« snow,fall »), pas parce que l'analyse d'image y voit « nuit » ou « voiture »
+            demandee = next((univers.categorie(p)[6:] for p in voulus if univers.categorie(p).startswith("serie:")
+                             and {t.lower() for t in tags} & set(p.get("tags", []))), "")
             qmin = params.get("qualite_min")
             qmin = int(qmin if qmin not in (None, "") else cfg.get("qualite_min_px", 720))
             try:
@@ -361,7 +365,7 @@ def _visuels_pour(c: dict, params: dict, cfg: dict, fiche: dict, log, faits: lis
                 log(f"   ambiance « {', '.join(tags)} » : {len(bons)} plan(s) utilisable(s), trop peu → banque élargie")
         faits = lire(CLIPS, []) if faits is None else faits
         v = univers.choisir_variante(plans, fiche["cle"], titre, c.get("paroles", ""), faits, params.get("composition", ""),
-                                     float(c.get("fin") or 30) - float(c.get("debut") or 0))
+                                     float(c.get("fin") or 30) - float(c.get("debut") or 0), demandee)
         plans = univers.appliquer_variante(plans, v)
         c["composition"] = v
         log(f"   composition {v['variante']} : {univers.VARIANTES[v['variante']]}"

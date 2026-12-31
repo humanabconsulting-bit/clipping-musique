@@ -32,7 +32,7 @@ class RedFlag(unittest.TestCase):
     """1. L'ambiance n'a qu'un plan : la banque est élargie, le montage aboutit."""
     def choisir(self, banque, tags, faits=()):
         def plans_banque(cle, sources, t=None, invites=None, titre=""):
-            return [dict(p) for p in banque if not t or set(t) & set(p.get("tags", []))]
+            return [dict(p) for p in banque if not t or set(t) & set(p.get("tags", []) + p.get("tags_auto", []))]
         c = dict(id="M1", code="M1", mode="son", artiste="lecrime", titre_son="RED FLAG", debut=30, fin=61, paroles="")
         segs = [(i * 1.93, (i + 1) * 1.93, 0.5) for i in range(16)]
         with patch.object(visuels, "plans_banque", plans_banque), patch.object(visuels, "invites_du_son", lambda *a: []), \
@@ -60,6 +60,12 @@ class RedFlag(unittest.TestCase):
         siens = [x["depart"] for x in choix if x["origine"] == "artiste"]
         self.assertGreaterEqual(len(siens), 5)
         self.assertEqual(len(set(siens)), len(siens))        # jamais deux fois le même moment
+
+    def test_serie_forcee_par_son_nom_mais_pas_par_l_analyse_d_image(self):
+        banque = [plan(f"v{i}.mp4") for i in range(20)] + [plan("lecrime_a.mp4", 60, "artiste")] + \
+                 [plan("snow-fall-1.mp4", 18, tags=["snow", "fall"], tags_auto=["nuit"])]
+        self.assertEqual(self.choisir(banque, "snow,fall")[0]["composition"]["serie"], "snowfall")
+        self.assertIsNone(self.choisir(banque, "nuit")[0]["composition"]["serie"])
 
     def test_banque_vraiment_vide_echoue_encore(self):
         with self.assertRaises(visuels.VisuelsRefuses):

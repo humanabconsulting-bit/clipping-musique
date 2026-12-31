@@ -61,6 +61,13 @@ def test_compositions_differentes_et_series_mises_en_avant():
     assert cats("", [], "F")[1] == {"artiste"}
 
 
+def test_serie_demandee_explicitement():
+    v = u.choisir_variante(PLANS, "lecrime", "RED FLAG", "tomber love", [], demandee="snowfall")
+    assert (v["serie"], v["variante"]) == ("snowfall", "A")
+    v = u.choisir_variante(PLANS, "lecrime", "RED FLAG", "love", [fait("M1", "snow-fall-1.mp4")], demandee="snowfall")
+    assert v["serie"] is None                        # déjà prise par une autre variante
+
+
 def test_pas_de_serie_sans_artiste():
     sans = [p for p in PLANS if p["origine"] != "artiste"]
     assert u.choisir_variante(sans, "dakeez", "X", SOMBRE, [])["serie"] is None

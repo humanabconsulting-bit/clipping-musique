@@ -121,7 +121,7 @@ VARIANTES = {"A": "artiste + une série + lifestyle", "B": "artiste + lifestyle 
 
 
 def choisir_variante(plans: list[dict], artiste: str, titre: str, paroles: str, clips: list[dict], force: str = "",
-                     duree: float = 30.0) -> dict:
+                     duree: float = 30.0, demandee: str = "") -> dict:
     """Composition de CETTE vidéo. Change à chaque variante du morceau ; ce sont des possibilités, pas une obligation :
     faute de matière on revient à une composition plus simple. G (football) reste le moteur football.py."""
     k = _cle_morceau(artiste, titre)
@@ -132,6 +132,8 @@ def choisir_variante(plans: list[dict], artiste: str, titre: str, paroles: str, 
     dispo = sorted({categorie(p)[6:] for p in plans if categorie(p).startswith("serie:")})
     prises = series_prises(artiste, titre, clips) if titre else {}
     libres = [s for s in dispo if s not in prises]
+    if demandee in libres and not force:      # série demandée explicitement (--tags snow,fall) : elle passe avant le lexique
+        libres, force = [demandee], "A"
     mots = paroles_sombres(paroles)
     r = {"serie": None, "mots": mots, "rang": rang}
     if force and force not in VARIANTES:
