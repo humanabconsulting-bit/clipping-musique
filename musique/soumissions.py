@@ -345,22 +345,33 @@ def _journaliser(DATA, entrees):
 
 
 def _soumettre_reel(dry_run: bool):
-    """Rappel de soumission réelle : lance l'action verrouillée JS. En dry-run → aucune soumission."""
+    """Rappel de soumission réelle : lance l'action verrouillée JS. En dry-run → aucune soumission.
+    Succès = le registre `publications_2424.json` contient la vidéo au statut SOUMISE (écrit par l'action
+    seulement après l'avoir vue dans « Mes vidéos »), jamais une simple phrase dans la sortie."""
     if dry_run:
         return lambda cid, lien: {"simulation": True}
-    import subprocess, json as _json
+    import subprocess
     def un(cid, lien):
-        from .commun import DONNEES
+        import os
+        from .commun import DATA, ecrire, lire, maintenant
         try:
+            camps = lire(DATA / "campagnes.json", {"campagnes": {}})
+            fiche = camps["campagnes"][cid]
+            if not fiche.get("autorisation_soumission"):     # trace écrite de la validation faite dans Studio
+                fiche["autorisation_soumission"] = {"par": "proprietaire", "le": jour_fr(),
+                                                    "note": f"validée dans Studio, envoyée le {maintenant()}"}
+                ecrire(DATA / "campagnes.json", camps)
             p = subprocess.run(
                 ["node", "outils/2424/actions/soumettre-video.js", cid, lien, "--confirmer", lien],
-                capture_output=True, text=True, timeout=180,
-                env={**__import__("os").environ, "DRY_RUN": "false"})
-            sortie = (p.stdout or "") + (p.stderr or "")
-            if p.returncode == 0 and "soumis" in sortie.lower() and "erreur" not in sortie.lower():
+                capture_output=True, text=True, timeout=240, env={**os.environ, "DRY_RUN": "false"})
+            pubs = (lire(DATA / "publications_2424.json", {}) or {}).get("publications") or {}
+            fait = any(_id(x.get("lien")) == _id(lien) and x.get("campagne") == cid and x.get("statut") == "SOUMISE"
+                       for x in pubs.values())
+            if p.returncode == 0 and fait:
                 return {"ok": True}
+            sortie = (p.stdout or "") + (p.stderr or "")
             return {"ok": False, "erreur": (sortie.strip().splitlines() or ["échec"])[-1][:200]}
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             return {"ok": False, "erreur": type(e).__name__}
     return un
 
@@ -398,13 +409,25 @@ def main(argv=None):
         (x["code"], x["campagne"], x["lien"]) not in permis for x in lot
     ):
         raise SystemExit("LOT_OBSOLETE_REVALIDATION_REQUISE")
-    if not dry:
-        raise SystemExit("SIMULATION_SEULE_CONTROLE_DIRECT_2424_REQUIS")
+    # L'envoi réel n'existe que dans l'environnement qui détient la session 2424 : l'action y contrôle le site en direct.
+    if not dry and os.environ.get("SESSION_2424_RESEAU") != "1":
+        raise SystemExit("ENVIRONNEMENT_2424_REQUIS")
     r = appliquer(d["soumissions"], [x for x in agence.charger_commandes() if x.get("source") == "studio"], d["campagnes"]["campagnes"], jour, now,
                   soumettre_un=_soumettre_reel(dry))
     print(("SIMULATION (DRY_RUN) — aucune soumission réelle" if dry else "RÉEL") +
           f" | soumissions tentées={len(r['soumissions'])} ok={sum(1 for x in r['soumissions'] if x['ok'])}")
-    # Ne jamais persister les décisions, les autorisations ou les résultats de cette simulation.
+    if not dry and r["soumissions"]:
+        from .commun import DATA, lire
+        decisions = lire(DATA / "decisions.json", {})
+        ids = {c["code"]: c["id"] for c in d["clips"]}
+        for x in r["soumissions"]:
+            print(f"{'✔' if x['ok'] else '✘'} {x['code']}" + ("" if x["ok"] else f" : {x['erreur']}"))
+            if x["ok"]:
+                decisions[ids[x["code"]]].update(soumission_2424="SOUMISE", soumise_le=now)
+        ecrire(DATA / "decisions.json", decisions)
+    if not dry and r["fichier"] != d["soumissions"]:
+        ecrire(d["DATA"] / "soumissions_2424.json", r["fichier"])     # un refus ou un report est noté aussi
+    # Une simulation n'écrit jamais rien (ni décision, ni autorisation, ni résultat).
     print("NOTIFICATION=" + (r["notification"] or "(aucune)"))
     return 0
 

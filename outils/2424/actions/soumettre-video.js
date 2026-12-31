@@ -65,6 +65,30 @@ function controleStudio(id, lien, maintenant=new Date()) {
      d.chaine!==lien.split('/')[3]||d.lien_tiktok.split('/')[3]!==d.chaine)refuser();
 }
 
+function noterSoumise(pubs, id, lien, deja) {
+  pubs.publications[lien] = { lien, campagne: id, code: null, compte: null, statut: 'SOUMISE', statut_site: deja ? 'deja_soumise' : 'soumise',
+    soumise_le: new Date().toISOString().slice(0, 10), derniere_verification: new Date().toISOString(), historique: [] };
+  pubs.maj = new Date().toISOString();
+  C.ecrireJSON(C.FICHIERS.publications(), pubs);
+}
+
+/** La vidéo est-elle déjà dans « Mes vidéos » ? Le nombre de liens doit égaler le nombre annoncé, sinon arrêt. */
+async function dejaSurSite(s, id, lien) {
+  await A.allerA(s, `/clipper/campaigns/${id}`);
+  await N.cliquerOnglet(s.page, 'Mes vidéos');
+  let texte = '', liens = [], attendu = null;
+  for (let i = 0; i < 10; i++) {
+    texte = await N.texte(s.page);
+    const m = texte.match(/(\d+)\s+vidéos?\s+soumises?/i);
+    attendu = m ? Number(m[1]) : (/Aucune pour l'instant|Aucune vidéo/i.test(texte) ? 0 : null);
+    liens = [...new Set((await s.page.locator('a[href*="tiktok.com/"]').evaluateAll((as) => as.map((x) => x.href)))
+      .map((x) => (x.match(/\/video\/(\d+)/) || [])[1]).filter(Boolean))];
+    if (attendu !== null && liens.length === attendu) return liens.includes(lien.split('/').pop());
+    await s.page.waitForTimeout(500);
+  }
+  throw new C.PageChangee(`« Mes vidéos » illisible avant envoi (${attendu ?? '?'} annoncée(s), ${liens.length} lue(s)) : rien envoyé`);
+}
+
 async function soumettre(id, lien, { opts, journal, simulation, env, chromium }) {
   if (lien===opts.confirmer && typeof lien==='string' && lien.startsWith('https://tiktok.com/')) {
     lien = lien.replace('https://tiktok.com/','https://www.tiktok.com/');
@@ -87,6 +111,12 @@ async function soumettre(id, lien, { opts, journal, simulation, env, chromium })
   const s = await A.ouvrir({ lectureSeule: false, journal, env, chromium, chemins: [`/clipper/campaigns/${id}/*`] });
   try {
     await A.verifierSession(s);
+    // 31/12 : contrôle direct AVANT l'envoi. Déjà dans « Mes vidéos » → on le note, aucun envoi ; liste illisible → arrêt.
+    if (await dejaSurSite(s, id, lien)) {
+      noterSoumise(pubs, id, lien, true);
+      journal('soumission_deja_presente', { campagne: id, lien });
+      return { simulation: false, campagne: id, lien, deja_soumise: true };
+    }
     await A.allerA(s, `/clipper/campaigns/${id}`);
     await N.cliquerOnglet(s.page, 'Soumettre');
     const champ = s.page.getByPlaceholder(/tiktok\.com/i);
@@ -117,10 +147,7 @@ async function soumettre(id, lien, { opts, journal, simulation, env, chromium })
       const message = page.split('\n').map((l) => l.trim()).filter((l) => /erreur|impossible|refus|invalide|introuvable|connect|envoy|soumise/i.test(l)).slice(0, 4).join(' / ');
       throw new C.PageChangee(`soumission non confirmée dans « Mes vidéos » : à vérifier avant tout nouvel envoi (${message.slice(0, 160)})`);
     }
-    pubs.publications[lien] = { lien, campagne: id, code: null, compte: null, statut: 'SOUMISE', statut_site: deja ? 'deja_soumise' : 'soumise',
-      soumise_le: new Date().toISOString().slice(0, 10), derniere_verification: new Date().toISOString(), historique: [] };
-    pubs.maj = new Date().toISOString();
-    C.ecrireJSON(C.FICHIERS.publications(), pubs);
+    noterSoumise(pubs, id, lien, deja);
     journal('soumission_faite', { campagne: id, lien, deja_soumise: deja });
     return { simulation: false, campagne: id, lien, deja_soumise: deja };
   } finally {
