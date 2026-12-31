@@ -409,13 +409,18 @@ def _reserver(c: dict, emp: dict, log) -> list[dict]:
     from . import registre
     if not sur_github():
         return []                   # essai local : rien n'est écrit dans le dépôt de données
-    maint = datetime.now(timezone.utc)
-    verrou = registre.Verrou(DATA.parent)
+    maint, verrou = datetime.now(timezone.utc), None
     try:
+        verrou = registre.Verrou(DATA.parent)
         return registre.reserver(verrou.dossier, [registre.reservation(registre.fiche(c, {}, emp), os.environ.get("GITHUB_RUN_ID", ""), maint)],
                                  maint, verrou.git, pause=time.sleep)
+    except Exception as e:  # noqa: BLE001 — réservation impossible : le montage continue, le planning contrôle quand même
+        c["reservation_absente"] = True
+        log(f"   réservation des extraits impossible ({type(e).__name__}) : contrôle au planning", "alerte")
+        return []
     finally:
-        verrou.fermer()
+        if verrou:
+            verrou.fermer()
 
 
 def reserver_passages(etat: dict, params: dict, cfg: dict, log) -> None:
