@@ -127,7 +127,7 @@ class Scenario(unittest.TestCase):
         ok = ag.approuver_par_exception(clips, dec, self.cfg, t2)
         self.assertEqual(len(ok), 7)
         self.assertNotIn("M0002", ok)
-        # 10 : planning multi-comptes (même son jamais deux fois le même jour sur un compte, 4 max par compte)
+        # 10 : planning multi-comptes (31/12 : même son permis le même jour ; 4 max par compte)
         n_plan = pub.planifier(self.cfg, clips, dec, t2)
         self.assertEqual(n_plan, 7)
         tz = ag.ZoneInfo("Europe/Paris")
@@ -139,7 +139,10 @@ class Scenario(unittest.TestCase):
                 par_jour.setdefault(cle, []).append(d.get("son") or c["titre_son"])
         for (compte, jour), sons_j in par_jour.items():
             self.assertLessEqual(len(sons_j), 4)
-            self.assertEqual(len(sons_j), len(set(sons_j)), f"même son deux fois le {jour} sur {compte}")
+        # extraits inconnus (ces fiches n'ont ni passage ni plans) : jamais le même morceau le même jour sur les 2 comptes
+        for (compte, jour), sons_j in par_jour.items():
+            autre = [s for (k, j), l in par_jour.items() if j == jour and k != compte for s in l]
+            self.assertFalse(set(sons_j) & set(autre), f"même son le {jour} sur les deux comptes")
         self.assertEqual({k[0] for k in par_jour}, {"@compteA", "@compteB"})
         # 12 : programmation sur un faux Buffer, compte B saturé (n'empêche pas le compte A)
         fb = FauxBuffer(plein_pour={"bufB"})

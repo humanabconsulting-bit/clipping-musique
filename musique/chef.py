@@ -1,0 +1,389 @@
+"""CHEF D'AGENCE V2 (chantier 1D, 31/12) : la production part des BESOINS RÉELS de chaque compte.
+
+À chaque passage : comptes opérationnels → créneaux des 72 h → publications confirmées dans Buffer → stock réellement
+exploitable → montages en cours → besoin par compte → classement des campagnes → morceaux et variantes → seulement le
+nécessaire. Stock suffisant : rien n'est produit. Manque sans solution : alerte.
+Aucune dépendance réseau : tout est calculé sur les données données en entrée (utilisable en simulation).
+Interrupteur : `agence.chef_v2` (coupé par défaut).
+"""
+from __future__ import annotations
+
+import math
+from collections import Counter
+from datetime import datetime, timedelta
+
+from . import albums, exploitation, registre, strategie
+
+PARIS = exploitation.PARIS
+DEFAUT = {
+    "objectifs": {"reserve_heures": 48, "couverture_heures": 72},     # 3/jour → 6 validées + 3 à examiner = 9 par compte
+    "poids": {"potentiel": 25, "remuneration": 20, "urgence": 20, "ressources": 15, "historique": 10, "budget": 10},
+    "variantes_max_par_morceau": 6,        # par passage du chef d'agence, tous comptes confondus
+    "videos_max_par_cycle": 12, "montages_max_par_cycle": 4, "videos_max_par_montage": 4,
+    "decouverte": True,                    # garder une place aux morceaux jamais essayés quand le besoin le permet
+    "vues_jour_reference": 200000,         # vues/jour achetées par une campagne « très forte » (potentiel = 1)
+    "production_min_heures": 24,           # campagne finie avant : inutile de lancer un montage
+}
+NEUTRE = 0.5
+DELAI_MIN = timedelta(minutes=40)
+
+
+def regles(cfg: dict) -> dict:
+    out = {k: (dict(v) if isinstance(v, dict) else v) for k, v in DEFAUT.items()}
+    for k, v in ((cfg.get("agence") or {}).get("chef") or {}).items():
+        out[k] = {**out[k], **v} if isinstance(out.get(k), dict) and isinstance(v, dict) else v
+    return out
+
+
+def actif(cfg: dict) -> bool:
+    return (cfg.get("agence") or {}).get("chef_v2") is True
+
+
+# ---------------------------------------------------------------- planning
+def _date(t):
+    return exploitation.instant(t)
+
+
+def planning(cfg: dict, tableau: dict, clips: list[dict], decisions: dict, camps: dict, reg: dict, now: datetime,
+             horizon: int = 72, avec_examiner: bool = False, scores: dict | None = None) -> dict:
+    """Remplit les créneaux libres, heure par heure et tous comptes ensemble. Une vidéo = un créneau. Jamais deux
+    vidéos d'un même morceau aux extraits communs sur deux comptes le même jour ; sinon la diversité est une préférence."""
+    par_code = {c["code"]: c for c in clips if c.get("code")}
+    dates, prises, lignes, manquants, ecartees = {}, {}, [], [], {}
+    for code, f in reg.items():                       # déjà publiées ou programmées : elles comptent dans la journée
+        d = decisions.get((par_code.get(code) or {}).get("id"), {})
+        e = (tableau["videos"].get(code) or {}).get("etat")
+        t = _date(d.get("prevu_le")) if e in ("buffer", "planifie") else _date(d.get("publie_le")) \
+            if e in ("publie", "soumise", "a_confirmer") else None
+        if t:
+            dates[code] = registre.jour(t)
+            if e in ("buffer", "planifie"):
+                prises[(f["compte"], t.astimezone(PARIS))] = (code, e)
+    comptes = {n: k for n, k in tableau["comptes"].items() if k["ok"] is True and not k["pause"]}
+    etats = ("pret", "examiner") if avec_examiner else ("pret",)
+    libres = [k for k, v in tableau["videos"].items() if v["etat"] in etats and v["compte"] in comptes and k in reg]
+    jour_son = Counter((dates[k], reg[k]["compte"], reg[k]["morceau"]) for k in dates)
+    slots = sorted((t, n) for n, k in comptes.items() for t in exploitation.creneaux(k, now, horizon))
+    for t, nom in slots:
+        if (nom, t) in prises:
+            code, e = prises[(nom, t)]
+            lignes.append({"compte": nom, "quand": t, "code": code, "etat": e})
+            continue
+        jour = t.date().isoformat()
+        choix = []
+        for code in libres:
+            c, f = par_code[code], reg[code]
+            d = decisions.get(c["id"], {})
+            if f["compte"] != nom or t < now + DELAI_MIN:
+                continue
+            fin = (camps.get(d.get("campagne")) or {}).get("date_fin") or ""
+            if fin and jour > fin[:10]:
+                continue
+            voulu = _date(d.get("horaire_propose")) if d.get("reporte_le") or d.get("remplace") else None
+            if voulu and voulu > now and t < voulu.astimezone(PARIS):
+                continue                              # report demandé par le propriétaire : jamais avant cette heure
+            conflits = registre.du_jour(f, jour, reg, dates)
+            if conflits:
+                ecartees.setdefault(code, []).append({"jour": jour, **conflits[0]})
+                continue
+            etat = tableau["videos"][code]["etat"]
+            note = (scores or {}).get(d.get("campagne"), 50) + (1000 if voulu and voulu.astimezone(PARIS) == t else 0)
+            note += 500 if etat == "pret" else 0      # une vidéo déjà validée passe avant une vidéo à examiner
+            note -= 15 * jour_son[(jour, nom, f["morceau"])]                              # diversité : préférence
+            note += 10 * max(0, 5 - (datetime.fromisoformat(fin[:10]).date() - t.date()).days) if fin else 0
+            choix.append((note, code))
+        if not choix:
+            manquants.append({"compte": nom, "quand": t})
+            continue
+        code = max(choix, key=lambda x: (x[0], x[1]))[1]
+        libres.remove(code)
+        dates[code] = jour
+        jour_son[(jour, nom, reg[code]["morceau"])] += 1
+        lignes.append({"compte": nom, "quand": t, "code": code, "etat": tableau["videos"][code]["etat"], "nouveau": True})
+    places = {x["code"] for x in lignes}
+    return {"lignes": lignes, "manquants": manquants, "collisions": {k: v for k, v in ecartees.items() if k not in places},
+            "deplacees": sorted(k for k in ecartees if k in places)}
+
+
+# ---------------------------------------------------------------- besoins
+def besoins_comptes(cfg: dict, tableau: dict, plan: dict, en_production: dict, now: datetime) -> dict:
+    """Besoin de PRODUCTION par compte. Objectif : réserve validée de 48 h (6) + réserve à examiner (3) = 72 h (9)."""
+    r = regles(cfg)["objectifs"]
+    out = {}
+    for nom, k in tableau["comptes"].items():
+        parjour = k["capacite"]
+        obj48, obj72 = parjour * r["reserve_heures"] // 24, parjour * r["couverture_heures"] // 24
+        lignes = [x for x in plan["lignes"] if x["compte"] == nom]
+        n = Counter(x["etat"] for x in lignes)
+        ouvert = k["ok"] is True and not k["pause"]
+        validees = n["buffer"] + n["planifie"] + n["pret"]
+        prod = en_production.get(nom, 0)
+        couvert = validees + n["examiner"] + prod
+        out[nom] = {"operationnel": ouvert, "connexion": k.get("connexion"), "objectif_48h": obj48, "objectif_72h": obj72,
+                    "programmees": n["buffer"], "confirmees": k.get("confirmees", 0), "validees": n["planifie"] + n["pret"],
+                    "a_examiner": n["examiner"], "en_production": prod,
+                    "couvert_48h": sum(1 for x in lignes if x["etat"] != "examiner" and x["quand"] < now + timedelta(hours=48)),
+                    "a_valider": max(0, obj48 - validees) if ouvert else 0,
+                    "a_produire": max(0, obj72 - couvert) if ouvert else 0}
+    return out
+
+
+# ---------------------------------------------------------------- classement des campagnes
+def vitesse_budget(cid: str, etat: dict) -> float | None:
+    """€ dépensés par jour, d'après nos lectures successives du site (au moins 3 h d'écart). None = inconnu."""
+    pts = {}
+    for x in (etat.get("budgets") or {}).get(cid, []):
+        pts[x.get("lu")] = x.get("restant")
+    for x in (etat.get("lectures_budget") or {}).get(cid, []):
+        pts[x.get("le")] = x.get("budget")
+    serie = sorted((t, v) for k, v in pts.items() if (t := _date(k)) and isinstance(v, (int, float)))
+    if len(serie) < 2 or serie[-1][0] - serie[0][0] < timedelta(hours=3):
+        return None
+    jours = (serie[-1][0] - serie[0][0]).total_seconds() / 86400
+    return max(0.0, (serie[0][1] - serie[-1][1]) / jours)
+
+
+def par_1000(c: dict) -> float | None:
+    r = c.get("remuneration") or {}
+    if r.get("type") == "vues" and r.get("montant") is not None and r.get("pour_vues"):
+        return r["montant"] * 1000 / r["pour_vues"]
+    return None
+
+
+def noter(cid: str, c: dict, etat: dict, now: datetime, poids: dict, ressources: float, historique: float | None,
+          reference_vues: float) -> dict:
+    """Note sur 100. Donnée absente → valeur NEUTRE (0,5), comptée dans `incertitude` (part de la note non prouvée)."""
+    tarif, budget = par_1000(c), float(c.get("budget_restant") or 0)
+    vitesse = vitesse_budget(cid, etat)
+    try:
+        jours = (datetime.fromisoformat(str(c.get("date_fin"))[:10]).date() - now.astimezone(PARIS).date()).days + 1
+    except ValueError:
+        jours = None
+    epuise = budget / vitesse if vitesse else None
+    reste = min([x for x in (jours, epuise) if x is not None], default=None)
+    vues = vitesse / tarif * 1000 if vitesse is not None and tarif else None
+    brut = {
+        "potentiel": math.sqrt(min(1.0, vues / reference_vues)) if vues is not None else None,
+        "remuneration": min(1.0, tarif / 1.2) if tarif is not None else None,
+        "urgence": max(0.0, min(1.0, 1 - (reste - 1) / 13)) if reste is not None else None,
+        "ressources": ressources, "historique": historique, "budget": min(1.0, math.sqrt(budget / 1000)),
+    }
+    total = sum(poids.values()) or 1
+    notes = {k: round(100 * poids[k] / total * (NEUTRE if brut[k] is None else brut[k]), 1) for k in poids}
+    inconnus = [k for k in poids if brut[k] is None]
+    return {"note": round(sum(notes.values()), 1), "detail": notes, "inconnus": inconnus,
+            "incertitude": round(sum(poids[k] for k in inconnus) / total, 2), "jours_utiles": None if reste is None else round(reste, 1),
+            "euros_par_jour": None if vitesse is None else round(vitesse, 1), "vues_par_jour": None if vues is None else round(vues)}
+
+
+def secondes_artiste(banque: dict, cle: str) -> float:
+    return sum(float(p.get("duree") or 0) for p in ((banque or {}).get(f"banque-{cle}") or {}).values())
+
+
+def historique_artiste(perf: dict, cle: str) -> float | None:
+    """0,5 = dans la moyenne de nos comptes ; None tant que les chiffres manquent (moins de 2 vidéos)."""
+    vids = (perf or {}).get("videos") or {}
+    par = (perf or {}).get("par_morceau") or {}
+    lot = [(v["vues_moyennes"], v["videos"]) for k, v in par.items() if k.startswith(cle + "/")]
+    if not vids or sum(n for _, n in lot) < 2:
+        return None
+    moy = sum(v.get("vues") or 0 for v in vids.values()) / len(vids)
+    mien = sum(a * n for a, n in lot) / sum(n for _, n in lot)
+    return min(1.0, mien / moy / 2) if moy else None
+
+
+# ---------------------------------------------------------------- pistes (morceau d'une campagne, prêt à monter)
+def pistes(camps: dict, evals: dict, sons: list[str], banque: dict, listes: dict, medias: dict | None, cfg: dict,
+           now: datetime, trouver=None) -> tuple[list[dict], dict]:
+    """Morceaux réellement montables. Conditions OBLIGATOIRES d'abord : campagne rejointe, active, budget lu et > 0
+    (même quelques euros), assez de temps, accord, son présent, images présentes. Sinon : motif, aucune production."""
+    a, r = cfg.get("agence") or {}, regles(cfg)
+    aujourd_hui = now.astimezone(PARIS).date().isoformat()
+    out, refus = [], {}
+    for cid, c in camps.items():
+        ev = evals.get(cid) or {}
+        if c.get("statut") in ("TERMINEE", "IGNOREE", "DECOUVERTE", "ANALYSEE", "ELIGIBLE"):
+            continue
+        if cid in (a.get("campagnes_en_pause") or []):
+            refus[cid] = "campagne suspendue"
+        elif not exploitation.campagne_ok(c, aujourd_hui):
+            refus[cid] = "campagne terminée, fermée ou budget incertain"
+        elif ev.get("decision") != "PRODUIRE":
+            refus[cid] = " ; ".join(ev.get("motifs") or []) or "campagne à examiner"
+        elif c.get("date_fin") and datetime.fromisoformat(c["date_fin"][:10]).replace(tzinfo=PARIS) + timedelta(days=1) \
+                < now + timedelta(hours=r["production_min_heures"]):
+            refus[cid] = "fin trop proche pour un nouveau montage"
+        if cid in refus:
+            continue
+        cle = ev["artiste"]
+        projet = strategie.type_campagne(c)["type"] in albums.PROJETS
+        titres = listes.get(cid, []) if projet else [strategie.titre_campagne(c)[1]]
+        if projet and not titres:
+            refus[cid] = "tracklist de l'album pas encore vérifiée"
+            continue
+        secondes = secondes_artiste(banque, cle)
+        if not secondes:
+            refus[cid] = "aucune image de l'artiste"
+            continue
+        for t in titres:
+            son = (trouver(cid, cle, t) if trouver else "") or albums.son_du_morceau(sons, cle, t)
+            if son:
+                out.append({"campagne": cid, "artiste": cle, "titre": t, "morceau": albums.cle_titre(t, cle), "source": son,
+                            "projet": projet, "secondes_artiste": secondes})
+        if not any(p["campagne"] == cid for p in out):
+            refus[cid] = "aucun son complet disponible"
+    return out, refus
+
+
+def plafond(p: dict, c: dict, r: dict, deja: int, vues_moyennes: float) -> int:
+    """Variantes possibles pour CE morceau maintenant : matière (≈ 13 s de l'artiste par vidéo), budget restant."""
+    matiere = max(1, int(p["secondes_artiste"] // 13)) - deja
+    tarif = par_1000(c)
+    budget = math.ceil(float(c.get("budget_restant") or 0) / tarif * 1000 / max(vues_moyennes, 1000)) if tarif else 1
+    if p.get("max"):
+        return p["max"]
+    return max(0, min(r["variantes_max_par_morceau"], matiere, budget - deja))
+
+
+def repartir(besoins: dict, lot: list[dict], camps: dict, scores: dict, stock: Counter, cfg: dict, perf: dict | None = None) -> list[dict]:
+    """Attribue les vidéos UNE PAR UNE à la piste la plus utile à cet instant : le nombre de variantes découle de la
+    note, de ce qui existe déjà et de la matière ; aucun nombre fixé d'avance. `stock` : {(morceau, compte): vidéos en vie}."""
+    r = regles(cfg)
+    reste = {n: b["a_produire"] for n, b in besoins.items() if b["a_produire"] > 0}
+    vids = (perf or {}).get("videos") or {}
+    moy = sum(v.get("vues") or 0 for v in vids.values()) / len(vids) if vids else 0
+    cle = lambda p: (p["artiste"], p["morceau"])  # noqa: E731
+    total = lambda p: sum(n for (m, _), n in stock.items() if m == cle(p))  # noqa: E731
+    places = {id(p): plafond(p, camps[p["campagne"]], r, total(p), moy) for p in lot}
+    faits, jobs = Counter(), {}
+
+    def permis(p, nom):
+        ok = camps[p["campagne"]].get("comptes_compatibles")
+        n = jobs.get((id(p), nom), {}).get("nb", 0)
+        return places[id(p)] > faits[id(p)] and (not ok or nom in ok) and n < r["videos_max_par_montage"] \
+            and (n or len(jobs) < r["montages_max_par_cycle"])
+
+    def valeur(p, nom):
+        note = scores[p["campagne"]]["note"]
+        ici = stock[(cle(p), nom)] + jobs.get((id(p), nom), {}).get("nb", 0)
+        # chaque vidéo de plus sur un même morceau vaut 15 % de moins ; regrouper dans un montage déjà ouvert aide un peu
+        return note * 0.85 ** (ici + 0.5 * (total(p) + faits[id(p)] - ici)) * (1.05 if (id(p), nom) in jobs else 1)
+
+    def ajouter(p, nom):
+        j = jobs.setdefault((id(p), nom), {**{k: p[k] for k in ("campagne", "artiste", "titre", "source", "projet", "mode", "options") if k in p},
+                                           "compte": nom, "nb": 0, "note": scores[p["campagne"]]["note"], "deja": total(p)})
+        j["nb"] += 1
+        faits[id(p)] += 1
+        reste[nom] -= 1
+
+    limite = min(r["videos_max_par_cycle"], sum(reste.values()))
+    if r["decouverte"] and limite >= 4:                # découverte : le meilleur morceau jamais essayé a une place
+        neufs = [(scores[p["campagne"]]["note"], -i, p) for i, p in enumerate(lot) if not total(p)]
+        nom = max(reste, key=reste.get)
+        neufs = [x for x in neufs if permis(x[2], nom)]
+        if neufs:
+            ajouter(max(neufs, key=lambda x: x[:2])[2], nom)
+            next(iter(jobs.values()))["decouverte"] = True
+    while sum(faits.values()) < limite:
+        choix = [(reste[n], valeur(p, n), -i, p, n) for n in reste if reste[n] > 0 for i, p in enumerate(lot) if permis(p, n)]
+        if not choix:
+            break
+        _, _, _, p, nom = max(choix, key=lambda x: x[:3])
+        ajouter(p, nom)
+    return sorted(jobs.values(), key=lambda j: -j["note"])
+
+
+# ---------------------------------------------------------------- passage complet
+def en_production(en_cours: dict, bilan: dict) -> tuple[dict, Counter]:
+    """Vidéos encore attendues des montages lancés : ({compte: n}, {(morceau, compte): n})."""
+    par_compte, par_son = Counter(), Counter()
+    for cid, v in (en_cours or {}).items():
+        lot = list((v.get("pistes") or {"": v}).values())
+        reste = (bilan.get(cid) or {}).get("restant", sum(int(x.get("nb") or 0) for x in lot))
+        for x in lot:
+            n = min(reste, int(x.get("nb") or 0))
+            reste -= n
+            par_compte[x.get("compte") or ""] += n
+            par_son[((x.get("artiste"), albums.cle_titre(x.get("titre") or "", x.get("artiste") or "")), x.get("compte") or "")] += n
+    return dict(par_compte), par_son
+
+
+def passage(cfg: dict, camps: dict, evals: dict, clips: list[dict], decisions: dict, etat: dict, tableau: dict, reg: dict,
+            sons: list[str], banque: dict, listes: dict, now: datetime, *, medias=None, perf=None, en_cours=None,
+            bilan=None, trouver=None, filtrer=None, autres=()) -> dict:
+    """Les 10 étapes du chef d'agence, sans rien lancer. `filtrer(jobs)` retire les pistes en attente (paroles, échecs)."""
+    r = regles(cfg)
+    lot, refus = pistes(camps, evals, sons, banque, listes, medias, cfg, now, trouver)
+    for j in autres:       # campagnes sans son séparé (interview, vidéo officielle 2424) : inventaire existant réutilisé
+        if (j["campagne"], albums.cle_titre(j["titre"], j["artiste"])) not in {(p["campagne"], p["morceau"]) for p in lot} \
+                and j.get("mode") == "base" and exploitation.campagne_ok(camps[j["campagne"]], now.astimezone(PARIS).date().isoformat()):
+            lot.append({**{k: j[k] for k in ("campagne", "artiste", "titre", "source")}, "projet": bool(j.get("projet")), "max": j["nb"],
+                        "mode": "base", "options": j.get("options", ""), "morceau": albums.cle_titre(j["titre"], j["artiste"]),
+                        "secondes_artiste": 13.0 * j["nb"]})
+            refus.pop(j["campagne"], None)
+    if filtrer:
+        gardees = {(j["campagne"], j["titre"]) for j in filtrer([dict(p, nb=1) for p in lot])}
+        for p in lot:
+            if (p["campagne"], p["titre"]) not in gardees:
+                refus[f"{p['campagne']}/{p['titre']}"] = "en attente (paroles à relire ou échecs répétés)"
+        lot = [p for p in lot if (p["campagne"], p["titre"]) in gardees]
+    scores = {}
+    for cid, c in camps.items():
+        siennes = [p for p in lot if p["campagne"] == cid]
+        if exploitation.campagne_ok(c, now.astimezone(PARIS).date().isoformat()):
+            cle = (evals.get(cid) or {}).get("artiste") or ""
+            sec = secondes_artiste(banque, cle)
+            matiere = (0.5 if siennes else 0) + 0.5 * min(1.0, sec / 120)
+            scores[cid] = {**noter(cid, c, etat, now, r["poids"], matiere, historique_artiste(perf, cle), r["vues_jour_reference"]),
+                           "titre": c.get("titre"), "eligible": bool(siennes), "motif": refus.get(cid, "")}
+    prod, prod_son = en_production(en_cours, bilan or {})
+    notes = {k: v["note"] for k, v in scores.items()}
+    valide = planning(cfg, tableau, clips, decisions, camps, reg, now, r["objectifs"]["couverture_heures"], False, notes)
+    complet = planning(cfg, tableau, clips, decisions, camps, reg, now, r["objectifs"]["couverture_heures"], True, notes)
+    besoins = besoins_comptes(cfg, tableau, complet, prod, now)
+    stock = Counter(prod_son)
+    par_code = {c["code"]: c for c in clips if c.get("code")}
+    for code, v in tableau["videos"].items():
+        if v["etat"] in ("pret", "planifie", "buffer", "examiner", "paroles") and code in par_code:
+            stock[((par_code[code].get("artiste"), reg[code]["morceau"]), v["compte"])] += 1
+    jobs = repartir(besoins, lot, camps, scores, stock, cfg, perf)
+    alertes = []
+    for nom, b in besoins.items():
+        if not b["operationnel"]:
+            alertes.append({"type": "compte", "compte": nom, "texte": f"{nom} : hors planning ({'pause' if tableau['comptes'][nom]['pause'] else 'connexion Buffer à rétablir'})"})
+            continue
+        if b["a_valider"]:
+            alertes.append({"type": "validation", "compte": nom, "nombre": b["a_valider"], "disponibles": b["a_examiner"],
+                            "texte": f"{nom} : il manque {b['a_valider']} vidéo(s) validée(s) pour 48 h ({b['a_examiner']} à examiner)"})
+        lance = sum(j["nb"] for j in jobs if j["compte"] == nom)
+        if b["a_produire"] > lance:
+            pourquoi = "limite de ce passage atteinte" if jobs else "aucune campagne utilisable : " + ("; ".join(sorted(set(refus.values()))) or "aucune campagne active")
+            alertes.append({"type": "production", "compte": nom, "nombre": b["a_produire"] - lance,
+                            "texte": f"{nom} : {b['a_produire'] - lance} vidéo(s) encore à trouver ({pourquoi})"})
+    for code, x in complet["collisions"].items():
+        alertes.append({"type": "collision", "code": code, "texte": f"{code} : mêmes extraits que {x[0]['avec']} sur l'autre compte le même jour"})
+    return {"maj": now.isoformat(timespec="seconds"), "besoins": besoins, "classement": dict(sorted(scores.items(), key=lambda x: -x[1]["note"])),
+            "jobs": jobs, "refus": refus, "planning": valide, "planning_avec_examen": complet, "alertes": alertes}
+
+
+def preparer(jobs: list[dict], evals: dict, ambiance, duree: str) -> list[dict]:
+    """Met les montages au format de lancement habituel. `projet` : une entrée « en cours » par morceau ET par compte."""
+    out, rang = [], Counter()
+    for j in jobs:
+        n = j["deja"] + rang[(j["artiste"], j["titre"])]
+        rang[(j["artiste"], j["titre"])] += j["nb"]
+        out.append({**j, "projet": True, "par_compte": True, "deja": n, "duree": duree, "mode": j.get("mode") or "son",
+                    "contraintes": (evals.get(j["campagne"]) or {}).get("contraintes", []),
+                    "options": f"{j.get('options') or '--tags ' + ambiance(n)} --compte {j['compte']}"})
+    return out
+
+
+def pour_studio(p: dict) -> dict:
+    """Vue enregistrée dans data/agence.json (privé), lue par Studio."""
+    lignes = lambda x: [{"compte": l["compte"], "quand": l["quand"].isoformat(), "code": l["code"], "etat": l["etat"]}  # noqa: E731
+                        for l in x["lignes"]]
+    return {"maj": p["maj"], "besoins": p["besoins"], "alertes": p["alertes"], "planning": lignes(p["planning_avec_examen"]),
+            "a_couvrir": [{"compte": x["compte"], "quand": x["quand"].isoformat()} for x in p["planning_avec_examen"]["manquants"]],
+            "classement": [{"campagne": k, **{x: v[x] for x in ("titre", "note", "detail", "incertitude", "eligible", "motif", "jours_utiles")}}
+                           for k, v in p["classement"].items()],
+            "lancements": [{k: j[k] for k in ("campagne", "titre", "compte", "nb", "note")} for j in p["jobs"]]}

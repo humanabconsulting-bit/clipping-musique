@@ -41,6 +41,12 @@ def canaux(org_id: str) -> list[dict]:
     return gql(q, {"organizationId": org_id})["channels"]
 
 
+def etat_canal(channel_id: str) -> dict:
+    """{isDisconnected, isLocked} : la chaîne peut-elle recevoir une programmation ? (lecture seule)"""
+    return gql("query D($input: ChannelInput!) { channel(input: $input) { isDisconnected isLocked } }",
+               {"input": {"id": channel_id}})["channel"]
+
+
 def programmer(channel_id: str, service: str, texte: str, video_url: str, quand_iso: str | None,
                titre: str | None = None, notification: bool = False) -> str:
     """Programme une vidéo. Retourne l'id du post Buffer (ou lève une erreur).
@@ -125,8 +131,7 @@ if __name__ == "__main__":
             for c in canaux(o["id"]):
                 etat = ""
                 try:
-                    r = gql("""query D($input: ChannelInput!) { channel(input: $input) { isDisconnected isLocked } }""",
-                            {"input": {"id": c["id"]}})["channel"]
+                    r = etat_canal(c["id"])
                     etat = ("DÉCONNECTÉ" if r.get("isDisconnected") else "connecté") + (" (verrouillé)" if r.get("isLocked") else "")
                 except Exception:  # noqa: BLE001 — champ absent de l'API : on n'affiche que la présence
                     etat = "présent"

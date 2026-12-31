@@ -42,6 +42,14 @@ Détail et historique de chaque décision : `HISTORIQUE.md` (à lire seulement s
 9. Modes : `son`, `base` (la vidéo fournie reste le fil conducteur avec son son, ~30 % d'extraits, jamais 2 de suite ni au
    1er plan), `react` (streamer en haut 1/3, jamais le react d'un autre artiste). Rallonge auto ≤ 12 s (`musique/rallonge.py`).
 
+## Chef d'agence V2 et extraits entre comptes (31/12)
+- Interrupteur `agence.chef_v2` (`config/reglages.json`, dépôt privé) ; `false` = retour immédiat à l'ancien chef.
+- Par compte : 3 vidéos par jour, 9 utilisables pour 72 h dont 6 validées pour 48 h (`musique/chef.py`).
+- Même morceau plusieurs fois le même jour : permis, mais JAMAIS les mêmes extraits (passage, paroles, images, 1re image,
+  enchaînement) sur les deux comptes le même jour (`musique/registre.py`).
+- Une seule définition du stock (`musique/exploitation.py`) ; albums : `musique/albums.py` ; la clé Buffer doit ouvrir la
+  chaîne exacte du compte (`musique/comptes.py`). Essai sans rien lancer : `outils/simulation_chantier1.py`.
+
 ## Écritures par compte (validées — ne pas modifier sans accord)
 - **@clipgamebybon4 : calligraphie rose** (16/12, M0050) ; référence de qualité = **M0176** (28/12). Monsieur La Doulaise,
   lettres #FFB6D5, halo #DA76A2, un mot à la fois, ~660 px max, `\bord1.6`, x 540 ; texte dessiné en 2× puis réduit

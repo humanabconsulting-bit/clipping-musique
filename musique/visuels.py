@@ -299,7 +299,7 @@ def moment_voulu(p: dict, voulus: set, d: float, pris: list) -> float | None:
 def choisir_plans(plans: list[dict], coupes: list[tuple[float, float, float]], graine: str,
                   paroles: list[dict] | None = None, themes: dict | None = None,
                   recents: dict | None = None, ouvertures_interdites: dict | None = None,
-                  intro_artiste: bool = False) -> list[dict]:
+                  intro_artiste: bool = False, reservees: dict | None = None) -> list[dict]:
     """Associe un plan à chaque segment (debut, fin, energie du segment).
     - ouvertures_interdites (23/12, règle 10) : vidéos sources déjà utilisées en OUVERTURE pour ce son → jamais
       au 1er segment (la 1re image sert de miniature) ;
@@ -317,23 +317,24 @@ def choisir_plans(plans: list[dict], coupes: list[tuple[float, float, float]], g
         n = next((k for k, x in enumerate(coupes) if x[0] >= 4), len(coupes))
         try:
             debut = _placer([p for p in plans if p.get("origine") == "artiste"], coupes[:n], graine, paroles, themes,
-                            recents, ouvertures_interdites, False)
+                            recents, ouvertures_interdites, False, reservees)
             return debut + (choisir_plans([p for p in plans if p.get("origine") != "artiste"], coupes[n:], graine,
-                                          paroles, themes, recents) if coupes[n:] else [])
+                                          paroles, themes, recents, reservees=reservees) if coupes[n:] else [])
         except VisuelsRefuses:
             pass           # pas assez de matière pour cette composition : alternance habituelle
     try:
-        return _placer(plans, coupes, graine, paroles, themes, recents, ouvertures_interdites, False)
+        return _placer(plans, coupes, graine, paroles, themes, recents, ouvertures_interdites, False, reservees)
     except VisuelsRefuses:
         # Deuxième essai borné : remplir depuis le début et réserver les sources longues.
-        return _placer(plans, coupes, graine, paroles, themes, recents, ouvertures_interdites, True)
+        return _placer(plans, coupes, graine, paroles, themes, recents, ouvertures_interdites, True, reservees)
 
 
-def _placer(plans, coupes, graine, paroles, themes, recents, ouvertures_interdites, compact):
+def _placer(plans, coupes, graine, paroles, themes, recents, ouvertures_interdites, compact, reservees=None):
     rng = random.Random(graine)
     sources = {p.get("origine") for p in plans}
     from . import variantes
-    choix, utilises, ref, fenetres = [], {}, None, {}
+    # `reservees` (31/12) : moments déjà pris par l'AUTRE compte pour ce morceau, interdits ici
+    choix, utilises, ref, fenetres = [], {}, None, {k: list(v) for k, v in (reservees or {}).items()}
     interdites = ouvertures_interdites or {}
     for (a, b, energie) in coupes:
         d = b - a
