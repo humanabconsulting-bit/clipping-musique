@@ -118,10 +118,13 @@ def besoins_comptes(cfg: dict, tableau: dict, plan: dict, en_production: dict, n
         ouvert = k["ok"] is True and not k["pause"]
         validees = n["buffer"] + n["planifie"] + n["pret"]
         prod = en_production.get(nom, 0)
-        couvert = validees + n["examiner"] + prod
+        # 31/12 : déjà montées, en attente de la relecture des paroles par le propriétaire. Elles ne sont PAS utilisables
+        # (ni planning, ni réserve), mais en refaire d'autres ne servirait à rien : elles réduisent le besoin de production.
+        relire = sum(1 for v in tableau["videos"].values() if v["etat"] == "paroles" and v["compte"] == nom)
+        couvert = validees + n["examiner"] + prod + relire
         out[nom] = {"operationnel": ouvert, "connexion": k.get("connexion"), "objectif_48h": obj48, "objectif_72h": obj72,
                     "programmees": n["buffer"], "confirmees": k.get("confirmees", 0), "validees": n["planifie"] + n["pret"],
-                    "a_examiner": n["examiner"], "en_production": prod,
+                    "a_examiner": n["examiner"], "en_production": prod, "a_relire": relire,
                     "couvert_48h": sum(1 for x in lignes if x["etat"] != "examiner" and x["quand"] < now + timedelta(hours=48)),
                     "a_valider": max(0, obj48 - validees) if ouvert else 0,
                     "a_produire": max(0, obj72 - couvert) if ouvert else 0}
@@ -355,6 +358,9 @@ def passage(cfg: dict, camps: dict, evals: dict, clips: list[dict], decisions: d
         if b["a_valider"]:
             alertes.append({"type": "validation", "compte": nom, "nombre": b["a_valider"], "disponibles": b["a_examiner"],
                             "texte": f"{nom} : il manque {b['a_valider']} vidéo(s) validée(s) pour 48 h ({b['a_examiner']} à examiner)"})
+        if b["a_relire"]:
+            alertes.append({"type": "paroles", "compte": nom, "nombre": b["a_relire"],
+                            "texte": f"{nom} : {b['a_relire']} vidéo(s) attendent la relecture des paroles"})
         lance = sum(j["nb"] for j in jobs if j["compte"] == nom)
         if b["a_produire"] > lance:
             pourquoi = "limite de ce passage atteinte" if jobs else "aucune campagne utilisable : " + ("; ".join(sorted(set(refus.values()))) or "aucune campagne active")

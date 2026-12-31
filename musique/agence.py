@@ -886,6 +886,41 @@ def duree_cible() -> str:
     return f"{production.DUREE_MIN}-{production.DUREE_MAX}"
 
 
+def rattacher_v2(evals, campagnes, clips, decisions, listes, reg, lancees, inventaire) -> list[tuple]:
+    """Chef V2 : chaque nouvelle vidéo rejoint la campagne qui l'a demandée, avec le compte de son montage.
+    Album : seulement les vidéos demandées POUR cette campagne et de titre certain (jamais les anciennes)."""
+    from . import albums
+    out = []
+    for cid, ev in evals.items():
+        if ev["decision"] != "PRODUIRE":
+            continue
+        camp = lambda c: decisions.get(c["id"], {}).get("campagne")  # noqa: E731
+        siennes = [c for c in clips if (camp(c) or lancees.get(c.get("demande"))) == cid
+                   and (cid not in listes or albums.rapprocher(c, decisions.get(c["id"], {}), campagnes[cid], cid,
+                                                              listes[cid], reg)["niveau"] == "certain")]
+        if cid not in listes:          # campagne d'UN morceau : une vidéo montée pour un compte précis, au titre exact
+            siennes += [c for c in clips_campagne(clips, ev["artiste"], titre_morceau(campagnes[cid]))
+                        if c.get("compte_cible") and c.get("demande") and not camp(c) and c not in siennes]
+        for c in siennes:
+            d = decisions.setdefault(c["id"], {})
+            d.setdefault("campagne", cid)
+            if inventaire["videos"][c["code"]]["etat"] in ("reference", "essai", "archive", "opposition", "ecartee",
+                                                           "conflit_compte", "doublon"):
+                continue
+            if c.get("compte_cible") and not d.get("chaine_prevue"):
+                d["chaine_prevue"] = c["compte_cible"]
+                out.append((c["code"], c["compte_cible"]))
+    return out
+
+
+def deja_livree(j: dict, clips: list[dict], videos: dict) -> bool:
+    """Garde-fou : une demande identique dont toutes les vidéos existent (et n'ont pas été refusées) n'est jamais relancée."""
+    ident = identifiant_demande(j)
+    vivantes = [c for c in clips if c.get("demande") == ident
+                and videos.get(c["code"], {}).get("etat") not in ("opposition", "ecartee", "archive", "sans_fichier")]
+    return len(vivantes) >= int(j.get("nb") or 1)
+
+
 def identifiant_demande(j: dict) -> str:
     """28/12 : identifiant UNIQUE d'une demande de montage (campagne, morceau, compte, numéro de variante, concept,
     version). Deux demandes strictement identiques sont bloquées par le contrôle des doublons ; des variantes
@@ -1424,7 +1459,11 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
                    stats_titres, medias=reg, assets=assets, tracklist=tracklist, resoudre=resoudre)
     if v2:
         listes = albums.tracklists(campagnes, etat.get("tracklists"))     # albums vérifiés pendant ce passage compris
-        contexte_stock = (*contexte_stock[:-1], listes)
+        # 31/12 : les nouvelles vidéos sont rattachées AVANT le calcul des besoins (sinon elles semblent ne pas exister
+        # et le chef refait les mêmes). En simulation : sur une copie, rien n'est modifié.
+        dec_v2 = decisions if actif else copy.deepcopy(decisions)
+        res["comptes"] += rattacher_v2(evals, campagnes, clips, dec_v2, listes, reg, etat.get("demandes_lancees") or {}, inventaire)
+        contexte_stock = (*contexte_stock[:2], dec_v2, *contexte_stock[3:-1], listes)
         inventaire = exploitation.tableau(*contexte_stock)
         empreintes = {**registre.empreintes_sources(reg, lire(DATA / "empreintes_sources.json", {})), **EMPREINTES}
         paroles_v = lire(DATA / "paroles_verifiees.json", {}) or {}
@@ -1433,13 +1472,14 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
             js = retirer_echecs(js, evals, clips, passages or [], interruptions, moteur, images, maintenant_utc)
             return filtrer_attentes(js, evals, clips, decisions, paroles_v) if a.get("attendre_paroles_studio") is True else js
         res["chef"] = chef.passage(
-            cfg, campagnes, evals, clips, decisions, etat, inventaire,
-            registre.construire(clips, decisions, empreintes, inventaire["videos"], lire(DATA / "reservations_extraits.json", []),
+            cfg, campagnes, evals, clips, dec_v2, etat, inventaire,
+            registre.construire(clips, dec_v2, empreintes, inventaire["videos"], lire(DATA / "reservations_extraits.json", []),
                                 maintenant_utc),
             sons, banque or {}, listes, maintenant_utc, perf=_perf(), en_cours=en_cours,
             bilan=production.bilan_lancements(en_cours, clips), filtrer=utilisables,
             trouver=lambda cid, cle, t: audio_campagne(reg or {}, cid, cle, t, sons), autres=jobs)
         jobs = chef.preparer(res["chef"]["jobs"], evals, ambiance, duree_cible()) if assets else []
+        jobs = [j for j in jobs if not deja_livree(j, clips, inventaire["videos"])]
     jobs = [] if v2 and not assets else jobs if v2 else retirer_echecs(jobs, evals, clips, passages or [], interruptions, moteur, images, maintenant_utc)
     if not v2:
         jobs = jobs[: a["montages_max_par_passage"]]
@@ -1497,18 +1537,9 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
     # rattacher les vidéos à leur campagne et leur choisir un compte
     tz = ZoneInfo(cfg.get("fuseau", "Europe/Paris"))
     for cid, ev in evals.items():
-        if ev["decision"] != "PRODUIRE":
+        if ev["decision"] != "PRODUIRE" or v2:       # V2 : déjà fait plus haut (rattacher_v2), horaire = planning unique
             continue
-        lancees = etat.get("demandes_lancees") or {}
-        if v2:       # album : seulement les vidéos demandées POUR cette campagne et de titre certain (jamais les anciennes)
-            siennes = [c for c in clips if (decisions.get(c["id"], {}).get("campagne") or lancees.get(c.get("demande"))) == cid
-                       and (cid not in listes or albums.rapprocher(c, decisions.get(c["id"], {}), campagnes[cid], cid,
-                                                                  listes[cid], reg)["niveau"] == "certain")]
-            if cid not in listes:      # campagne d'UN morceau : une vidéo montée pour un compte précis, au titre exact
-                siennes += [c for c in clips_campagne(clips, ev["artiste"], titre_morceau(campagnes[cid]))
-                            if c.get("compte_cible") and c.get("demande") and not decisions.get(c["id"], {}).get("campagne") and c not in siennes]
-        else:
-            siennes = clips_campagne(clips, ev["artiste"], titre_morceau(campagnes[cid]))
+        siennes = clips_campagne(clips, ev["artiste"], titre_morceau(campagnes[cid]))
         for c in siennes:
             d = decisions.get(c["id"], {})
             if actif:
@@ -1516,11 +1547,6 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
                 d.setdefault("campagne", cid)
             if strict and (d.get("campagne") not in (None,cid) or inventaire["videos"][c["code"]]["etat"] in
                            ("reference","essai","archive","opposition","ecartee","conflit_compte","doublon")):
-                continue
-            if v2:                                    # le compte est celui du montage ; l'horaire vient du planning unique
-                if actif and c.get("compte_cible") and not d.get("chaine_prevue"):
-                    d["chaine_prevue"] = c["compte_cible"]
-                    res["comptes"].append((c["code"], c["compte_cible"]))
                 continue
             if not d.get("chaine_prevue") and etat_stock(c, decisions) == "prete" and not c.get("nudite"):
                 ch = None
