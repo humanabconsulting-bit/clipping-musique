@@ -10,7 +10,7 @@ from unittest import mock
 
 import numpy as np
 
-from musique import artistes_sources, calage, controle_export, controles, morceaux, ouverture, paroles, recherche_paroles as rp, run
+from musique import agence, artistes_sources, calage, controle_export, controles, morceaux, ouverture, paroles, recherche_paroles as rp, run
 from musique import paroles_verifiees as pv
 
 MUET = lambda *a, **k: None  # noqa: E731
@@ -111,6 +111,48 @@ class Paroles(unittest.TestCase):
         self.assertEqual(len(rp.du_brief("Paroles :\n" + "\n".join("ligne %d" % i for i in range(8))).splitlines()), 8)
 
 
+class Audit(unittest.TestCase):
+    """Compléments de l'audit du 31/12 : écart nul par défaut, réécoute, mauvais passage, sources successives, reprise."""
+
+    def test_ecart_nul_prefere(self):
+        lignes = [{"debut": 4.0 * k, "texte": f"alpha{k} bravo{k} charlie{k} delta{k}"} for k in range(6)]
+        e = [{"debut": 4.0 * k + i, "fin": 4.0 * k + i + .3, "mot": f"{m}{k}"} for k in range(6) for i, m in enumerate(("alpha", "bravo", "charlie", "delta"))]
+        self.assertEqual(calage.decalage_lignes(lignes, e, 0)["ecart"], 0.0)
+        e[0]["debut"] = 23.0                                                   # un mot mal entendu ne décale pas tout
+        self.assertEqual(calage.decalage_lignes(lignes, e, 0)["ecart"], 0.0)
+        loin = [dict(w, debut=w["debut"] + 6) for w in e[1:]]                   # vraie autre intro : l'écart est retrouvé
+        self.assertAlmostEqual(calage.decalage_lignes(lignes, loin, 0)["ecart"], 6.0, delta=1)   # le calage au mot près se fait ensuite
+
+    def test_refrain_au_mauvais_passage(self):
+        ici = [f"montagne{k}" for k in range(32)]
+        ailleurs = [f"rivière{k}" for k in range(32)]
+        e = [{"debut": .5 * k, "fin": .5 * k + .3, "mot": m} for k, m in enumerate(ici + ailleurs)]
+        inverse = [{"debut": .5 * k, "fin": .5 * k + .3, "mot": m} for k, m in enumerate(ailleurs + ici)]
+        genres = lambda m: {(x["genre"], x["gravite"]) for x in calage.controler(m, 32, e)["anomalies"]}
+        self.assertIn(("mauvais_passage", "grave"), genres(inverse))
+        self.assertFalse(any(g == "mauvais_passage" for g, _ in genres(e)))
+
+    def test_ecoute_incomplete_jamais_verte(self):
+        e = [{"debut": 30 + .4 * k, "fin": 30.3 + .4 * k, "mot": f"mot{k}"} for k in range(30)]
+        m = [{"debut": .4 * k, "fin": .4 * k + .3, "mot": f"mot{k}"} for k in range(105)]
+        self.assertIn("ecoute_incomplete", {x["genre"] for x in calage.controler(m, 44, e, [(2.0, 43.0)])["anomalies"]})
+
+    def test_trou_reecoute_une_seule_fois(self):
+        e, appels = [{"debut": 30 + .4 * k, "fin": 30.3 + .4 * k, "mot": f"m{k}"} for k in range(30)], []
+
+        def ecoute(son, *a):
+            appels.append(son)
+            return [{"debut": .5 * k, "fin": .5 * k + .3, "mot": f"n{k}"} for k in range(28)], "fr"
+        with mock.patch.object(paroles.montage, "extraire_audio", side_effect=lambda s, d, *a: d):
+            r = paroles.completer_ecoute(e, Path("mixe.wav"), Path("voix.wav"), [(2.0, 43.0)], 44, {}, "fr", "", MUET, ecoute)
+            self.assertGreater(sum(w["debut"] < 30 for w in r), 40)
+            self.assertEqual(sum(w["debut"] >= 30.5 for w in r), sum(w["debut"] >= 30.5 for w in e))
+            self.assertLessEqual(len(appels), 6)
+            n = len(appels)
+            self.assertEqual(paroles.completer_ecoute(r, Path("mixe.wav"), Path("voix.wav"), [(2.0, 43.0)], 44, {}, "fr", "", MUET, ecoute), r)
+            self.assertEqual(len(appels), n)                                   # déjà entendu : rien n'est relancé
+
+
 class Bibliotheque(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.TemporaryDirectory()
@@ -126,6 +168,20 @@ class Bibliotheque(unittest.TestCase):
         return {"code": code, "artiste": "a", "titre": "T", "version": "a_t.mp3", "signature": {"duree": 100, "sha256": "x"},
                 "textes": [], "moteur": "m1", "passages": [{"debut": debut, "fin": debut + 30, "code": code,
                 "rapport": {"controle": {"etat": etat, "anomalies": []}, "entendus": []}}], **k}
+
+    def test_sources_dans_l_ordre_et_reprise_apres_correction(self):
+        b = {"morceaux": {}}
+        f = morceaux.fiche(b, "a", "T")
+        for s in ("lrclib", "2424", "proprietaire"):
+            morceaux.ajouter_texte(f, s, [{"debut": None, "texte": f"texte {s} numéro {k}"} for k in range(4)])
+        self.assertEqual([o for o, _ in morceaux.textes_classes(f, "a_t.mp3")], ["fichier_paroles", "paroles_2424", "bibliotheque"])
+        morceaux.suspendre(f, "a_t.mp3", "paroles impossibles à caler", "m1")
+        f["suspension"]["le"] = "2099-01-01T00:00:00+00:00"
+        self.assertEqual([x["id"] for x in agence.suspendus_studio(b, "m1")], ["a|t"])
+        self.assertEqual(agence.suspendus_studio(b, "m2"), [])                 # moteur corrigé : reprise
+        morceaux.FICHIER.write_text(json.dumps(b))
+        pv.FICHIER.write_text(json.dumps({"a|t|a_t.mp3": {"maj": "2099-01-02T00:00:00Z"}}))
+        self.assertFalse(morceaux.suspendu(morceaux.lire_base()["morceaux"]["a|t"], "a_t.mp3", "m1"))
 
     def test_11_correction_sur_plusieurs_variantes(self):
         k = pv.cle("a", "T", "a_t.mp3")
@@ -259,7 +315,7 @@ class Ouverture(unittest.TestCase):
         self.assertEqual(self.choisir([a, b], interdits={"a_1.mp4": [0]})["nom"], "a_2.mp4")
         self.assertEqual(self.choisir([a, dict(b, officiel=True)])["nom"], "a_2.mp4")
         self.assertIsNone(self.choisir([a], empreintes_interdites=["ff"], empreinte=lambda *x: "ff"))
-        self.assertTrue(self.choisir([a], seul_artiste=lambda p: False)["ouverture"]["a_verifier"])
+        self.assertTrue(self.choisir([a], seul_artiste=lambda p, t: False)["ouverture"]["a_verifier"])
 
     def test_15_clip_montrant_un_autre_artiste(self):
         m = {"nuitduo": {"a", "autre"}}
@@ -272,9 +328,9 @@ class Ouverture(unittest.TestCase):
         f = {"accord": True}
         self.assertTrue(any("ouverture" in x for x in controles.publiable(c, f, {"statut": "approuve", "approuve_par": "exception"})))
         self.assertFalse(any("ouverture" in x for x in controles.publiable(c, f, {"statut": "approuve"})))
-        self.assertEqual(ouverture.confirmees([{"id": "1", "ouverture": {"source": "a.mp4"}}], {"1": {"statut": "approuve"}}), {"a.mp4"})
+        self.assertEqual(ouverture.confirmees([{"id": "1", "ouverture": {"source": "a.mp4"}}], {"1": {"statut": "approuve"}}), {"a.mp4": [(0.0, 1.5)]})
         self.assertEqual(ouverture.confirmees([{"id": "1", "ouverture": {"source": "a.mp4"}}],
-                                              {"1": {"statut": "approuve", "approuve_par": "exception"}}), set())
+                                              {"1": {"statut": "approuve", "approuve_par": "exception"}}), {})
 
 
 class Export(unittest.TestCase):

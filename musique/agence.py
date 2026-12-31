@@ -1084,6 +1084,14 @@ def retirer_suspendus(jobs, evals, base, moteur) -> list[dict]:
     return out
 
 
+def suspendus_studio(base: dict, moteur: str) -> list[dict]:
+    """Morceaux en attente des paroles du propriétaire, pour « Mes interventions » de Studio."""
+    from . import morceaux
+    return [{"id": k, "artiste": f.get("artiste", ""), "titre": f.get("titre", ""), "motif": f["suspension"]["motif"], "le": f["suspension"]["le"]}
+            for k, f in sorted((base.get("morceaux") or {}).items())
+            if f.get("suspension") and morceaux.suspendu(f, f["suspension"].get("version", ""), moteur)][:30]
+
+
 # ------------------------------------------------------------------------------------------ 4. validation
 def a_presenter(clips: list[dict], decisions: dict, cfg: dict) -> list[dict]:
     """Vidéos prêtes, pas encore approuvées, refusées ni notifiées."""
@@ -1493,6 +1501,7 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
         def utilisables(js):
             js = retirer_echecs(js, evals, clips, passages or [], interruptions, moteur, images, maintenant_utc)
             js = retirer_suspendus(js, evals, base_morceaux, moteur)
+            etat["morceaux_suspendus"] = suspendus_studio(base_morceaux, moteur)
             return filtrer_attentes(js, evals, clips, decisions, paroles_v) if a.get("attendre_paroles_studio") is True else js
         res["chef"] = chef.passage(
             cfg, campagnes, evals, clips, dec_v2, etat, inventaire,

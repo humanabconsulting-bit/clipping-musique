@@ -35,6 +35,11 @@ def lire_base() -> dict:
     if not isinstance(b, dict) or not isinstance(b.get("morceaux"), dict):
         raise ValueError("Bibliothèque de morceaux invalide, écriture annulée")
     integrer_fournies(b, lire(FICHIER.with_name("paroles_fournies.json"), {}) or {})
+    corrigees = lire(pv.FICHIER, {}) or {}
+    for k, f in b["morceaux"].items():           # mots corrigés dans Studio depuis la suspension : le morceau repart
+        s = f.get("suspension")
+        if s and str((corrigees.get(f"{k}|{s.get('version')}") or {}).get("maj") or "")[:19] > str(s["le"])[:19]:
+            f.pop("suspension")
     return b
 
 
@@ -113,15 +118,22 @@ def ajouter_texte(f: dict, source: str, lignes: list[dict], *, version: str | No
     return True
 
 
+NOMS = {"proprietaire": "fichier_paroles", "2424": "paroles_2424"}
+
+
+def textes_classes(f: dict | None, version: str | None) -> list[tuple[str, list[dict]]]:
+    """[(origine, lignes)] du plus sûr au moins sûr : propriétaire, 2424, paroles synchronisées, autres. Tous sont essayés avant de
+    changer de passage. Les horaires ne servent que s'ils viennent du même enregistrement ; sinon : texte seul."""
+    out = []
+    for t in sorted((f or {}).get("textes") or [], key=lambda x: (RANG.get(x["source"], 9), x.get("version") != version, not x.get("synchronise"))):
+        sur = t.get("version") in (None, version) or compatible(
+            f["versions"].get(t["version"]) or {}, f["versions"].get(version) or {}) == MEME_VERSION
+        out.append((NOMS.get(t["source"], "bibliotheque"), [{"debut": h if sur else None, "texte": x} for h, x in t["lignes"]]))
+    return out[:4]
+
+
 def meilleur_texte(f: dict | None, version: str | None) -> tuple[str, list[dict]] | None:
-    """(origine, lignes). Les horaires ne servent que s'ils viennent du même enregistrement ; sinon : texte seul."""
-    if not f or not f.get("textes"):
-        return None
-    t = min(f["textes"], key=lambda x: (RANG.get(x["source"], 9), x.get("version") != version, not x.get("synchronise")))
-    sur = t.get("version") in (None, version) or compatible(
-        f["versions"].get(t["version"]) or {}, f["versions"].get(version) or {}) == MEME_VERSION
-    lignes = [{"debut": h if sur else None, "texte": x} for h, x in t["lignes"]]
-    return ("fichier_paroles" if t["source"] == "proprietaire" else "bibliotheque"), lignes
+    return next(iter(textes_classes(f, version)), None)
 
 
 def noter_passage(f: dict, version: str, debut: float, fin: float, code: str, rapport: dict) -> None:

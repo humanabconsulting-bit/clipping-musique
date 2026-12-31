@@ -95,19 +95,23 @@ def fenetres(a: dict, duree: float, debut_min: float = 0.0, debut_max: float | N
 
 
 def officielles(medias: dict) -> set[str]:
-    """Fichiers dont la provenance est certaine : clip ou teaser officiel reçu avec une campagne."""
+    """Clips et teasers officiels reçus avec une campagne : regardés en premier. D'autres personnes y apparaissent (vu le 31/12 :
+    M0216 s'ouvrait sur une figurante) → une image de ces fichiers n'est « sûre » qu'une fois confirmée par le propriétaire."""
     return {e.split("/")[-1] for m in ((medias or {}).get("medias") or {}).values() if m.get("type") in ("teaser", "clip", "clip_officiel")
             for e in m.get("emplacements") or []}
 
 
-def confirmees(clips: list[dict], decisions: dict) -> set[str]:
-    """Sources déjà vues en ouverture dans une vidéo que le propriétaire a lui-même approuvée : la question n'est plus posée."""
-    out = set()
+def confirmees(clips: list[dict], decisions: dict) -> dict[str, list[tuple[float, float]]]:
+    """{source: [(début, fin)]} : moments déjà vus en ouverture dans une vidéo que le propriétaire a lui-même approuvée. Le MOMENT
+    est confirmé, pas tout le fichier."""
+    out: dict[str, list] = {}
     for c in clips:
         d = decisions.get(c.get("id")) or {}
         o = c.get("ouverture") or {}
         if o.get("source") and (d.get("ouverture_ok") or d.get("statut") == "approuve" and d.get("approuve_par") != "exception"):
-            out.add(o["source"].split("#")[0])
+            p = (c.get("plans") or [{}])[0]
+            t = float(p.get("debut_source") if p.get("debut_source") is not None else p.get("depart") or 0)
+            out.setdefault(o["source"].split("#")[0], []).append((t, t + float(p.get("duree") or 1.5)))
     return out
 
 
@@ -134,11 +138,15 @@ def choisir(plans: list[dict], duree: float, chemin, analyses: dict | None = Non
     for source in (neufs, [p for p in lot if p not in neufs]):       # une source déjà ouverte : en dernier recours
         # on ne télécharge pas toute la banque : les plus nettes et les plus variées d'abord
         ordre = sorted(source, key=lambda p: (rang(p), p["nom"] not in analyses, -min(p.get("largeur") or 0, p.get("hauteur") or 0), p["nom"]))
-        for p in ordre[:maximum]:
+        lus: set[str] = set()
+        for p in ordre:
             cle = p["nom"].split("#")[0]
-            # assez de choix : inutile de télécharger et d'analyser le reste de la banque
-            if any(c[0] == 0 for c in candidats) or len({c[2] for c in candidats if c[0] <= 2}) >= 3 and cle not in analyses:
-                break
+            # assez de choix : inutile de télécharger d'autres FICHIERS ; mais toutes les scènes d'un fichier déjà lu sont comparées
+            if cle not in lus:
+                if len(lus) >= maximum or any(c[0] == 0 for c in candidats) or \
+                        len({c[2] for c in candidats if c[0] <= 2}) >= 3 and cle not in analyses:
+                    continue
+                lus.add(cle)
             try:
                 if (analyses.get(cle) or {}).get("version") != VERSION:
                     analyses[cle] = analyser(Path(chemin(p)))
@@ -150,7 +158,8 @@ def choisir(plans: list[dict], duree: float, chemin, analyses: dict | None = Non
                 if chevauche((pris or {}).get(p["nom"], []), f["depart"] - base, duree):
                     continue
                 r = rang(p)
-                candidats.append((0 if f["gros_plan"] and r == 1 else 1 if f["net"] and r == 1 else 2 if f["net"] else 3,
+                # plusieurs visages : on ne sait pas lequel est l'artiste → après toute image où une seule personne est nette
+                candidats.append((3 if not f["seul"] or not f["net"] else 0 if f["gros_plan"] and r == 1 else 1 if r == 1 else 2,
                                   -f["note"], p["nom"], p, f, base))
         if any(c[0] <= 2 for c in candidats):
             break
@@ -159,7 +168,7 @@ def choisir(plans: list[dict], duree: float, chemin, analyses: dict | None = Non
             h = empreinte(chemin(p), f["depart"], f["centre"])
             if any(distance(h, x) <= SEUIL_DEBUT + 2 for x in empreintes_interdites if x):
                 continue
-        sur = bool(f["net"] and f["seul"] and (seul_artiste is None or seul_artiste(p)))
+        sur = bool(f["net"] and f["seul"] and (seul_artiste is None or seul_artiste(p, f["depart"])))
         return {"nom": p["nom"], "plan": dict(p, centre_visage=f["centre"]), "depart": round(f["depart"] - base, 2),
                 "duree": round(duree, 3), "origine": "artiste",
                 "ouverture": {"visage": f["taille"], "gros_plan": f["gros_plan"], "seul": f["seul"], "a_verifier": not sur,

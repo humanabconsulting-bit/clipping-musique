@@ -164,7 +164,11 @@ def decalage_lignes(lignes: list[dict], entendus: list[dict], debut: float) -> d
     for e in essais:
         essais[e] = note(e)
     haut = max(essais.values())
-    bons = [e for e, v in essais.items() if v >= haut - 0.02]
+    # l'écart nul est l'hypothèse normale (même enregistrement) : un ou deux mots de mieux ailleurs ne la renversent pas
+    if haut and essais[0.0] >= haut - max(0.05, 2.0 / len(lot)):
+        haut_zero = essais[0.0]
+        essais = {0.0: haut_zero}
+    bons = [e for e, v in essais.items() if v >= haut - 0.02] or [0.0]
     ecart = min(bons, key=abs)
     # plusieurs écarts voisins aussi bons (la marge des lignes) : on prend le milieu du groupe contenant le meilleur
     groupe = [e for e in bons if abs(e - ecart) <= 1.5]
@@ -418,12 +422,37 @@ def controler(mots: list[dict], duree: float, entendus: list[dict] | None = None
                 trous.append((libre, w["debut"], dedans))
         libre = max(libre, min(w["fin"], w["debut"] + 1.5))
     for a, b, s in trous:
-        noter("absence_chant", "grave" if s >= TROU_GRAVE else "legere", a, b, f"{s:.0f} s chantées sans paroles")
+        ou = " au début" if a < 0.5 else " à la fin" if b > duree - 0.5 else ""
+        noter("absence_chant", "grave" if s >= TROU_GRAVE else "legere", a, b, f"{s:.0f} s chantées sans paroles{ou}")
+    # écoute trop pauvre pour juger la synchronisation : jamais présentée comme « satisfaisante »
+    sourd = 0.0
+    te0 = [-9.0, *te, duree + 9.0]
+    for x, y in zip(te0, te0[1:]):
+        if y - x > 3 and (entendus or voix):
+            sourd += sum(max(0.0, min(b, y) - max(a, x)) for a, b in voix or [])
+    if voix and sourd >= 0.35 * max(sum(b - a for a, b in voix), 0.1):
+        noter("ecoute_incomplete", "legere", 0, duree, f"{sourd:.0f} s chantées non reconnues : synchronisation à écouter")
+    # mauvais passage : par tranches de 8 s, les mots entendus sont absents ici mais affichés ailleurs dans la vidéo
+    mal = []
+    for k in range(int(duree // 8) + 1):
+        a, b = 8.0 * k, 8.0 * (k + 1)
+        ici = [w for w in entendus if a <= w["debut"] < b and len(norm(w["mot"])) > 3]
+        pres = [norm(w["mot"]) for w in mots if a - 2 <= w["debut"] < b + 2]
+        loin = [norm(w["mot"]) for w in mots if not a - 4 <= w["debut"] < b + 4]
+        if len(ici) >= 6 and len(pres) >= 4:
+            pr = sum(any(ressemble(norm(w["mot"]), x) for x in pres) for w in ici) / len(ici)
+            lo = sum(any(ressemble(norm(w["mot"]), x) for x in loin) for w in ici) / len(ici)
+            if pr < 0.2:
+                mal.append((a, b, lo))
+    for a, b, lo in mal:
+        noter("mauvais_passage", "grave" if lo >= 0.5 or len(mal) >= 2 else "legere", a, min(b, duree),
+              "paroles d'un autre moment du morceau" if lo >= 0.5 else "paroles différentes de ce qui est entendu")
     if not chant:
         noter("chant_inconnu", "legere", 0, duree, "passages chantés non mesurés")
-    rapides = [w for w in mots if w["fin"] - w["debut"] < 0.05]
-    if len(rapides) > max(3, 0.1 * len(mots)) and not serres:
-        noter("mots_trop_courts", "legere", rapides[0]["debut"], rapides[-1]["debut"], f"{len(rapides)} mots sous 0,05 s")
+    # temps d'affichage réel : un mot reste à l'écran jusqu'au suivant
+    rapides = [x for x, y in zip(mots, mots[1:]) if y["debut"] - x["debut"] < 0.08]
+    if len(rapides) > max(3, 0.12 * len(mots)) and not serres:
+        noter("lisibilite", "legere", rapides[0]["debut"], rapides[-1]["debut"], f"{len(rapides)} mots affichés moins de 0,08 s")
     # répétition : une même phrase affichée plus de fois qu'elle n'est entendue
     seq = [norm(w["mot"]) for w in mots]
     ent = " ".join(norm(w["mot"]) for w in entendus)

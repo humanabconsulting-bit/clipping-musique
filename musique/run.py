@@ -613,10 +613,21 @@ def _choix_football(c: dict, params: dict, cfg: dict, source: Path, segs_beat: l
 def _ouvrir_sur_artiste(c: dict, choix: list[dict], params: dict, cfg: dict, qmin: int, faits: list, log) -> list[dict]:
     """31/12 (chantier 4) : le 1er plan montre l'artiste, clairement. Le reste du montage n'est pas touché."""
     from . import artistes_sources, ouverture
-    if c.get("demo") or not choix or choix[0]["origine"] in ("base", "football") or cfg.get("ouverture_artiste", True) is not True:
+    if c.get("demo") or not choix or choix[0]["origine"] == "football" or cfg.get("ouverture_artiste", True) is not True:
         return choix
     memes = variantes.meme_son(faits, c["artiste"], c.get("titre_son", ""), c["code"])
     d = choix[0]["duree"]
+    if choix[0]["origine"] == "base":            # vidéo fournie par le propriétaire : gardée si une personne s'y voit dès le début
+        try:
+            p0 = choix[0]["plan"]
+            t0 = float(p0.get("debut") or 0) + float(choix[0]["depart"] or 0)
+            vue = ouverture.fenetres(ouverture.analyser(Path(visuels.chemin_plan(p0))), min(d, 1.5), max(0.0, t0 - 0.3), t0 + min(d, 1.5) + 0.3)
+            if any(f["net"] for f in vue):
+                c["ouverture"] = {"exigee": True, "a_verifier": not vue[0]["seul"], "source": choix[0]["nom"], "visage": vue[0]["taille"],
+                                  "motif": "" if vue[0]["seul"] else "confirmer que c'est bien l'artiste sur la première image"}
+                return choix
+        except Exception as e:  # noqa: BLE001
+            log(f"   ouverture de la base non mesurée ({type(e).__name__})", "alerte")
     try:
         plans = visuels.filtrer_qualite(visuels.plans_banque(c["artiste"], ["artiste"], titre=c.get("titre_son") or ""), qmin,
                                         lambda *a: None, regles_qualite(params, cfg))
@@ -630,15 +641,16 @@ def _ouvrir_sur_artiste(c: dict, choix: list[dict], params: dict, cfg: dict, qmi
     plans = [p for p in plans if not artistes_sources.exclu(artistes_sources.profil_fichier(
         p["nom"].split("#")[0], c["artiste"], clips, morceaux_, ann), permis)]
 
-    sures = ouverture.officielles(lire(DATA / "medias.json", {})) | ouverture.confirmees(clips, lire(DATA / "decisions.json", {}) or {})
+    sures = ouverture.confirmees(clips, lire(DATA / "decisions.json", {}) or {})
     officielles = ouverture.officielles(lire(DATA / "medias.json", {}))
     plans = [dict(p, officiel=p["nom"].split("#")[0] in officielles) for p in plans]
 
-    def seul(p):
+    def seul(p, t):
         prof = artistes_sources.profil_fichier(p["nom"].split("#")[0], c["artiste"], clips, morceaux_, ann)
         if prof["artistes"] - {artistes_sources.slug(c["artiste"])} or prof.get("passages"):
             return False
-        return p["nom"].split("#")[0] in sures or prof["origine"] == "annotation" and bool(prof["artistes"])
+        return any(a - 2 <= t <= b + 2 for a, b in sures.get(p["nom"].split("#")[0], [])) or \
+            prof["origine"] == "annotation" and bool(prof["artistes"])
     memoire = DATA / "ouvertures_analyse.json"
     analyses = lire(memoire, {}) or {}
     n = len(analyses)
@@ -775,7 +787,7 @@ def _morceau(c: dict) -> dict | None:
         return None
 
 
-def _paroles_connues(c: dict, verifiees: list[dict] | None) -> tuple | None:
+def _paroles_connues(c: dict, verifiees: list[dict] | None) -> list[tuple]:
     """Texte à caler, du plus sûr au moins sûr : corrigé par le propriétaire (dont les horaires ne tiennent pas), puis
     bibliothèque du morceau. Les horaires viennent toujours du même enregistrement, sinon seul le texte sert."""
     from . import morceaux
@@ -786,8 +798,10 @@ def _paroles_connues(c: dict, verifiees: list[dict] | None) -> tuple | None:
             if len(bloc) == 8 or k == len(verifiees) - 1:
                 lignes.append({"debut": None, "texte": " ".join(bloc)})
                 bloc = []
-        return "fichier_paroles", lignes
-    return morceaux.meilleur_texte(_morceau(c), Path(c.get("source") or "").name)
+        connu = [("fichier_paroles", lignes)]
+    else:
+        connu = []
+    return connu + morceaux.textes_classes(_morceau(c), Path(c.get("source") or "").name)
 
 
 def _autre_passage(c: dict, etat: dict, params: dict, cfg: dict, refuses: list, log) -> bool:
@@ -902,7 +916,7 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
                     refuses.append((c["debut"], c["fin"]))
                     ok = len(refuses) < 3 and _autre_passage(c, etat, params, cfg, refuses, log)
                     _relever(dict(c, debut=refuses[-1][0], fin=refuses[-1][1]), etat, rapport, signature,
-                             "" if ok or len(refuses) < 2 else "paroles impossibles à caler sur plusieurs passages")
+                             "" if ok or params.get("essai") or params.get("refaire") else f"paroles impossibles à caler ({len(refuses)} passage(s) essayé(s))")
                     if not ok:
                         raise RuntimeError(f"paroles non synchronisables ({e}) : vidéo non montée") from e
                     duree, a_recaler, rapport = c["fin"] - c["debut"], None, {}
@@ -937,8 +951,9 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
             + (" — à vérifier dans la salle" if bil["a_verifier"] else ""))
         if not c.get("demo"):
             # contrôle AVANT le montage : ce qui sera réellement affiché, comparé à ce qui est chanté
-            entendus = locals().get("rapport", {}).get("entendus") or []
-            ctl = c["controle_paroles"] = paroles.calage.controler(mots, duree, entendus)
+            ecoute = locals().get("rapport", {}) or {}
+            ctl = c["controle_paroles"] = paroles.calage.controler(mots, duree, ecoute.get("entendus") or [], ecoute.get("voix"))
+            c["controle_paroles"]["niveau"] = {"defectueux": "rouge", "avertissement": "orange"}.get(ctl["etat"], "orange" if bil["a_verifier"] else "vert")
             if ctl["etat"] == "defectueux":
                 raise RuntimeError("paroles défectueuses avant montage : " + " ; ".join(x["detail"] for x in ctl["anomalies"]))
     # en mise en page react, le haut est le visage du streamer : pas d'accroche sauf si demandée exprès
@@ -1031,6 +1046,7 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
             elif c["mode"] == "base":
                 choix = _choix_base(c, source, segs, params, cfg, fiche, qmin, log, mots,
                                     lire(CLIPS, []) + etat.get("prets", []), autres, emp)
+                choix = _ouvrir_sur_artiste(c, choix, params, cfg, qmin, lire(CLIPS, []) + etat.get("prets", []), log)
             else:
                 faits = lire(CLIPS, []) + etat.get("prets", [])
                 choix = _choix_son(c, params, cfg, fiche, segs, qmin, mots, faits, log, autres, emp)

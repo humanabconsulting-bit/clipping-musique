@@ -221,17 +221,57 @@ def _caler_et_controler(lignes: list[dict], entendus: list[dict], duree: float, 
     return meilleur[1], meilleur[2]
 
 
+def completer_ecoute(mots: list[dict], mixe: Path, voix: Path, presence: list, duree: float, cfg: dict, langue, consigne: str,
+                     log=print, transcrire=None) -> list[dict]:
+    """La reconnaissance saute parfois de longs moments chantés (M0216 : rien entre 0 et 30 s). Chaque trou où la voix chante est
+    réécouté UNE fois, sur un extrait court, voix seule puis morceau complet. Sans mesure de voix : trous de plus de 8 s."""
+    ts = sorted(w["debut"] for w in mots)
+    trous, avant = [], 0.0
+    for t in [*ts, duree]:
+        chante = sum(max(0.0, min(b, t) - max(a, avant)) for a, b in presence) if presence else (t - avant if t - avant > 8 else 0)
+        # quelques mots isolés ne prouvent pas une écoute : un trou continue tant que le débit reste sous 1 mot pour 3 s
+        if chante >= 4:
+            if trous and avant - trous[-1][1] < 3:
+                trous[-1][1] = t
+            else:
+                trous.append([avant, t])
+        avant = max(avant, t)
+    if not trous:
+        return mots
+    transcrire = transcrire or montage.transcrire
+    modele, faisceau = cfg.get("modele_whisper_paroles", "large-v3-turbo"), int(cfg.get("faisceau_whisper", 5))
+    for a, b in trous[:3]:
+        a, b, meilleur = max(0.0, a - 0.5), min(duree, b + 0.5), []
+        for son in dict.fromkeys((voix, mixe)):
+            trouves = []
+            for k in range(max(1, round((b - a) / 14))):          # morceaux courts : la reconnaissance décroche moins
+                pas = (b - a) / max(1, round((b - a) / 14))
+                d0 = a + k * pas
+                extrait = montage.extraire_audio(son, mixe.with_name(f"ecoute_{Path(son).stem}_{d0:.0f}.wav"), d0, min(pas + 0.4, duree - d0))
+                ecoute, _ = transcrire(extrait, modele, langue, consigne, faisceau)
+                trouves += [dict(w, debut=w["debut"] + d0, fin=w["fin"] + d0) for w in ecoute if w["debut"] < pas]
+            if len(trouves) > len(meilleur):
+                meilleur = trouves
+            if len(meilleur) >= 0.8 * (b - a):
+                break
+        anciens = [w for w in mots if a <= w["debut"] < b]
+        if len(meilleur) > len(anciens):
+            mots = sorted([w for w in mots if not a <= w["debut"] < b] + meilleur, key=lambda w: w["debut"])
+            log(f"   passage mal entendu réécouté ({a:.0f}–{b:.0f} s) : {len(anciens)} → {len(meilleur)} mots")
+    return mots
+
+
 def paroles_passage(audio_passage: Path, dossier: Path, cfg: dict, fichier_paroles: Path | None,
                     debut_dans_morceau: float, langue: str | None = None, log=print,
                     fiche: dict | None = None, titre: str = "", rapide: bool = False,
-                    rapport: dict | None = None, lignes_connues: tuple | None = None, duree_morceau: float | None = None) -> tuple[list[dict], str, str]:
+                    rapport: dict | None = None, lignes_connues: list[tuple] | None = None, duree_morceau: float | None = None) -> tuple[list[dict], str, str]:
     """Mots horodatés (relatifs au passage), langue, source utilisée.
 
     Ordre : 1) paroles fournies ; 2) paroles trouvées en ligne (son déjà sorti) ; 3) reconnaissance automatique
     améliorée (voix séparée, modèle plus précis, consigne avec le nom de l'artiste et son vocabulaire).
     Les paroles 1) et 2) sont VÉRIFIÉES contre ce qui est entendu (double vérification) avant d'être utilisées.
-    31/12 (chantier 4) : calage et contrôle par `calage.py`. `lignes_connues` = (origine, lignes) de la bibliothèque du
-    morceau, essayées avant Internet. `rapport` reçoit la méthode, le contrôle et les mots entendus.
+    31/12 (chantier 4) : calage et contrôle par `calage.py`. `lignes_connues` = [(origine, lignes)] de la bibliothèque du
+    morceau, essayées l'une après l'autre avant Internet. `rapport` reçoit la méthode, le contrôle et les mots entendus.
     Lève ParolesDefectueuses si aucun calage ne tient : le montage coûteux n'est pas lancé.
     """
     fiche = fiche or {}
@@ -274,18 +314,25 @@ def paroles_passage(audio_passage: Path, dossier: Path, cfg: dict, fichier_parol
                                           int(cfg.get("faisceau_whisper", 5)))
     corrections = {**cfg.get("corrections", {}), **fiche.get("corrections", {})}
     # 1) fichier fourni, 2) paroles en ligne
-    rapport["entendus"] = mots
-    sources = []
-    if lignes_connues:
-        sources.append(lignes_connues)
-    if fichier_paroles and fichier_paroles.exists():
-        sources.append(("fichier_paroles", fichier_paroles))
-    elif not lignes_connues and cfg.get("paroles_en_ligne", True):
-        f = chercher_en_ligne(fiche.get("nom", ""), titre, dossier, log, duree_morceau)
-        if f:
-            sources.append(("paroles_en_ligne", f))
-    for nom_source, f in sources:
+    mots = completer_ecoute(mots, audio_passage, source_audio, presence, duree, cfg, langue or fiche.get("langue") or cfg.get("langue"),
+                            consigne, log)
+    rapport["entendus"], rapport["voix"] = mots, presence
+
+    def sources():
+        """Une source après l'autre ; Internet seulement si rien de ce que nous avons déjà ne tient sur ce passage."""
+        if fichier_paroles and fichier_paroles.exists():
+            yield "fichier_paroles", fichier_paroles
+        yield from lignes_connues or []
+        if cfg.get("paroles_en_ligne", True) and not (fichier_paroles and fichier_paroles.exists()):
+            f = chercher_en_ligne(fiche.get("nom", ""), titre, dossier, log, duree_morceau)
+            if f:
+                yield "paroles_en_ligne", f
+    vues = []
+    for nom_source, f in sources():
         lignes = lire_paroles(f) if isinstance(f, Path) else f
+        if lignes in vues:                                       # même texte déjà refusé : inutile de recommencer
+            continue
+        vues.append(lignes)
         alignes, info = _caler_et_controler(lignes, mots, duree, debut_dans_morceau, presence, log)
         accord = info["accord"]
         if alignes and accord >= calage.ACCORD_MIN and info["controle"]["etat"] != "defectueux":
