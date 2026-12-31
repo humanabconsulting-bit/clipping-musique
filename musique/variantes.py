@@ -164,3 +164,12 @@ def controler(video: Path, duree: float, c: dict, clips: list[dict], log=print) 
     if r.get("quasi_doublon"):
         log(f"   ⚠ vidéo très proche de {r['quasi_doublon']} ({int(r['ressemblance'] * 100)} % de ressemblance)", "alerte")
     return r
+
+
+def lignee(c: dict, clips: list[dict]) -> set[str]:
+    """Codes de toutes les versions successives que `c` remplace (M0225 → M0221 → M0210)."""
+    parents, out, code = {x.get("code"): x.get("corrige_de") for x in clips}, set(), c.get("corrige_de")
+    while code and code not in out:
+        out.add(code)
+        code = parents.get(code)
+    return out

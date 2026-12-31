@@ -1231,8 +1231,9 @@ def etape_montage() -> None:
             _controle_typo(c, cfg, fini)   # P1 : preuve + diagnostic typo attachés au rendu
             # vidéos vraiment différentes (étape 2, 23/12) : empreinte + comparaison avec le même son
             # 28/12 : vidéos du même son terminées ENTRE-TEMPS (montages en parallèle) relues avant le contrôle
-            deja_faits = [x for x in _clips_frais() + etat["prets"] if not x.get("essai")
-                          and (not c.get("corrige_de") or x.get("code") != c["corrige_de"])]
+            deja_faits = [x for x in _clips_frais() + etat["prets"] if not x.get("essai")]
+            remplacees = variantes.lignee(c, deja_faits)       # jamais comparée aux versions qu'elle remplace
+            deja_faits = [x for x in deja_faits if x.get("code") not in remplacees]
             c.update(variantes.controler(fini, c["duree"], c, deja_faits, log))
             if c.get("meme_debut") and c.get("_rendu"):
                 # miniature en double : on remplace SEULEMENT l'ouverture (≈ 0,5 s), le reste du montage est gardé
