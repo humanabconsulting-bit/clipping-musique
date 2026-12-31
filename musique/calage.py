@@ -220,7 +220,41 @@ def caler_sur_lignes(lignes: list[dict], entendus: list[dict], duree: float, deb
                     t0 = t1 - len(trou) / DEBIT_MAX
             _repartir(trou, t0, t1)
         out += bouts
-    return _finir(out, duree)
+    return _finir(_ordonner(out), duree)
+
+
+def _ordonner(mots: list[dict]) -> list[dict]:
+    """Les mots s'affichent TOUJOURS dans l'ordre du texte (M0222 : fin d'une ligne et début de la suivante mélangés). Les mots
+    entendus qui se suivent servent de repères ; entre deux repères, un groupe mal ordonné est replacé en entier."""
+    lot = [w for w in mots if "debut" in w]
+    if all(x["debut"] <= y["debut"] for x, y in zip(lot, lot[1:])):
+        return mots
+    meilleur, avant = {}, {}                       # plus longue suite croissante de mots entendus
+    for i in (k for k, w in enumerate(lot) if w.get("entendu")):
+        j = max((k for k in meilleur if lot[k]["debut"] < lot[i]["debut"]), key=lambda k: meilleur[k], default=None)
+        meilleur[i], avant[i] = 1 + (meilleur[j] if j is not None else 0), j
+    i, reperes = max(meilleur, key=meilleur.get, default=None), []
+    while i is not None:
+        reperes.insert(0, i)
+        i = avant[i]
+    for i, j in zip([-1, *reperes], [*reperes, len(lot)]):
+        groupe = lot[i + 1:j]
+        bas = lot[i]["debut"] if i >= 0 else float("-inf")
+        haut = lot[j]["debut"] if j < len(lot) else float("inf")
+        t = [bas, *(w["debut"] for w in groupe), haut]
+        if not groupe or all(x <= y for x, y in zip(t, t[1:])):
+            continue
+        n = len(groupe)
+        t0 = lot[i]["fin"] if i >= 0 else haut - 0.32 * n
+        t1 = haut if j < len(lot) else t0 + 0.32 * n
+        if n > DEBIT_MAX * max(t1 - t0, 0.001):
+            t0 = max(bas + 0.08, t1 - n / DEBIT_MAX)
+            if i >= 0:
+                lot[i]["fin"] = min(lot[i]["fin"], t0)
+        for w in groupe:
+            w.pop("entendu", None)
+        _repartir(groupe, t0, t1)
+    return lot
 
 
 # ------------------------------------------------------------------------------------------------ texte seul
