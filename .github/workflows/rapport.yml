@@ -3,9 +3,10 @@ name: Rapport quotidien (Telegram)
 # Chaque soir : nouvelles campagnes, vidéos produites, publications programmées, performances, gains, blocages.
 # Envoyé au propriétaire par son bot Telegram (gratuit). Sans le secret TELEGRAM_BOT_TOKEN : rien n'est envoyé.
 # Journal public : une seule ligne de statut (« rapport envoyé » ou la raison), jamais le contenu du rapport.
+# 31/12 : envoi automatique COUPÉ, les notifications passent par Studio. Pour le remettre : retirer les « # » des 2 lignes.
 on:
-  schedule:
-    - cron: "41 19 * * *"      # ≈ 20 h 41 heure de France (les tâches planifiées de GitHub partent souvent en retard)
+  # schedule:
+  #   - cron: "41 19 * * *"      # ≈ 20 h 41 heure de France
   workflow_dispatch:
 
 permissions:
