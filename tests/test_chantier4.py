@@ -167,6 +167,18 @@ class Bibliotheque(unittest.TestCase):
         morceaux.ajouter_texte(f, "proprietaire", [{"debut": None, "texte": "corrigé"}])
         self.assertEqual(f["historique"][-1]["ancien"]["lignes"][0][1], "le vrai texte")            # version précédente gardée
 
+    def test_fichier_de_paroles_fourni_par_la_campagne(self):
+        m = {"medias": {"x": {"nom_fichier": "duo-nuit.lrc", "artiste": "duo", "titre": "Nuit claire"},
+                        "y": {"nom_fichier": "autre.lrc", "artiste": "duo", "titre": "Autre"}}}
+        internet = mock.Mock(return_value=None)
+        base = {"morceaux": {}}
+        n = morceaux.preparer(base, [("duo", "Nuit claire")], {}, internet, medias=m, telecharger=lambda x: "[00:01.00] lune rouge")
+        self.assertEqual((n, internet.call_count), (1, 0))                            # ressource officielle avant Internet
+        self.assertEqual(next(iter(base["morceaux"].values()))["textes"][0]["source"], "2424")
+        casse = mock.Mock(side_effect=OSError)
+        morceaux.preparer({"morceaux": {}}, [("duo", "Nuit claire")], {}, internet, medias=m, telecharger=casse)
+        self.assertEqual(internet.call_count, 1)                                      # illisible : source suivante
+
     def test_paroles_collees_dans_studio(self):
         (morceaux.FICHIER.parent / "paroles_fournies.json").write_text(json.dumps({"a|t": {
             "artiste": "a", "titre": "T", "lignes": ["le vrai texte"], "le": "2026-12-31T10:00:00.000Z"}}))

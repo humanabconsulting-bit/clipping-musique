@@ -207,7 +207,18 @@ def a_preparer(base: dict, listes: dict, evals_artistes: dict, noms: dict, maxim
     return list(dict.fromkeys(out))[:maximum]
 
 
-def preparer(base: dict, lot: list[tuple[str, str]], noms: dict, chercher, medias: dict | None = None, briefs: dict | None = None) -> int:
+def lire_emplacement(media: dict) -> str:
+    """Contenu d'un petit fichier texte déjà rangé dans une Release privée (« release:<tag>/<nom> »)."""
+    import subprocess
+    import tempfile
+    tag, nom = next(x for x in media["emplacements"] if x.startswith("release:"))[8:].split("/", 1)
+    with tempfile.TemporaryDirectory() as d:
+        subprocess.run(["gh", "release", "download", tag, "-p", nom, "-D", d], check=True, capture_output=True, timeout=60)
+        return (Path(d) / nom).read_text(encoding="utf-8", errors="ignore")[:200_000]
+
+
+def preparer(base: dict, lot: list[tuple[str, str]], noms: dict, chercher, medias: dict | None = None, briefs: dict | None = None,
+             telecharger=None) -> int:
     from . import recherche_paroles as rp
     from .paroles import lignes_de
     n = 0
@@ -217,6 +228,18 @@ def preparer(base: dict, lot: list[tuple[str, str]], noms: dict, chercher, media
         bloc = rp.du_brief((briefs or {}).get((cle, titre), ""))
         if bloc:
             n += ajouter_texte(f, "2424", lignes_de(bloc))
+            continue
+        fourni = False
+        for m in rp.fichiers_2424(medias or {}, cle, titre):            # .lrc / .srt / .vtt / .txt reçu avec la campagne
+            try:
+                lignes = lignes_de((telecharger or lire_emplacement)(m))
+            except Exception:  # noqa: BLE001 — fichier illisible : source suivante
+                continue
+            if lignes:
+                n += ajouter_texte(f, "2424", lignes)
+                fourni = True
+                break
+        if fourni:
             continue
         r = chercher(noms.get(cle, cle), titre)
         if r:
@@ -254,6 +277,7 @@ def main(argv=None) -> int:
         maximum = a.max or int((cfg.get("agence") or {}).get("paroles_preparees", 5))
         lot = a_preparer(base, listes, cles, noms, maximum)
         n += preparer(base, lot, noms, lambda x, t: recherche_paroles.en_ligne(x, t, log=lambda *_: None),
+                      medias=lire(DATA / "medias.json", {}) or {},
                       briefs={(v, t): actives[k].get("brief") or "" for k, v in cles.items() for t in listes.get(k, [])[:1]})
     if n:
         base["maj"] = maintenant()
