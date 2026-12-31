@@ -24,6 +24,9 @@ def verifier(posts: dict, clips: list[dict], decisions: dict, campagnes: dict, d
     Retourne {publiees, echecs, sans_lien, doublons, a_soumettre}."""
     res = {"publiees": [], "echecs": [], "sans_lien": [], "doublons": [], "a_soumettre": []}
     par_lien = {}
+    # 31/12 : comparaison par numéro de vidéo TikTok (avec ou sans « www », paramètres…) : fini les fausses alertes
+    numero = lambda x: (re.search(r"/video/(\d+)", str(x or "")) or [None, str(x or "")])[1]  # noqa: E731
+    connus = {numero(x) for k, v in (deja_soumis or {}).items() for x in (k, (v or {}).get("lien") if isinstance(v, dict) else "") if x}
     for c in clips:
         d = decisions.get(c["id"], {})
         envoyes = {}
@@ -57,7 +60,8 @@ def verifier(posts: dict, clips: list[dict], decisions: dict, campagnes: dict, d
         lien = d.get("lien_tiktok", "").split("?")[0]
         if lien and d.get("lien_tiktok") != lien:
             d["lien_tiktok"] = lien                    # anciens liens notés avec ?utm_… : nettoyés
-        if lien and camp.get("statut") in ACTIVES and lien not in deja_soumis and not d.get("doublon"):
+        if lien and camp.get("statut") in ACTIVES and numero(lien) not in connus and not d.get("doublon") \
+                and d.get("soumission_2424") in (None, "A_SOUMETTRE") and not d.get("soumise_le"):
             d.setdefault("soumission_2424", "A_SOUMETTRE")
             res["a_soumettre"].append({"code": c["code"], "campagne": d["campagne"], "lien": lien})
     for lien, codes in par_lien.items():
