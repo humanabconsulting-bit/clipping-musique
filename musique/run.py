@@ -496,7 +496,7 @@ def _choix_son(c: dict, params: dict, cfg: dict, fiche: dict, segs: list, qmin: 
             plans = visuels.filtrer_qualite(_visuels_pour(c, p, cfg, fiche, log, faits), qmin, log, regles_qualite(params, cfg))
             plans = [dict(x, regulier=True) if univers.categorie(x) == "artiste" else x for x in plans]
             choix = _choisir_libres(plans, segs, c, mots, cfg, recents, deja, autres, emp, log,
-                                    (c.get("composition") or {}).get("variante") == "E", evites)
+                                    (c.get("composition") or {}).get("variante") == "E", evites, params.get("ouverture_a") or "")
             pb = univers.motifs({univers.categorie(dict(x.get("plan") or {}, nom=x["nom"], origine=x["origine"])) for x in choix})
             if pb:
                 raise visuels.VisuelsRefuses(" ; ".join(pb))
@@ -511,11 +511,17 @@ def _choix_son(c: dict, params: dict, cfg: dict, fiche: dict, segs: list, qmin: 
 
 
 def _choisir_libres(plans, segs, c, mots, cfg, recents, deja, autres, emp, log, intro: bool = False,
-                    evites: list[dict] | None = None) -> list[dict]:
+                    evites: list[dict] | None = None, ouverture_a: str = "") -> list[dict]:
     """visuels.choisir_plans sans les moments déjà pris par l'autre compte. Banque trop pauvre : le montage se fait quand
     même, et le planning interdira de publier les deux vidéos le même jour."""
     from . import registre
     pris = registre.fenetres_prises(plans, autres or [], emp)
+    if ouverture_a:                       # moment réservé à la première image : jamais montré une 2e fois plus loin
+        nom, _, t = ouverture_a.rpartition("@")
+        for p in plans:
+            dt = float(t) - float(p.get("debut") or 0)
+            if p["nom"].split("#")[0] == nom and 0 <= dt <= float(p.get("duree") or 0):
+                pris.setdefault(p["nom"], []).append((dt - 0.3, dt + (segs[0][1] - segs[0][0]) + 0.3))
     args = (plans, segs, c["id"], mots, cfg.get("themes_paroles"), recents, deja, intro)
     for k, moi in enumerate(evites or []):
         if not moi:
@@ -688,6 +694,21 @@ def _ouvrir_sur_artiste(c: dict, choix: list[dict], params: dict, cfg: dict, qmi
             prof["origine"] == "annotation" and bool(prof["artistes"])
     memoire = DATA / "ouvertures_analyse.json"
     analyses = lire(memoire, {}) or {}
+    if params.get("ouverture_a"):         # moment choisi à la main : fichier@seconde
+        nom, _, t = str(params["ouverture_a"]).rpartition("@")
+        t = float(t)
+        p = next((p for p in plans if p["nom"].split("#")[0] == nom and float(p.get("debut") or 0) <= t
+                  and t + d <= float(p.get("debut") or 0) + float(p.get("duree") or 0)), None)
+        if not p or variantes.chevauche(dedans.get(p["nom"], []), t - float(p.get("debut") or 0), d):
+            raise RuntimeError(f"ouverture demandée impossible : {params['ouverture_a']} (absente, trop courte ou déjà utilisée)")
+        vue = ouverture.a_cet_instant(ouverture.analyser(Path(visuels.chemin_plan(p))), t)
+        if not vue:
+            raise RuntimeError(f"ouverture demandée : aucun visage assez visible à {t} s dans {nom}")
+        c["ouverture"] = {"exigee": True, "a_verifier": not vue["net"], "source": p["nom"], "visage": vue["taille"], "gros_plan": vue["gros_plan"],
+                          "seul": vue["seul"], "choisie": True, "motif": "" if vue["net"] else "vérifier que le visage est assez visible sur la première image"}
+        log(f"   ouverture choisie : {nom} à {t} s (visage {vue['taille']})")
+        return [{"nom": p["nom"], "plan": dict(p, centre_visage=vue["centre"]), "depart": round(t - float(p.get("debut") or 0), 2),
+                 "duree": round(d, 3), "origine": "artiste"}] + choix[1:]
     neuf = ouverture.choisir(plans, d, visuels.chemin_plan, analyses, variantes.ouvertures(memes),
                              [(x.get("empreinte") or {}).get("debut") for x in tous], variantes.empreinte_source,
                              seul, pris=dedans, log=log)
@@ -1455,6 +1476,7 @@ def main() -> int:
     p.add_argument("--refaire", default="", help="code d'une vidéo : mêmes images, paroles corrigées (bibliothèque)")
     p.add_argument("--ouverture-artiste", dest="ouverture_artiste", action="store_true",
                    help="avec --refaire : remplace seulement le 1er plan par une image claire de l'artiste")
+    p.add_argument("--ouverture-a", dest="ouverture_a", default="", help="première image choisie à la main : fichier@seconde")
     p.add_argument("--essai", action="store_true", help="vidéo de démonstration : jamais publiée")
     p.add_argument("--demande", default="", help="identifiant unique de la demande (variante, concept, version)")
     p.add_argument("--variante", default="", help="numéro de variante (lancement à la main de variantes différentes)")

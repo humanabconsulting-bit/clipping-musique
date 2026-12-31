@@ -107,6 +107,21 @@ def fenetres(a: dict, duree: float, debut_min: float = 0.0, debut_max: float | N
     return sorted(out, key=lambda x: -x["note"])
 
 
+def a_cet_instant(a: dict, t: float) -> dict | None:
+    """Moment choisi à la main : visage présent dès la 1re image et pendant la 1re seconde ? Sinon None."""
+    lot = [x for x in a["vues"] if t - 0.13 <= x[0] <= t + 1.0]
+    vus = [x for x in lot if x[1]]
+    if len(vus) < 2 or vus[0][0] > t + 0.3:
+        return None
+    centre = round(vus[0][1][0] / a["largeur"], 3)
+    tailles = sorted(r[0] for x in vus if (r := _apres_recadrage(x[1], a["largeur"], a["hauteur"], centre)))
+    if not tailles or tailles[len(tailles) // 2] < SEUL_MIN:
+        return None
+    taille = tailles[len(tailles) // 2]
+    return {"centre": centre, "taille": round(taille, 3), "gros_plan": taille >= GROS_PLAN, "seul": max(x[2] for x in vus) <= 1,
+            "net": taille >= NET and max(x[5] or 0 for x in vus) >= FACE_MIN}
+
+
 def officielles(medias: dict) -> set[str]:
     """Clips et teasers officiels reçus avec une campagne : regardés en premier. D'autres personnes y apparaissent (vu le 31/12 :
     M0216 s'ouvrait sur une figurante) → une image de ces fichiers n'est « sûre » qu'une fois confirmée par le propriétaire."""

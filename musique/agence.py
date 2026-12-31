@@ -894,8 +894,11 @@ def rattacher_v2(evals, campagnes, clips, decisions, listes, reg, lancees, inven
     for cid, ev in evals.items():
         if ev["decision"] != "PRODUIRE":
             continue
+        parente = {c.get("code"): decisions.get(c["id"], {}).get("campagne") for c in clips}
         camp = lambda c: decisions.get(c["id"], {}).get("campagne")  # noqa: E731
-        siennes = [c for c in clips if (camp(c) or lancees.get(c.get("demande"))) == cid
+        # une correction garde la campagne de la vidéo qu'elle corrige
+        siennes = [c for c in clips if not (c.get("essai") and not camp(c))
+                   and (camp(c) or lancees.get(c.get("demande")) or parente.get(c.get("corrige_de"))) == cid
                    and (cid not in listes or albums.rapprocher(c, decisions.get(c["id"], {}), campagnes[cid], cid,
                                                               listes[cid], reg)["niveau"] == "certain")]
         if cid not in listes:          # campagne d'UN morceau : une vidéo montée pour un compte précis, au titre exact

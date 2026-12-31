@@ -63,7 +63,7 @@ def planning(cfg: dict, tableau: dict, clips: list[dict], decisions: dict, camps
     # sinon le chef refabriquerait des vidéos qui existent déjà. Le vrai planning exige toujours un contrôle récent.
     comptes = {n: k for n, k in tableau["comptes"].items() if (k["ok"] is True or prevision and k.get("ancien")) and not k["pause"]}
     etats = ("pret", "examiner") if avec_examiner else ("pret",)
-    libres = [k for k, v in tableau["videos"].items() if v["etat"] in etats and v["compte"] in comptes and k in reg]
+    libres = [k for k, v in tableau["videos"].items() if v["etat"] in etats and not v.get("double") and v["compte"] in comptes and k in reg]
     jour_son = Counter((dates[k], reg[k]["compte"], reg[k]["morceau"]) for k in dates)
     slots = sorted((t, n) for n, k in comptes.items() for t in exploitation.creneaux(k, now, horizon))
     for t, nom in slots:
@@ -122,7 +122,7 @@ def besoins_comptes(cfg: dict, tableau: dict, plan: dict, en_production: dict, n
         prod = en_production.get(nom, 0)
         # 31/12 : déjà montées, en attente de la relecture des paroles par le propriétaire. Elles ne sont PAS utilisables
         # (ni planning, ni réserve), mais en refaire d'autres ne servirait à rien : elles réduisent le besoin de production.
-        relire = sum(1 for v in tableau["videos"].values() if v["etat"] == "paroles" and v["compte"] == nom)
+        relire = sum(1 for v in tableau["videos"].values() if (v["etat"] == "paroles" or v.get("correction_prevue")) and v["compte"] == nom)
         couvert = validees + n["examiner"] + prod + relire
         out[nom] = {"operationnel": ouvert, "connexion": k.get("connexion"), "objectif_48h": obj48, "objectif_72h": obj72,
                     "programmees": n["buffer"], "confirmees": k.get("confirmees", 0), "validees": n["planifie"] + n["pret"],

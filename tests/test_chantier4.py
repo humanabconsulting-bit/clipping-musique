@@ -414,6 +414,35 @@ class Export(unittest.TestCase):
 
 
 class Chef(unittest.TestCase):
+    def test_correction_et_ancienne_jamais_comptees_ensemble(self):
+        from datetime import datetime, timezone
+        from musique import exploitation as e
+        now = datetime(2031, 2, 1, 7, tzinfo=timezone.utc)
+        cfg = {"artistes": [{"cle": "a", "accord": True}], "agence": {"stock_strict": True},
+               "chaines": [{"nom": "@demo", "actif": True, "par_jour": 3, "heures": ["15:30"], "buffer_id": "b", "buffer_cle": "k"}]}
+        camps = {"c": {"statut": "REJOINTE", "statut_site": "en_cours", "budget_restant": 9.0, "date_fin": "2031-02-05"}}
+
+        def lot(da, dn, **plus):
+            clips = [{"id": i, "code": k, "artiste": "a", "titre_son": "t", "duree": 35, "video": {"type": "release", "nom": i + ".mp4", "tag": "t"}}
+                     for i, k in (("i", "M1"), ("j", "M2"))]
+            clips[1].update(corrige_de="M1", **plus)
+            b = {"chaine_prevue": "@demo", "campagne": "c"}
+            t = e.tableau(cfg, clips, {"i": {**b, **da}, "j": {**b, **dn}}, camps, {}, {"t": ["i.mp4", "j.mp4"]},
+                          {"@demo": {"ok": True, "le": now.isoformat()}}, now)
+            return t["videos"]["M1"], t["videos"]["M2"], t["comptes"]["@demo"]
+        a, n, k = lot({}, {})
+        self.assertEqual((a["etat"], a["corrigee_par"], n["etat"], k["examiner"]), ("corrigee", "M2", "examiner", 1))
+        a, n, k = lot({"statut": "approuve"}, {"statut": "approuve"})
+        self.assertEqual((a["etat"], n["etat"], k["stock"]), ("corrigee", "pret", 1))
+        a, n, k = lot({}, {"statut": "rejete"})                      # correction refusée : l'ancienne revient
+        self.assertEqual((a["etat"], k["examiner"]), ("examiner", 1))
+        a, n, k = lot({}, {}, essai=True)                             # un essai ne remplace rien
+        self.assertEqual((a["etat"], n["etat"]), ("examiner", "essai"))
+        a, n, k = lot({"statut": "approuve", "prevu_le": "2031-02-02T14:30:00+00:00"}, {})     # programmée : pas touchée
+        self.assertEqual((a["etat"], n.get("double"), k["examiner"]), ("planifie", True, 0))
+        a, n, k = lot({"lien_tiktok": "https://tiktok.com/@demo/video/1"}, {})
+        self.assertEqual(a["etat"], "publie")
+
     def test_defectueuse_ni_reserve_ni_a_examiner(self):
         from datetime import datetime, timezone
         from musique import exploitation as e
@@ -430,6 +459,9 @@ class Chef(unittest.TestCase):
             return t["videos"]["M1"], t["comptes"]["@demo"]["stock"]
         tas = [[30 + k * 0.004, "x"] for k in range(96)]
         self.assertEqual((etat(tas)[0]["etat"], etat(tas)[0]["categorie"], etat(tas)[1]), ("defectueuse", "bloquees", 0))
+        cfg["agence"]["corrections_prevues"] = ["M1"]
+        self.assertTrue(etat(tas)[0]["correction_prevue"])                             # le chef garde la place, sans refabriquer
+        cfg["agence"].pop("corrections_prevues")
         self.assertEqual(etat(tas, paroles_ok=True)[0]["etat"], "pret")                # le propriétaire a relu et accepté
         self.assertEqual(etat([[k * 0.11, "x"] for k in range(300)])[0]["etat"], "pret")    # rap à 9 mots/s : normal
         self.assertEqual(etat(tas, lien_tiktok="https://tiktok.com/@demo/video/1")[0]["etat"], "publie")   # publiée : intouchée
