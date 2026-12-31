@@ -36,6 +36,13 @@ test('publication effective : oEmbed refusé ou auteur différent → pas prête
   assert.equal((await auto.publique(L1, rep(200, { author_url: 'https://www.tiktok.com/@quelquun' }))).ok, false);
 });
 
+test('adresse sans « www » : contrôlée avec « www » (TikTok répond 400 sinon, vu en réel le 31/12)', async () => {
+  const vues = [];
+  const tiktok = async (u) => { vues.push(new URL(u).searchParams.get('url')); return { ok: true, status: 200, json: async () => ({ author_unique_id: 'comptetest' }) }; };
+  for (const h of ['tiktok.com', 'm.tiktok.com', 'www.tiktok.com']) assert.deepEqual(await auto.publique(`https://${h}/@comptetest/video/7`, tiktok), { ok: true });
+  assert.deepEqual([...new Set(vues)], ['https://www.tiktok.com/@comptetest/video/7']);
+});
+
 function donnees(agence) {
   const dir = F.preparerDonnees({ reglagesBruts: JSON.stringify({ auto_2424: { actif: true, dry_run: false }, agence,
     chaines: [{ nom: '@comptetest', actif: true }] }) });

@@ -33,8 +33,10 @@ function veto(commandes, code, now) {
 /** Vidéo publique ? oEmbed officiel de TikTok (sans session, lecture seule). `absente` = réponse nette, pas une panne. */
 async function publique(lien, fetcher = fetch) {
   const compte = (String(lien).match(/tiktok\.com\/@([^/]+)\//) || [])[1]?.toLowerCase() || '';
+  // 31/12 : TikTok répond « 400 » à une adresse sans « www » (forme donnée par Buffer) alors que la vidéo est en ligne.
+  const adresse = String(lien).replace(/^https:\/\/(?:m\.)?tiktok\.com\//i, 'https://www.tiktok.com/');
   try {
-    const r = await fetcher(`https://www.tiktok.com/oembed?url=${encodeURIComponent(lien)}`, { signal: AbortSignal.timeout(20000) });
+    const r = await fetcher(`https://www.tiktok.com/oembed?url=${encodeURIComponent(adresse)}`, { signal: AbortSignal.timeout(20000) });
     if (!r.ok) return { ok: false, raison: `oEmbed ${r.status}`, ...([400, 404, 410].includes(r.status) ? { absente: true } : {}) };
     const j = await r.json();
     const auteur = String(j.author_unique_id || (String(j.author_url || '').match(/@([^/?]+)/) || [])[1] || '').toLowerCase();

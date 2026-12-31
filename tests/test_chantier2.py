@@ -180,6 +180,24 @@ class Rapprochement(Base):
         self.assertNotIn("indisponible_le", self.dec)
         self.assertIn("lien_controle_le", self.dec)
 
+    def test_lien_sans_www_controle_avec_www(self):
+        """31/12, vu en réel : TikTok refuse (400) l'adresse sans « www » d'une vidéo pourtant en ligne."""
+        import io
+        from unittest import mock
+        vues = []
+
+        def ouvrir(q, timeout=0):
+            vues.append(q.full_url)
+            r = mock.MagicMock(status=200)
+            r.__enter__.return_value = r
+            r.read.return_value = io.BytesIO(b'{"author_unique_id": "clipgamebybon4"}').read()
+            return r
+        with mock.patch("urllib.request.urlopen", ouvrir):
+            for hote in ("tiktok.com", "m.tiktok.com", "www.tiktok.com"):
+                self.assertEqual(v._oembed(f"https://{hote}/@clipgamebybon4/video/7"), (200, "clipgamebybon4"))
+        self.assertEqual(len(set(vues)), 1)
+        self.assertIn("https%3A%2F%2Fwww.tiktok.com%2F", vues[0])
+
 
 class Performances(unittest.TestCase):
     def test_vues_24h_48h_7j_sans_toucher_aux_horaires(self):

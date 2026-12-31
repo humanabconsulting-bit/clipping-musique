@@ -297,6 +297,8 @@ def _oembed(lien):
     import urllib.error
     import urllib.parse
     import urllib.request
+    # 31/12 : TikTok répond « 400 » à une adresse sans « www » (forme donnée par Buffer) alors que la vidéo est en ligne.
+    lien = re.sub(r"^https://(?:m\.)?tiktok\.com/", "https://www.tiktok.com/", lien, flags=re.I)
     q = urllib.request.Request("https://www.tiktok.com/oembed?url=" + urllib.parse.quote(lien, safe=""),
                                headers={"User-Agent": "Mozilla/5.0"})
     try:
