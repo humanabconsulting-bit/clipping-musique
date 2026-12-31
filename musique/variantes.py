@@ -15,8 +15,6 @@ import subprocess
 import unicodedata
 from pathlib import Path
 
-import numpy as np
-
 NB_IMAGES = 8
 SEUIL_IMAGE = 10          # bits différents (sur 64) en dessous desquels deux images sont « presque identiques »
 SEUIL_DEBUT = 8           # 1re image : plus strict (miniature)
@@ -81,13 +79,14 @@ FILTRE_SANS_TEXTE = ("[0:v]split[a][b];[a]crop=iw:ih*0.36:0:0[h];[b]crop=iw:ih*0
                      "[h][l]vstack,scale=9:8:flags=area,format=gray")
 
 
-def _dhash(img: np.ndarray) -> int:
-    """dHash 64 bits d'une image en niveaux de gris 9×8."""
+def _dhash(img) -> int:
+    """dHash 64 bits d'une image en niveaux de gris 9×8 (tableau numpy)."""
     diff = img[:, 1:] > img[:, :-1]
     return int("".join("1" if b else "0" for b in diff.flatten()), 2)
 
 
 def _images(video: Path, temps: list[float]) -> list[int]:
+    import numpy as np          # ici seulement : la publication tourne sur une installation légère, sans numpy
     hs = []
     for t in temps:
         r = subprocess.run(["ffmpeg", "-loglevel", "error", "-ss", f"{t:.3f}", "-i", str(video), "-frames:v", "1",
