@@ -1573,7 +1573,8 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
         res["approuvees"] = approuver_par_exception(clips, decisions, cfg, maintenant_utc, commandes)
         etat.update(en_cours=en_cours, evaluations=evals, maj=maintenant_utc.isoformat(timespec="seconds"))
         etat.setdefault("journal", []).append({"le": maintenant_utc.isoformat(timespec="seconds"),
-                                               **{k: (len(v) if isinstance(v, list) else v) for k, v in res.items()}})
+                                               **{k: (len(v) if isinstance(v, list) else v) for k, v in res.items()
+                                                  if k != "chef"}})      # plan du chef : gardé dans etat["chef"], dates en texte
         etat["journal"] = etat["journal"][-500:]
     if actif:
         try:

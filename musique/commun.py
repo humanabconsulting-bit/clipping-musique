@@ -42,11 +42,18 @@ def lire(chemin: Path, defaut):
         return defaut
 
 
+def _en_texte(o):
+    """Une date oubliée ne doit jamais empêcher d'enregistrer (31/12 : montages lancés mais pas notés). Le reste échoue."""
+    if hasattr(o, "isoformat"):
+        return o.isoformat()
+    raise TypeError(f"{type(o).__name__} non enregistrable")
+
+
 def ecrire(chemin: Path, donnees) -> None:
     chemin = Path(chemin)
     chemin.parent.mkdir(parents=True, exist_ok=True)
     tmp = chemin.with_suffix(chemin.suffix + ".tmp")
-    tmp.write_text(json.dumps(donnees, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.write_text(json.dumps(donnees, ensure_ascii=False, indent=2, default=_en_texte), encoding="utf-8")
     tmp.replace(chemin)
 
 
