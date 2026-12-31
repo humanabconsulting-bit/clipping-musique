@@ -610,6 +610,53 @@ def _choix_football(c: dict, params: dict, cfg: dict, source: Path, segs_beat: l
     return choix, segs
 
 
+def _ouvrir_sur_artiste(c: dict, choix: list[dict], params: dict, cfg: dict, qmin: int, faits: list, log) -> list[dict]:
+    """31/12 (chantier 4) : le 1er plan montre l'artiste, clairement. Le reste du montage n'est pas touché."""
+    from . import artistes_sources, ouverture
+    if c.get("demo") or not choix or choix[0]["origine"] in ("base", "football") or cfg.get("ouverture_artiste", True) is not True:
+        return choix
+    memes = variantes.meme_son(faits, c["artiste"], c.get("titre_son", ""), c["code"])
+    d = choix[0]["duree"]
+    try:
+        plans = visuels.filtrer_qualite(visuels.plans_banque(c["artiste"], ["artiste"], titre=c.get("titre_son") or ""), qmin,
+                                        lambda *a: None, regles_qualite(params, cfg))
+    except visuels.VisuelsRefuses:
+        plans = []
+    # jamais un moment déjà montré plus loin dans la même vidéo
+    dedans = {}
+    for x in choix[1:]:
+        dedans.setdefault(x["nom"], []).append((float(x["depart"]), float(x["depart"]) + float(x["duree"])))
+    permis, morceaux_, clips, ann = artistes_sources.contexte(c["artiste"], c.get("titre_son", ""))
+    plans = [p for p in plans if not artistes_sources.exclu(artistes_sources.profil_fichier(
+        p["nom"].split("#")[0], c["artiste"], clips, morceaux_, ann), permis)]
+
+    sures = ouverture.officielles(lire(DATA / "medias.json", {})) | ouverture.confirmees(clips, lire(DATA / "decisions.json", {}) or {})
+    officielles = ouverture.officielles(lire(DATA / "medias.json", {}))
+    plans = [dict(p, officiel=p["nom"].split("#")[0] in officielles) for p in plans]
+
+    def seul(p):
+        prof = artistes_sources.profil_fichier(p["nom"].split("#")[0], c["artiste"], clips, morceaux_, ann)
+        if prof["artistes"] - {artistes_sources.slug(c["artiste"])} or prof.get("passages"):
+            return False
+        return p["nom"].split("#")[0] in sures or prof["origine"] == "annotation" and bool(prof["artistes"])
+    memoire = DATA / "ouvertures_analyse.json"
+    analyses = lire(memoire, {}) or {}
+    n = len(analyses)
+    neuf = ouverture.choisir(plans, d, visuels.chemin_plan, analyses, variantes.ouvertures(memes),
+                             [(x.get("empreinte") or {}).get("debut") for x in memes if not x.get("ecartee")], variantes.empreinte_source,
+                             seul, pris=dedans, log=log)
+    if len(analyses) != n:
+        ecrire(memoire, analyses)
+    if not neuf:
+        c["ouverture"] = {"exigee": True, "a_verifier": True, "motif": "aucune image claire et inédite de l'artiste dans sa banque"}
+        log("   ouverture : aucune image claire de l'artiste → à vérifier dans Studio", "alerte")
+        return choix
+    c["ouverture"] = dict(neuf.pop("ouverture"), exigee=True, source=neuf["nom"])
+    log(f"   ouverture sur l'artiste : {neuf['nom']} à {neuf['depart']} s"
+        + (f" — à vérifier ({c['ouverture']['motif']})" if c["ouverture"]["a_verifier"] else ""))
+    return [neuf] + choix[1:]
+
+
 def _choix_refaire(code: str, source: Path, log) -> tuple[list[dict], list]:
     """28/12 — correction des paroles : MÊMES plans, mêmes instants, même ordre que la vidéo `code` ; seul le texte
     change (nouveau numéro de série, l'ancienne vidéo n'est jamais écrasée)."""
@@ -665,7 +712,10 @@ def _corriger_ouverture(c: dict, fini: Path, deja: list[dict], log) -> Path | No
     duree = r["segs"][-1][1]
     plans = c.get("plans") or []
     debuts = [s[0] for s in r["segs"]]
-    ordre = sorted(range(1, min(len(plans), len(debuts))),
+    # 31/12 : la miniature corrigée montre toujours l'artiste (jamais une voiture ou un paysage pris plus loin)
+    permis = [k for k in range(1, min(len(plans), len(debuts)))
+              if not (c.get("ouverture") or {}).get("exigee") or plans[k].get("origine") == "artiste"]
+    ordre = sorted(permis,
                    key=lambda k: (plans[k].get("origine") not in ("artiste", "base"), -(r["segs"][k][2] if len(r["segs"][k]) > 2 else 0), k))
     premier_mot = min((m[0] for m in c.get("paroles_mots") or []), default=9.0)
     coupe = round(max(0.3, min(OUVERTURE_REMPLACEE, premier_mot - 0.05)), 2)
@@ -716,6 +766,67 @@ def _credit_video(cfg: dict, fiche: dict) -> str:
     return legende.mention(fiche) if v == "artiste" else v
 
 
+def _morceau(c: dict) -> dict | None:
+    """Fiche du morceau dans la bibliothèque permanente (None si absente ou illisible : le montage continue sans elle)."""
+    from . import morceaux
+    try:
+        return morceaux.lire_base()["morceaux"].get(morceaux.identifiant(c["artiste"], c.get("titre_son", "")))
+    except (OSError, ValueError):
+        return None
+
+
+def _paroles_connues(c: dict, verifiees: list[dict] | None) -> tuple | None:
+    """Texte à caler, du plus sûr au moins sûr : corrigé par le propriétaire (dont les horaires ne tiennent pas), puis
+    bibliothèque du morceau. Les horaires viennent toujours du même enregistrement, sinon seul le texte sert."""
+    from . import morceaux
+    if verifiees:
+        lignes, bloc = [], []
+        for k, w in enumerate(verifiees):
+            bloc.append(w["mot"])
+            if len(bloc) == 8 or k == len(verifiees) - 1:
+                lignes.append({"debut": None, "texte": " ".join(bloc)})
+                bloc = []
+        return "fichier_paroles", lignes
+    return morceaux.meilleur_texte(_morceau(c), Path(c.get("source") or "").name)
+
+
+def _autre_passage(c: dict, etat: dict, params: dict, cfg: dict, refuses: list, log) -> bool:
+    """Paroles impossibles à caler ici : autre passage du même morceau, libre pour ce compte. Jamais si le passage est imposé."""
+    from . import registre
+    if c.get("source_passage") in ("impose", "campagne") or c.get("type") in ("impose", "tiktok") or params.get("refaire") \
+            or c.get("mode") not in ("son", "lifestyle"):
+        return False
+    dmin, dmax = duree_bornes(params.get("duree"), cfg)
+    emp, autres = _registre(etat, c)
+    pris = list(refuses) + [(x["debut"], x["fin"]) for x in etat["candidats"] if x is not c] + (registre.passages_pris(autres) if autres else [])
+    neuf = passages.choisir(lire(TRAVAIL / "analyse.json", {}), lire(TRAVAIL / "mots_morceau.json", []), 1, dmin, dmax, deja=pris)
+    if not neuf or any(registre.commun(neuf[0]["debut"], neuf[0]["fin"], *x) > 3 for x in refuses):
+        return False
+    n = neuf[0]
+    log(f"   paroles impossibles à caler ici → autre passage du morceau : {mmss(n['debut'])}–{mmss(n['fin'])}", "alerte")
+    c.update(debut=n["debut"], fin=n["fin"], duree=round(n["fin"] - n["debut"], 2), score=n["score"], type=n["type"],
+             source_passage=n.get("source_passage", "auto"), details=n["details"])
+    if emp is not None:
+        _reserver(c, emp, log)
+    return True
+
+
+def _relever(c: dict, etat: dict, rapport: dict, signature: dict | None, echec: str = "") -> None:
+    """Ce que ce montage a appris du morceau, rejoué sur la bibliothèque à jour au moment de la sauvegarde."""
+    from . import controle_montage
+    r = next((x for x in etat.setdefault("morceaux", []) if x["code"] == c["code"]), None)
+    if r is None:
+        r = {"code": c["code"], "artiste": c["artiste"], "titre": c.get("titre_son", ""), "version": Path(c.get("source") or "").name,
+             "signature": signature, "textes": [], "passages": [], "moteur": controle_montage.empreinte_moteur()}
+        etat["morceaux"].append(r)
+    if rapport.get("lignes") and rapport.get("source") in ("lrclib", "lyrics.ovh", "fichier"):
+        r["textes"] = [{"source": rapport["source"], "lignes": rapport["lignes"]}]
+    r["passages"].append({"debut": c["debut"], "fin": c["fin"], "code": c["code"],
+                          "rapport": {k: rapport.get(k) for k in ("methode", "source", "ecart", "accord", "controle", "entendus")}})
+    if echec:
+        r["suspendre"] = echec
+
+
 def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
     fiche = artiste(cfg, c["artiste"])
     source = Path(c["source_fichier"])
@@ -744,6 +855,11 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
         k_par = pv.cle(c["artiste"], c.get("titre_son", ""), Path(c.get("source", "")).name)
         verifiees = None if (c.get("demo") or params.get("paroles_exactes")) else \
             pv.mots_valides(k_par, c["debut"], c["fin"])
+        # 31/12 (chantier 4) : un texte validé dont les horaires sont entassés garde ses MOTS ; seul le calage est refait
+        a_recaler = None
+        if verifiees and paroles.calage.controler(verifiees, duree)["etat"] == "defectueux":
+            a_recaler, verifiees = verifiees, None
+            log("   paroles validées, mais horaires défectueux : même texte, recalage sur la voix", "alerte")
         if verifiees:
             # 28/12 : paroles déjà VÉRIFIÉES par le propriétaire pour ce morceau (même fichier son) : réutilisées
             mots, origine, langue = verifiees, "paroles_verifiees", "fr"
@@ -767,9 +883,31 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
             origine, langue = "fichier_mot_a_mot", "fr"
             log(f"   paroles mot à mot prises telles quelles ({len(mots)} mots)")
         else:
-            mots, langue, origine = paroles.paroles_passage(audio_p, d, cfg, f_paroles, c["debut"], log=log,
-                                                            fiche=fiche, titre=c.get("titre_son", ""),
-                                                            rapide=bool(params.get("rapide")))
+            rapport, refuses = {}, []
+            from . import morceaux
+            try:
+                signature = morceaux.signature(source)
+            except Exception:  # noqa: BLE001
+                signature = None
+            while True:
+                try:
+                    mots, langue, origine = paroles.paroles_passage(
+                        audio_p, d, cfg, f_paroles, c["debut"], log=log, fiche=fiche, titre=c.get("titre_son", ""),
+                        rapide=bool(params.get("rapide")), rapport=rapport,
+                        lignes_connues=None if f_paroles else _paroles_connues(c, a_recaler),
+                        duree_morceau=(signature or {}).get("duree"))
+                    _relever(c, etat, rapport, signature)
+                    break
+                except paroles.ParolesDefectueuses as e:
+                    refuses.append((c["debut"], c["fin"]))
+                    ok = len(refuses) < 3 and _autre_passage(c, etat, params, cfg, refuses, log)
+                    _relever(dict(c, debut=refuses[-1][0], fin=refuses[-1][1]), etat, rapport, signature,
+                             "" if ok or len(refuses) < 2 else "paroles impossibles à caler sur plusieurs passages")
+                    if not ok:
+                        raise RuntimeError(f"paroles non synchronisables ({e}) : vidéo non montée") from e
+                    duree, a_recaler, rapport = c["fin"] - c["debut"], None, {}
+                    audio_p = montage.extraire_audio(source, d / "passage.wav", c["debut"], duree)
+            c["calage"] = {k: rapport.get(k) for k in ("methode", "ecart", "accord", "source")}
             decal = float(params.get("decalage_paroles") or 0)  # + = paroles affichées plus tard
             if decal:
                 for w in mots:
@@ -797,6 +935,12 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
                  paroles_douteux=bil["mots_douteux"], paroles_a_verifier=bil["a_verifier"])
         log(f"   paroles : {len(mots)} mot(s) ({origine}{', ' + langue if langue else ''}), confiance {bil['score']} %"
             + (" — à vérifier dans la salle" if bil["a_verifier"] else ""))
+        if not c.get("demo"):
+            # contrôle AVANT le montage : ce qui sera réellement affiché, comparé à ce qui est chanté
+            entendus = locals().get("rapport", {}).get("entendus") or []
+            ctl = c["controle_paroles"] = paroles.calage.controler(mots, duree, entendus)
+            if ctl["etat"] == "defectueux":
+                raise RuntimeError("paroles défectueuses avant montage : " + " ; ".join(x["detail"] for x in ctl["anomalies"]))
     # en mise en page react, le haut est le visage du streamer : pas d'accroche sauf si demandée exprès
     style = (cfg.get("styles_paroles") or {}).get(c["mode"], "neon" if c["mode"] in ("lifestyle", "base") else "karaoke")
     # react (visage du streamer en haut) et style néon (comme l'exemple) : pas d'accroche sauf demandée exprès
@@ -879,6 +1023,8 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
             emp, autres = _registre(etat, c)       # extraits de l'autre compte, relus juste avant de choisir
             if params.get("refaire"):
                 choix, segs = _choix_refaire(params["refaire"], source, log)
+                if params.get("ouverture_artiste"):     # correction demandée : seul le 1er plan change
+                    choix = _ouvrir_sur_artiste(c, choix, params, cfg, qmin, lire(CLIPS, []) + etat.get("prets", []), log)
                 c["corrige_de"] = params["refaire"]
             elif params.get("football"):
                 choix, segs = _choix_football(c, params, cfg, source, segs, mots, duree, etat, log, analyse.get("beats"), autres, emp)
@@ -888,6 +1034,7 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
             else:
                 faits = lire(CLIPS, []) + etat.get("prets", [])
                 choix = _choix_son(c, params, cfg, fiche, segs, qmin, mots, faits, log, autres, emp)
+                choix = _ouvrir_sur_artiste(c, choix, params, cfg, qmin, faits, log)
             c["plans"] = [{"nom": x["nom"], "depart": x["depart"], "duree": x["duree"], "origine": x["origine"],
                            "debut_source": round(float((x.get("plan") or {}).get("debut") or 0) + float(x["depart"] or 0), 3)} for x in choix]
             if emp is None or c.get("passage_partage") or c.get("images_partagees") or params.get("refaire"):
@@ -1017,7 +1164,19 @@ def etape_montage() -> None:
                 # miniature en double : on remplace SEULEMENT l'ouverture (≈ 0,5 s), le reste du montage est gardé
                 fini = _corriger_ouverture(c, fini, deja_faits, log) or fini
                 c.update(fichier=fini.name, chemin=str(fini), taille_mo=round(fini.stat().st_size / 1e6, 2))
-            c.pop("_rendu", None)
+            rendu = c.pop("_rendu", None) or {}
+            if not c.get("demo") and c["mode"] != "react":
+                # contrôle du fichier RÉELLEMENT exporté, après un éventuel changement de miniature
+                from . import controle_export
+                try:
+                    x = c["controle_export"] = controle_export.controler(
+                        fini, c, Path(rendu["dossier"]) / "passage.wav" if rendu.get("dossier") else None)
+                    for m in x["motifs"] + x["avertissements"]:
+                        log(f"   contrôle du fichier exporté : {m}", "alerte")
+                    if "artiste non confirmé sur les premières images" in x["avertissements"]:
+                        c["ouverture"].update(a_verifier=True, motif="artiste non confirmé sur les premières images de l'export")
+                except Exception as e:  # noqa: BLE001
+                    c["controle_export"] = {"ok": None, "motifs": [], "avertissements": [f"contrôle impossible ({type(e).__name__})"]}
             emp, autres = _registre(etat, c)      # contrôle APRÈS montage : ce qui reste commun impose un autre jour
             if autres:
                 from . import registre
@@ -1081,6 +1240,7 @@ def etape_sauvegarde() -> None:
     clips = lire(CLIPS, [])
     statut = "approuve" if cfg.get("auto_approuver") else "en_attente"
     numero = max([int(str(x.get("code", "M0"))[1:] or 0) for x in clips] + [0])
+    _garder_morceaux(etat, log)
     _garder_paroles(etat, log)          # avant l'écriture des fiches : le relevé brut n'y reste pas
     for c in etat["prets"]:
         if not c.get("code") or any(x.get("code") == c["code"] and x["id"] != c["id"] for x in clips):
@@ -1134,6 +1294,24 @@ def _garder_paroles(etat: dict, log) -> None:
         pv.enregistrer_auto(x["cle"], x["debut"], x["mots"], x["origine"], base)
     ecrire(pv.FICHIER, base)
     log(f"Bibliothèque de paroles : {len(lots)} relevé(s) gardé(s), corrections du propriétaire intactes")
+
+
+def _garder_morceaux(etat: dict, log) -> None:
+    """Bibliothèque des morceaux : relevés rejoués sur le fichier À JOUR (montages simultanés). Un fichier abîmé n'est
+    jamais remplacé."""
+    from . import morceaux
+    lots = etat.get("morceaux") or []
+    if not lots:
+        return
+    try:
+        base = morceaux.lire_base()
+    except (OSError, ValueError):
+        log("Bibliothèque des morceaux illisible : gardée telle quelle", "alerte")
+        return
+    for x in lots:
+        morceaux.fusionner(base, x)
+    base["maj"] = maintenant()
+    ecrire(morceaux.FICHIER, base)
 
 
 def identite_du_compte(cfg: dict, compte: str, force: str = "") -> dict:
@@ -1209,6 +1387,8 @@ def main() -> int:
                    help="format Football : A1 artiste puis joueur, A2 alternance, B football intégral (mode son)")
     p.add_argument("--joueur", default="", help="footballeur imposé (nom ou surnom) ; sinon choisi seul")
     p.add_argument("--refaire", default="", help="code d'une vidéo : mêmes images, paroles corrigées (bibliothèque)")
+    p.add_argument("--ouverture-artiste", dest="ouverture_artiste", action="store_true",
+                   help="avec --refaire : remplace seulement le 1er plan par une image claire de l'artiste")
     p.add_argument("--essai", action="store_true", help="vidéo de démonstration : jamais publiée")
     p.add_argument("--demande", default="", help="identifiant unique de la demande (variante, concept, version)")
     p.add_argument("--variante", default="", help="numéro de variante (lancement à la main de variantes différentes)")

@@ -104,6 +104,17 @@ def empreinte(video: Path, duree: float) -> dict:
     return {"debut": f"{debut[0]:016x}" if debut else None, "images": [f"{h:016x}" for h in _images(video, temps)]}
 
 
+def empreinte_source(video: Path, t: float, centre: float | None = None) -> str:
+    """Empreinte d'une image de SOURCE telle qu'elle apparaîtra dans la vidéo (recadrée 9:16) : comparable à `debut`."""
+    import numpy as np
+    x = f"min(max(iw*{centre:.3f}-540,0),iw-1080)" if centre is not None else "(iw-1080)/2"
+    f = FILTRE_SANS_TEXTE.replace("[0:v]split", "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,"
+                                  f"crop=1080:1920:'{x}':'(ih-1920)/2',split", 1)
+    r = subprocess.run(["ffmpeg", "-loglevel", "error", "-ss", f"{t:.3f}", "-i", str(video), "-frames:v", "1",
+                        "-filter_complex", f, "-f", "rawvideo", "-"], capture_output=True)
+    return f"{_dhash(np.frombuffer(r.stdout[:72], dtype=np.uint8).reshape(8, 9).astype(int)):016x}" if len(r.stdout) >= 72 else ""
+
+
 def distance(a: str | None, b: str | None) -> int:
     if not a or not b:
         return 64

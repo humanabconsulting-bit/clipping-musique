@@ -89,6 +89,10 @@ def publiable(c: dict, fiche: dict, decision: dict, typo_diag: str | None = None
     style = compte_du_style(c)
     if style and prevu in COMPTES_DU_STYLE.values() and prevu != style:
         pb.append(f"écriture du compte @{style}, prévue sur @{prevu}")
+    # 31/12 (chantier 4) : ouverture incertaine → il faut l'accord du propriétaire, jamais une validation automatique.
+    if (c.get("ouverture") or {}).get("a_verifier") and not decision.get("ouverture_ok") and (
+            decision.get("statut") != "approuve" or decision.get("approuve_par") == "exception"):
+        pb.append("ouverture à vérifier : " + (c["ouverture"].get("motif") or "artiste non confirmé"))
     # 31/12 : paroles incertaines → jamais publiées sans la case « paroles relues » cochée par le propriétaire.
     if c.get("paroles_a_verifier") and not decision.get("paroles_ok"):
         pb.append("paroles incertaines : à relire avant publication")
@@ -128,6 +132,9 @@ def avant_salle(c: dict, cfg: dict | None = None) -> dict:
         motifs.append("aucun extrait ajouté (vidéo de base seule)")
     if c.get("nudite"):
         motifs.append("nudité certaine")
+    motifs += (c.get("controle_export") or {}).get("motifs") or []      # 31/12 : mesuré dans le fichier exporté
+    if (c.get("controle_paroles") or {}).get("etat") == "defectueux":
+        motifs.append("paroles défectueuses")
     try:   # 28/12 : cohérence des univers (une seule série, pas de football + lifestyle…), 2e contrôle
         from . import univers
         motifs += univers.controle(c)

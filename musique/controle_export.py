@@ -1,0 +1,95 @@
+"""Contrôle du FICHIER EXPORTÉ (chantier 4, 31/12) : ce qui est réellement dans la vidéo, pas ce qui était prévu.
+  - paroles visibles aux instants prévus, dès les premiers mots chantés (couleur de l'écriture au centre de l'image) ;
+  - son de la vidéo au même moment que le passage (sinon toutes les paroles sont décalées) ;
+  - artiste visible dès l'ouverture (ouverture.controler_export).
+Aucun réglage d'écriture n'est modifié : ce module ne fait que lire.
+"""
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+ECART_SON_MAX = 0.12        # s
+PART_VISIBLE_MIN = 0.7
+
+
+def _image(video: Path, t: float):
+    import numpy as np
+    r = subprocess.run(["ffmpeg", "-loglevel", "error", "-ss", f"{max(t, 0):.3f}", "-i", str(video), "-frames:v", "1",
+                        "-vf", "crop=iw:ih*0.4:0:ih*0.3,scale=540:384", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True)
+    n = 540 * 384 * 3
+    return np.frombuffer(r.stdout[:n], dtype=np.uint8).reshape(384, 540, 3).astype(int) if len(r.stdout) >= n else None
+
+
+def part_lettres(img, identite: str) -> float:
+    """Part de pixels de la couleur de l'écriture (orange A6, rose pastel, sinon très clair)."""
+    r, g, b = img[..., 0], img[..., 1], img[..., 2]
+    if identite in ("neon_rouge", "orange_kinetic"):
+        m = (r > 190) & (g < 150) & (b < 90) & (r - g > 90)
+    elif identite == "calligraphie_rose":
+        m = (r > 195) & (r - g > 28) & (b > g - 6) & (g > 110) & (r - b > 8)
+    else:
+        m = (r > 215) & (g > 215) & (b > 215)
+    return float(m.mean())
+
+
+def instants(mots: list, duree: float, combien: int = 12) -> list[float]:
+    """Instants à regarder : les 3 premiers mots, puis des mots répartis sur toute la vidéo."""
+    t = [float(m[0]) for m in mots if 0 <= float(m[0]) < duree - 0.3]
+    if len(t) <= combien:
+        return t
+    return sorted({*t[:3], *(t[3 + round(k * (len(t) - 4) / (combien - 4))] for k in range(combien - 3))})
+
+
+def paroles_visibles(video: Path, mots: list, duree: float, identite: str) -> dict:
+    # un mot est lu juste après son apparition (l'animation d'entrée dure ~0,1 s) ; l'image sans texte sert de fond
+    ts = instants(mots, duree)
+    vus = []
+    for t in ts:
+        parts = [part_lettres(i, identite) for d in (0.12, 0.2) if (i := _image(video, t + d)) is not None]
+        vus.append(bool(parts and max(parts) >= 0.0012))
+    return {"regardes": len(ts), "visibles": sum(vus), "premier_visible": bool(vus and any(vus[:3])),
+            "manquants": [round(t, 1) for t, v in zip(ts, vus) if not v]}
+
+
+def ecart_son(video: Path, passage: Path) -> float | None:
+    """Décalage (s) entre le son de la vidéo finie et le passage prévu ; None = mesure impossible."""
+    import numpy as np
+
+    def lire(f):
+        r = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(f), "-t", "20", "-ac", "1", "-ar", "8000", "-f", "f32le", "-"],
+                           capture_output=True)
+        return np.frombuffer(r.stdout, dtype=np.float32)
+    a, b = lire(video), lire(passage)
+    n = min(len(a), len(b))
+    if n < 16000 or not a[:n].any() or not b[:n].any():
+        return None
+    a, b = a[:n] - a[:n].mean(), b[:n] - b[:n].mean()
+    k = 2 ** int(np.ceil(np.log2(2 * n)))
+    x = np.fft.irfft(np.fft.rfft(a, k) * np.conj(np.fft.rfft(b, k)), k)
+    d = int(np.argmax(np.concatenate([x[-8000:], x[:8000]]))) - 8000
+    return round(d / 8000, 3)
+
+
+def controler(video: Path, c: dict, passage: Path | None = None, detecteur=None) -> dict:
+    """{ok, motifs, avertissements, paroles, ecart_son, ouverture}. Une mesure impossible est un avertissement, pas un motif."""
+    motifs, avert, out = [], [], {}
+    duree = float(c.get("duree") or 0)
+    if c.get("texte") in ("tout", "paroles") and c.get("paroles_mots"):
+        p = out["paroles"] = paroles_visibles(video, c["paroles_mots"], duree, c.get("identite") or "")
+        if p["regardes"] and p["visibles"] < PART_VISIBLE_MIN * p["regardes"]:
+            motifs.append(f"paroles visibles sur {p['visibles']} instant(s) sur {p['regardes']} dans le fichier exporté")
+        elif not p["premier_visible"]:
+            motifs.append("premières paroles absentes du fichier exporté")
+    if passage and Path(passage).exists():
+        e = out["ecart_son"] = ecart_son(video, passage)
+        if e is None:
+            avert.append("écart entre le son et les paroles non mesuré")
+        elif abs(e) > ECART_SON_MAX:
+            motifs.append(f"son décalé de {e:+.2f} s par rapport aux paroles")
+    if (c.get("ouverture") or {}).get("exigee"):
+        from . import ouverture
+        o = out["ouverture"] = ouverture.controler_export(video, detecteur)
+        if not o["visage_debut"]:
+            avert.append("artiste non confirmé sur les premières images")
+    return {"ok": not motifs, "motifs": motifs, "avertissements": avert, **out}

@@ -1068,6 +1068,22 @@ def retirer_echecs(jobs, evals, clips, passages, interruptions, moteur, images, 
     return out
 
 
+def retirer_suspendus(jobs, evals, base, moteur) -> list[dict]:
+    """Paroles impossibles à caler sur plusieurs passages : CE morceau attend une correction, les autres continuent. Il
+    repart tout seul dès qu'une parole, une correction ou un moteur corrigé arrive (morceaux.suspendu)."""
+    from . import morceaux
+    out = []
+    for j in jobs:
+        f = (base.get("morceaux") or {}).get(morceaux.identifiant(j["artiste"], j["titre"]))
+        if not morceaux.suspendu(f, Path(j.get("source") or "").name, moteur):
+            out.append(j)
+            continue
+        ev = evals[j["campagne"]]
+        ev.setdefault("motifs", []).append(f"« {j['titre']} » : paroles à fournir ou à corriger dans Studio ({f['suspension']['motif']})")
+        ev["statut_production"] = "EN_ATTENTE_PAROLES"
+    return out
+
+
 # ------------------------------------------------------------------------------------------ 4. validation
 def a_presenter(clips: list[dict], decisions: dict, cfg: dict) -> list[dict]:
     """Vidéos prêtes, pas encore approuvées, refusées ni notifiées."""
@@ -1468,8 +1484,15 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
         empreintes = {**registre.empreintes_sources(reg, lire(DATA / "empreintes_sources.json", {})), **EMPREINTES}
         paroles_v = lire(DATA / "paroles_verifiees.json", {}) or {}
 
+        from . import morceaux as biblio
+        try:
+            base_morceaux = biblio.lire_base()
+        except ValueError:
+            base_morceaux = {}
+
         def utilisables(js):
             js = retirer_echecs(js, evals, clips, passages or [], interruptions, moteur, images, maintenant_utc)
+            js = retirer_suspendus(js, evals, base_morceaux, moteur)
             return filtrer_attentes(js, evals, clips, decisions, paroles_v) if a.get("attendre_paroles_studio") is True else js
         res["chef"] = chef.passage(
             cfg, campagnes, evals, clips, dec_v2, etat, inventaire,

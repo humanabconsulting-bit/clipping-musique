@@ -87,7 +87,7 @@ class Comptes(unittest.TestCase):
         self.assertEqual(r2[A]["depuis"], r[A]["depuis"])                   # même panne = une seule alerte
         clips = [clip(1, A), clip(2, B)]
         t = monde(clips, connexions=r)[3]
-        self.assertEqual(t["videos"]["M0001"]["etat"], "compte_indisponible")
+        self.assertEqual((t["videos"]["M0001"]["etat"], t["videos"]["M0001"]["attend_buffer"]), ("pret", "refuse"))
         self.assertEqual(t["videos"]["M0002"]["etat"], "pret")
         self.assertEqual(f.CLE, "")                                        # clé d'origine remise
 

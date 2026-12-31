@@ -34,6 +34,13 @@ jobs:
           jeton: ${{ secrets.DONNEES_TOKEN }}
           lourd: "false"
       - uses: ./.github/actions/consolider     # 29/12 : décisions des tâches planifiées reportées AVANT le passage
+      - name: "🔌 Buffer recontrôlé si le dernier contrôle est ancien (sans Claude)"
+        env:
+          BUFFER_API_KEY_MUSIQUE: ${{ secrets.BUFFER_API_KEY_MUSIQUE }}
+          BUFFER_API_KEY_BON1: ${{ secrets.BUFFER_API_KEY_BON1 }}
+        run: python -m musique.publier comptes --si-ancien 50 || true
+      - name: "🎤 Paroles des prochains morceaux (bibliothèque privée, sources gratuites)"
+        run: python -m musique.morceaux preparer || true
       - name: "🧠 Passage du chef d'agence"
         run: python -m musique.agence --ecrire --discret
       - name: "📊 Sauvegarde"

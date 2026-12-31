@@ -52,6 +52,12 @@ jobs:
         run: |
           python -m musique.drive --ranger | tee sortie.txt
           grep -q "LIFESTYLE_DEPOSE" sortie.txt && echo "lifestyle=1" >> "$GITHUB_OUTPUT" || true
+      - name: "🔌 Buffer recontrôlé si le dernier contrôle est ancien (sans Claude)"
+        if: steps.ok.outputs.go == '1'
+        env:
+          BUFFER_API_KEY_MUSIQUE: ${{ secrets.BUFFER_API_KEY_MUSIQUE }}
+          BUFFER_API_KEY_BON1: ${{ secrets.BUFFER_API_KEY_BON1 }}
+        run: python -m musique.publier comptes --si-ancien 50 || true
       - name: "✏️ Paroles corrigées dans Clipping Studio : vidéos à refaire (mêmes images)"
         if: steps.ok.outputs.go == '1'
         run: python -m musique.demandes_paroles
@@ -62,7 +68,7 @@ jobs:
           git config user.name "clipping-musique-bot"
           git config user.email "clipping-musique-bot@users.noreply.github.com"
           # 29/12 : fichier par fichier — un seul fichier absent (demandes_paroles.json) faisait tout ignorer depuis le 28/12
-          for f in data/drive.json data/medias.json data/acquisitions.json data/demandes_paroles.json; do [ -f "$f" ] && git add "$f"; done; true
+          for f in data/drive.json data/medias.json data/acquisitions.json data/demandes_paroles.json data/comptes_buffer.json data/buffer_file.json; do [ -f "$f" ] && git add "$f"; done; true
           git diff --cached --quiet && exit 0
           git commit -q -m "Dépôt Drive : nouveaux fichiers / dossiers"
           for i in 1 2 3 4; do git pull -q --rebase && git push -q && exit 0; sleep $((i * 5)); done

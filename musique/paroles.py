@@ -18,7 +18,7 @@ import sys
 import unicodedata
 from pathlib import Path
 
-from . import montage
+from . import calage, montage
 
 
 def _norm(t: str) -> str:
@@ -46,8 +46,22 @@ def separer_voix(audio: Path, dossier: Path) -> Path | None:
 # ---------------------------------------------------------------- fichiers de paroles
 def lire_paroles(chemin: Path) -> list[dict]:
     """Lignes {debut (s ou None), texte}. Accepte .lrc ([mm:ss.xx] texte) et .txt (une ligne par vers)."""
+    return lignes_de(chemin.read_text(encoding="utf-8", errors="ignore"))
+
+
+def lignes_de(contenu: str) -> list[dict]:
+    """Même lecture depuis un texte ; accepte aussi les sous-titres .srt / .vtt (00:01:02,500 --> …)."""
+    if re.search(r"\d+:\d\d(?::\d\d)?[.,]\d+\s*-->", contenu):
+        lignes, debut = [], None
+        for brut in contenu.splitlines():
+            m = re.match(r"\s*(?:(\d+):)?(\d+):(\d+)[.,](\d+)\s*-->", brut)
+            if m:
+                debut = int(m[1] or 0) * 3600 + int(m[2]) * 60 + int(m[3]) + float("0." + m[4])
+            elif debut is not None and brut.strip() and not brut.strip().isdigit():
+                lignes.append({"debut": debut, "texte": re.sub(r"<[^>]+>", "", brut).strip()})
+        return [x for x in lignes if x["texte"]]
     lignes = []
-    for brut in chemin.read_text(encoding="utf-8", errors="ignore").splitlines():
+    for brut in contenu.splitlines():
         brut = brut.strip()
         if not brut or re.match(r"^\[(ar|ti|al|by|offset|length|re|ve):", brut, re.I):
             continue
@@ -120,38 +134,17 @@ def aligner(lignes: list[dict], reconnus: list[dict], duree: float, decalage: fl
 
 
 # ---------------------------------------------------------------- paroles trouvées sur internet (gratuit)
-def chercher_en_ligne(artiste: str, titre: str, dossier: Path, log=print) -> Path | None:
-    """Son déjà sorti : cherche les paroles sur LRCLIB (base libre et gratuite, souvent avec les horaires
-    ligne par ligne), puis lyrics.ovh. Retourne un fichier .lrc / .txt, ou None."""
-    import requests
-    if not (artiste and titre):
+def chercher_en_ligne(artiste: str, titre: str, dossier: Path, log=print, duree: float | None = None) -> Path | None:
+    """Son déjà sorti : LRCLIB puis lyrics.ovh (voir recherche_paroles). Bon titre, bon artiste et bonne version exigés."""
+    from . import recherche_paroles
+    r = recherche_paroles.en_ligne(artiste, titre, duree, log=log)
+    if not r:
         return None
     dossier.mkdir(parents=True, exist_ok=True)
-    try:
-        r = requests.get("https://lrclib.net/api/search", params={"artist_name": artiste, "track_name": titre},
-                         headers={"User-Agent": "clipping-musique (logiciel libre)"}, timeout=20)
-        res = r.json() if r.ok else []
-        res = sorted(res, key=lambda x: (not x.get("syncedLyrics"), not x.get("plainLyrics")))
-        if res and (res[0].get("syncedLyrics") or res[0].get("plainLyrics")):
-            synchro = bool(res[0].get("syncedLyrics"))
-            f = dossier / ("paroles_lrclib" + (".lrc" if synchro else ".txt"))
-            f.write_text(res[0].get("syncedLyrics") or res[0]["plainLyrics"], encoding="utf-8")
-            log(f"   paroles trouvées sur LRCLIB ({'avec horaires' if synchro else 'texte seul'}) : "
-                f"« {res[0].get('trackName')} » — {res[0].get('artistName')}")
-            return f
-    except Exception as e:
-        log(f"   LRCLIB indisponible ({e})", "alerte")
-    try:
-        r = requests.get(f"https://api.lyrics.ovh/v1/{artiste}/{titre}", timeout=20)
-        if r.ok and r.json().get("lyrics"):
-            f = dossier / "paroles_lyricsovh.txt"
-            f.write_text(r.json()["lyrics"], encoding="utf-8")
-            log("   paroles trouvées sur lyrics.ovh (texte seul)")
-            return f
-    except Exception:
-        pass
-    log("   paroles introuvables en ligne (son pas encore sorti ?) : reconnaissance automatique")
-    return None
+    f = dossier / {("lrclib", True): "paroles_lrclib.lrc", ("lrclib", False): "paroles_lrclib.txt"}.get(
+        (r["source"], r["synchronise"]), "paroles_lyricsovh.txt")
+    f.write_text(r["texte"], encoding="utf-8")
+    return f
 
 
 def taux_accord(alignes: list[dict], reconnus: list[dict]) -> float:
@@ -196,42 +189,81 @@ def corriger(mots: list[dict], corrections: dict) -> list[dict]:
     return mots
 
 
+class ParolesDefectueuses(RuntimeError):
+    """Aucun calage fiable sur ce passage : à essayer ailleurs dans le morceau, jamais à monter tel quel."""
+
+    def __init__(self, controle: dict):
+        self.controle = controle
+        graves = [x["detail"] for x in controle.get("anomalies", []) if x["gravite"] == "grave"]
+        super().__init__("paroles mal calées (" + " ; ".join(graves or ["contrôle impossible"]) + ")")
+
+
+def _caler_et_controler(lignes: list[dict], entendus: list[dict], duree: float, debut: float, voix: list | None,
+                        log=print) -> tuple[list[dict], dict]:
+    """Calage puis contrôle ; un calage défectueux est refait autrement (texte seul) avant d'être refusé."""
+    entendus = calage.recoller(entendus, {calage.norm(m) for x in lignes for m in x["texte"].split()})
+    essais = [lignes]
+    if any(x["debut"] is not None for x in lignes):
+        essais.append([dict(x, debut=None) for x in lignes])      # horaires d'une autre version : texte seul
+    meilleur = None
+    for k, lot in enumerate(essais):
+        mots, info = calage.caler(lot, entendus, duree, debut)
+        mots = calage.completer(mots, entendus)
+        ctl = calage.controler(mots, duree, entendus, voix)
+        info = dict(info, controle=ctl, recale=bool(k))
+        rang = ({"ok": 2, "avertissement": 1}.get(ctl["etat"], 0), info["accord"])
+        if meilleur is None or rang > meilleur[0]:
+            meilleur = (rang, mots, info)
+        if ctl["etat"] != "defectueux" and info["accord"] >= calage.ACCORD_MIN:
+            break
+        log(f"   calage {info['methode']} : {ctl['etat']}, {int(info['accord'] * 100)} % au bon moment"
+            + (" → nouvel essai sans horaires" if k + 1 < len(essais) else ""), "alerte")
+    return meilleur[1], meilleur[2]
+
+
 def paroles_passage(audio_passage: Path, dossier: Path, cfg: dict, fichier_paroles: Path | None,
                     debut_dans_morceau: float, langue: str | None = None, log=print,
-                    fiche: dict | None = None, titre: str = "", rapide: bool = False) -> tuple[list[dict], str, str]:
+                    fiche: dict | None = None, titre: str = "", rapide: bool = False,
+                    rapport: dict | None = None, lignes_connues: tuple | None = None, duree_morceau: float | None = None) -> tuple[list[dict], str, str]:
     """Mots horodatés (relatifs au passage), langue, source utilisée.
 
     Ordre : 1) paroles fournies ; 2) paroles trouvées en ligne (son déjà sorti) ; 3) reconnaissance automatique
     améliorée (voix séparée, modèle plus précis, consigne avec le nom de l'artiste et son vocabulaire).
     Les paroles 1) et 2) sont VÉRIFIÉES contre ce qui est entendu (double vérification) avant d'être utilisées.
+    31/12 (chantier 4) : calage et contrôle par `calage.py`. `lignes_connues` = (origine, lignes) de la bibliothèque du
+    morceau, essayées avant Internet. `rapport` reçoit la méthode, le contrôle et les mots entendus.
+    Lève ParolesDefectueuses si aucun calage ne tient : le montage coûteux n'est pas lancé.
     """
     fiche = fiche or {}
+    rapport = rapport if rapport is not None else {}
     duree = montage.duree_video(audio_passage)
     source_audio = audio_passage
     origine = "whisper"
-    if rapide and cfg.get("separer_voix", True) and not (fichier_paroles and fichier_paroles.exists()):
+    if rapide and not lignes_connues and cfg.get("separer_voix", True) and not (fichier_paroles and fichier_paroles.exists()):
         # mode rapide (07/12) : paroles trouvées en ligne → on se cale sur le morceau complet, sans séparer
         # la voix (≈ 3 min de gagnées) ; si ça ne colle pas assez, on refait la méthode complète.
-        f = chercher_en_ligne(fiche.get("nom", ""), titre, dossier, log) if cfg.get("paroles_en_ligne", True) else None
+        f = chercher_en_ligne(fiche.get("nom", ""), titre, dossier, log, duree_morceau) if cfg.get("paroles_en_ligne", True) else None
         if f:
             vocab = " ".join(cfg.get("vocabulaire", []) + fiche.get("vocabulaire", []))
             consigne = f"{fiche.get('nom', '')}. Rap français. {vocab}".strip()
             mots, langue_det = montage.transcrire(audio_passage, cfg.get("modele_whisper_paroles", "large-v3-turbo"),
                                                   langue or fiche.get("langue") or cfg.get("langue"), consigne,
                                                   int(cfg.get("faisceau_whisper", 5)))
-            lignes = [{"debut": None, "texte": x["texte"]} for x in lire_paroles(f)]
-            alignes = aligner(lignes, mots, duree, debut_dans_morceau)
-            accord = taux_accord(alignes, mots) if alignes else 0.0
-            if alignes and accord >= 0.35:
-                log(f"   mode rapide (sans séparer la voix) : {int(accord * 100)} % des mots entendus correspondent")
+            alignes, info = _caler_et_controler(lire_paroles(f), mots, duree, debut_dans_morceau, None, log)
+            accord = info["accord"]
+            if alignes and accord >= calage.ACCORD_MIN and info["controle"]["etat"] != "defectueux":
+                log(f"   mode rapide (sans séparer la voix) : {int(accord * 100)} % des mots entendus au bon moment")
                 corrections = {**cfg.get("corrections", {}), **fiche.get("corrections", {})}
+                rapport.update(info, entendus=mots, source=_provenance(f))
                 return filtrer_confiance(corriger(alignes, corrections), "paroles_en_ligne_rapide", cfg, log), \
                     langue_det, "paroles_en_ligne_rapide"
             log(f"   mode rapide : seulement {int(accord * 100)} % → méthode complète (voix séparée)", "alerte")
+    presence: list = []
     if cfg.get("separer_voix", True):
         voix = separer_voix(audio_passage, dossier / "demucs")
         if voix:
             source_audio, origine = voix, "whisper+voix_separee"
+            presence = calage.presence_voix(voix)
             log("   voix séparée de la musique (Demucs)")
         else:
             log("   séparation de la voix indisponible : reconnaissance sur le morceau complet", "alerte")
@@ -242,26 +274,26 @@ def paroles_passage(audio_passage: Path, dossier: Path, cfg: dict, fichier_parol
                                           int(cfg.get("faisceau_whisper", 5)))
     corrections = {**cfg.get("corrections", {}), **fiche.get("corrections", {})}
     # 1) fichier fourni, 2) paroles en ligne
+    rapport["entendus"] = mots
     sources = []
+    if lignes_connues:
+        sources.append(lignes_connues)
     if fichier_paroles and fichier_paroles.exists():
         sources.append(("fichier_paroles", fichier_paroles))
-    elif cfg.get("paroles_en_ligne", True):
-        f = chercher_en_ligne(fiche.get("nom", ""), titre, dossier, log)
+    elif not lignes_connues and cfg.get("paroles_en_ligne", True):
+        f = chercher_en_ligne(fiche.get("nom", ""), titre, dossier, log, duree_morceau)
         if f:
             sources.append(("paroles_en_ligne", f))
     for nom_source, f in sources:
-        lignes = lire_paroles(f)
-        if nom_source == "paroles_en_ligne":
-            # les horaires en ligne sont ceux du son ENTIER : la vidéo peut n'en être qu'un extrait (ou un live)
-            # → on ignore les horaires et on cherche le passage chanté dans tout le texte
-            lignes = [{"debut": None, "texte": x["texte"]} for x in lignes]
-        alignes = aligner(lignes, mots, duree, debut_dans_morceau)
-        accord = taux_accord(alignes, mots) if alignes else 0.0
-        if alignes and (nom_source == "fichier_paroles" or accord >= 0.35):
-            log(f"   double vérification : {int(accord * 100)} % des mots entendus correspondent aux paroles")
+        lignes = lire_paroles(f) if isinstance(f, Path) else f
+        alignes, info = _caler_et_controler(lignes, mots, duree, debut_dans_morceau, presence, log)
+        accord = info["accord"]
+        if alignes and accord >= calage.ACCORD_MIN and info["controle"]["etat"] != "defectueux":
+            log(f"   paroles calées ({info['methode']}) : {int(accord * 100)} % des mots entendus affichés au bon moment")
+            rapport.update(info, source=_provenance(f), lignes=lignes)
             return filtrer_confiance(corriger(alignes, corrections), nom_source, cfg, log), langue_det, nom_source
-        log(f"   paroles {nom_source} écartées : elles ne correspondent pas à ce qui est chanté "
-            f"({int(accord * 100)} % seulement)", "alerte")
+        log(f"   paroles {nom_source} écartées pour ce passage ({int(accord * 100)} % au bon moment) : "
+            + (" ; ".join(x["detail"] for x in info["controle"]["anomalies"]) or "texte différent"), "alerte")
     # 3) reconnaissance automatique : on cache les mots trop incertains plutôt que d'afficher une faute
     # les corrections du propriétaire passent AVANT de cacher les mots douteux (sinon une phrase à corriger
     # dont un mot est caché n'est plus reconnue) ; un mot corrigé est sûr
@@ -275,7 +307,17 @@ def paroles_passage(audio_passage: Path, dossier: Path, cfg: dict, fichier_parol
     mots.sort(key=lambda w: w["debut"])
     if " ".join(w["mot"] for w in mots) != avant:
         log("   corrections du propriétaire appliquées aux paroles")
+    ctl = calage.controler(affiches(mots), duree, rapport["entendus"], presence)
+    rapport.update(methode="reconnaissance", ecart=None, recale=False, controle=ctl, source="whisper",
+                   accord=round(calage.accord(affiches(mots), rapport["entendus"]), 3))
+    if ctl["etat"] == "defectueux":
+        raise ParolesDefectueuses(ctl)
     return mots, langue_det, origine
+
+
+def _provenance(f) -> str:
+    return {"paroles_lrclib": "lrclib", "paroles_lyricsovh": "lyrics.ovh"}.get(getattr(f, "stem", ""), "fichier") \
+        if isinstance(f, Path) else "bibliotheque"
 
 
 # ---------------------------------------------------------------- confiance des paroles (étape 4, 23/12)
@@ -289,9 +331,9 @@ def niveau(w: dict, origine: str, cfg: dict) -> str:
     - paroles trouvées en ligne : mot ENTENDU (retrouvé dans l'audio) → élevée ; mot placé entre ses voisins
       (texte réel, mais pas entendu clairement) → moyenne ;
     - reconnaissance automatique : selon la probabilité donnée par Whisper (seuils réglables)."""
-    if w.get("corrige") or origine in SOURCES_SURES:
+    if w.get("corrige") or (origine in SOURCES_SURES and not w.get("reconnu")):
         return "elevee"
-    if origine.startswith("paroles_en_ligne"):
+    if origine.startswith(("paroles_en_ligne", "bibliotheque")) and not w.get("reconnu"):
         return "elevee" if w.get("entendu", True) else "moyenne"
     if not any(ch.isalnum() for ch in w.get("mot", "")):
         return "incomprehensible"

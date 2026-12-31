@@ -160,6 +160,10 @@ def rapprocher(clips: list[dict], decisions: dict, publications: dict, campagnes
         d = decisions.get(c["id"]) or {}
         if numero(d.get("lien_tiktok")):
             par_num.setdefault(numero(d["lien_tiktok"]), []).append((c["code"], d))
+        for f in (d.get("publications") or {}).values():      # publication du même montage sur un autre compte
+            if numero(f.get("lien")):
+                f.setdefault("campagne", d.get("campagne"))
+                par_num.setdefault(numero(f["lien"]), []).append((c["code"], f))
     registre: dict[str, dict] = {}
 
     def signaler(genre, code, motif, **plus):
@@ -195,7 +199,7 @@ def rapprocher(clips: list[dict], decisions: dict, publications: dict, campagnes
         if not p.get("code"):
             p["code"] = code
             corrections.append(dict(genre="code_complete", code=code, lien=lien))
-        if p.get("statut") == "SOUMISE" and d.get("soumission_2424") == "A_SOUMETTRE":
+        if p.get("statut") == "SOUMISE" and (d.get("soumission_2424") == "A_SOUMETTRE" or "preuve" in d and not d.get("soumise_le")):
             d.update(soumission_2424="SOUMISE", soumise_le=p.get("soumise_le") or p.get("confirmee_le"))
             corrections.append(dict(genre="reception_reportee", code=code, lien=lien))
         if p.get("absente_site_le"):

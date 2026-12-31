@@ -506,6 +506,12 @@ def main(planning_seul: bool = False) -> None:
 if __name__ == "__main__" and sys.argv[1:2] == ["comptes"]:
     # contrôle horaire (workflow comptes-buffer.yml) : un compte qui VIENT de tomber en panne fait échouer le
     # passage → GitHub envoie aussitôt un e-mail d'alerte au propriétaire (une seule fois par panne)
+    if "--si-ancien" in sys.argv:      # reprise sans Claude : GitHub saute souvent le contrôle horaire (31/12)
+        limite = float(sys.argv[sys.argv.index("--si-ancien") + 1])
+        ages = [exploitation.instant(v.get("le")) for v in (lire(DATA / "comptes_buffer.json", {}) or {}).values()]
+        if ages and all(ages) and datetime.now(timezone.utc) - min(ages) < timedelta(minutes=limite):
+            print("Comptes Buffer : contrôle déjà récent")
+            sys.exit(0)
     r = verifier_comptes(reglages(), datetime.now(timezone.utc))
     try:                       # file réelle de Buffer → dépôt PRIVÉ ; le journal public ne montre que des nombres
         f_ = exploitation.relire_file(reglages(), lire(CLIPS, []), lire(DECISIONS, {}), datetime.now(timezone.utc), buffer)

@@ -27,7 +27,8 @@ def preparer(demandes: list[dict], clips: list[dict]) -> list[dict]:
             d.update(fait=True, resultat="impossible (montage inconnu ou sans plans)")
             continue
         opts = f"--refaire {c['code']} --debut {c['debut']} --fin {c['fin']}" + (
-            f" --compte {c['compte_cible']}" if c.get("compte_cible") else "") + (" --essai" if c.get("essai") else "")
+            f" --compte {c['compte_cible']}" if c.get("compte_cible") else "") + (" --essai" if c.get("essai") else "") + (
+            " --ouverture-artiste" if d.get("ouverture") is True else "")
         out.append({"mode": c.get("mode", "son"), "source": Path(c["source"]).name, "artiste": c["artiste"],
                     "titre": c.get("titre_son", ""), "options": opts})
         d.update(fait=True, lance_le=datetime.now(timezone.utc).isoformat(timespec="seconds"))

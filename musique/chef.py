@@ -45,7 +45,7 @@ def _date(t):
 
 
 def planning(cfg: dict, tableau: dict, clips: list[dict], decisions: dict, camps: dict, reg: dict, now: datetime,
-             horizon: int = 72, avec_examiner: bool = False, scores: dict | None = None) -> dict:
+             horizon: int = 72, avec_examiner: bool = False, scores: dict | None = None, prevision: bool = False) -> dict:
     """Remplit les créneaux libres, heure par heure et tous comptes ensemble. Une vidéo = un créneau. Jamais deux
     vidéos d'un même morceau aux extraits communs sur deux comptes le même jour ; sinon la diversité est une préférence."""
     par_code = {c["code"]: c for c in clips if c.get("code")}
@@ -59,7 +59,9 @@ def planning(cfg: dict, tableau: dict, clips: list[dict], decisions: dict, camps
             dates[code] = registre.jour(t)
             if e in ("buffer", "planifie"):
                 prises[(f["compte"], t.astimezone(PARIS))] = (code, e)
-    comptes = {n: k for n, k in tableau["comptes"].items() if k["ok"] is True and not k["pause"]}
+    # `prevision` (calcul des besoins, rien n'est écrit) : un contrôle Buffer seulement trop vieux ne vide pas le stock,
+    # sinon le chef refabriquerait des vidéos qui existent déjà. Le vrai planning exige toujours un contrôle récent.
+    comptes = {n: k for n, k in tableau["comptes"].items() if (k["ok"] is True or prevision and k.get("ancien")) and not k["pause"]}
     etats = ("pret", "examiner") if avec_examiner else ("pret",)
     libres = [k for k, v in tableau["videos"].items() if v["etat"] in etats and v["compte"] in comptes and k in reg]
     jour_son = Counter((dates[k], reg[k]["compte"], reg[k]["morceau"]) for k in dates)
@@ -115,7 +117,7 @@ def besoins_comptes(cfg: dict, tableau: dict, plan: dict, en_production: dict, n
         obj48, obj72 = parjour * r["reserve_heures"] // 24, parjour * r["couverture_heures"] // 24
         lignes = [x for x in plan["lignes"] if x["compte"] == nom]
         n = Counter(x["etat"] for x in lignes)
-        ouvert = k["ok"] is True and not k["pause"]
+        ouvert = (k["ok"] is True or bool(k.get("ancien"))) and not k["pause"]
         validees = n["buffer"] + n["planifie"] + n["pret"]
         prod = en_production.get(nom, 0)
         # 31/12 : déjà montées, en attente de la relecture des paroles par le propriétaire. Elles ne sont PAS utilisables
@@ -341,8 +343,8 @@ def passage(cfg: dict, camps: dict, evals: dict, clips: list[dict], decisions: d
                            "titre": c.get("titre"), "eligible": bool(siennes), "motif": refus.get(cid, "")}
     prod, prod_son = en_production(en_cours, bilan or {})
     notes = {k: v["note"] for k, v in scores.items()}
-    valide = planning(cfg, tableau, clips, decisions, camps, reg, now, r["objectifs"]["couverture_heures"], False, notes)
-    complet = planning(cfg, tableau, clips, decisions, camps, reg, now, r["objectifs"]["couverture_heures"], True, notes)
+    valide = planning(cfg, tableau, clips, decisions, camps, reg, now, r["objectifs"]["couverture_heures"], False, notes, True)
+    complet = planning(cfg, tableau, clips, decisions, camps, reg, now, r["objectifs"]["couverture_heures"], True, notes, True)
     besoins = besoins_comptes(cfg, tableau, complet, prod, now)
     stock = Counter(prod_son)
     par_code = {c["code"]: c for c in clips if c.get("code")}

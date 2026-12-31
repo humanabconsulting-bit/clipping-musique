@@ -11,6 +11,8 @@ from __future__ import annotations
 import re
 from datetime import datetime, timedelta
 
+from . import publications
+
 RE_TIKTOK = re.compile(r"^https://(www\.)?tiktok\.com/@[\w.\-]+/video/\d+")
 ACTIVES = {"REJOINTE", "CONTENUS_DISPONIBLES", "MONTAGE_EN_COURS", "EN_ATTENTE_VALIDATION", "APPROUVEE",
            "PROGRAMMEE", "PUBLIEE", "SOUMISE", "SUIVIE"}
@@ -38,9 +40,9 @@ def verifier(posts: dict, clips: list[dict], decisions: dict, campagnes: dict, d
             envoyes.setdefault(bid, []).append(info["post"])
             lien = (p.get("externalLink") or "").split("?")[0].split("#")[0]   # sans les paramètres de suivi (utm…)
             if RE_TIKTOK.match(lien):
-                if d.get("lien_tiktok") != lien:
-                    d["lien_tiktok"] = lien
-                    d["lien_verifie_le"] = maintenant_utc.isoformat(timespec="seconds")
+                # 31/12 : une fiche par compte ; le lien d'un compte n'écrase plus jamais celui de l'autre
+                if publications.noter(d, info.get("chaine"), lien, info["post"], p.get("sentAt"),
+                                      maintenant_utc.isoformat(timespec="seconds")) in ("principal", "fiche"):
                     res["publiees"].append(c["code"])
                 d.pop("echec_publication", None)
                 par_lien.setdefault(lien, set()).add(c["code"])
