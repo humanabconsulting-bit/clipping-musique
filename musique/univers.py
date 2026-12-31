@@ -20,7 +20,7 @@ from .commun import DATA, lire
 
 # Séries / films connus : préfixe du nom de fichier → (série, personnages)
 SERIES = {
-    "snowfall": {"nom": "Snowfall", "prefixes": ("snow-fall", "snowfall"), "personnages": []},
+    "snowfall": {"nom": "Snowfall", "prefixes": ("snow-fall", "snowfall", "video-snow-fall"), "personnages": []},
     "mobland": {"nom": "MobLand", "prefixes": ("harry-da-so", "mobland", "mob-land"), "personnages": ["Harry Da Souza"]},
 }
 COMPOSITIONS = {
@@ -121,7 +121,7 @@ VARIANTES = {"A": "artiste + une série + lifestyle", "B": "artiste + lifestyle 
 
 
 def choisir_variante(plans: list[dict], artiste: str, titre: str, paroles: str, clips: list[dict], force: str = "",
-                     duree: float = 30.0, demandee: str = "") -> dict:
+                     duree: float = 30.0, demandee: str = "", base: bool = False) -> dict:
     """Composition de CETTE vidéo. Change à chaque variante du morceau ; ce sont des possibilités, pas une obligation :
     faute de matière on revient à une composition plus simple. G (football) reste le moteur football.py."""
     k = _cle_morceau(artiste, titre)
@@ -139,7 +139,8 @@ def choisir_variante(plans: list[dict], artiste: str, titre: str, paroles: str, 
     if force and force not in VARIANTES:
         raise ValueError(f"composition « {force} » inconnue ({', '.join(VARIANTES)})")
     # toutes les compositions du propriétaire contiennent l'artiste : pas de série sans image de l'artiste
-    if libres and de_artiste and (force in ("A", "C", "D") or (not force and mots and rang % 2 == 0)):
+    # (mode base : la vidéo de base montre déjà l'artiste)
+    if libres and (de_artiste or base) and (force in ("A", "C", "D") or (not force and mots and rang % 2 == 0)):
         r["serie"] = libres[(rang // 2) % len(libres)]
         riche = sum(p.get("duree", 0) for p in de_artiste) >= duree and len(de_artiste) >= 6
         r["variante"] = force or ("D" if riche and rang % 4 == 2 else "C" if prises else "A")
@@ -171,6 +172,8 @@ def controle(c: dict, clips: list[dict] | None = None) -> list[str]:
     """Contrôle n° 2, avant la salle de projection."""
     cats = {categorie(p) for p in c.get("plans") or []}
     m = motifs(cats)
+    if c.get("corrige_de"):
+        return m                                  # mêmes plans que l'original, volontairement (paroles corrigées)
     for s in (x[6:] for x in cats if x.startswith("serie:")):
         autre = series_prises(c.get("artiste", ""), c.get("titre_son", ""), clips, sauf=c.get("code", "")).get(s)
         if autre and not c.get("essai"):

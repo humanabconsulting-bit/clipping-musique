@@ -77,6 +77,13 @@ class RedFlag(unittest.TestCase):
         _, choix = self.choisir(banque, "", faits)
         self.assertNotEqual(choix[0]["nom"], "v3.mp4")
 
+    def test_artiste_et_lifestyle_alternent_meme_apres_plusieurs_variantes(self):
+        banque = [plan(f"lecrime_{i}.mp4", 40, "artiste") for i in range(2)] + [plan(f"v{i}.mp4") for i in range(20)]
+        faits = [dict(id=f"M{i}", code=f"M{i}", artiste="lecrime", titre_son="RED FLAG",
+                      plans=[dict(nom=f"v{j}.mp4", origine="generale") for j in range(20)]) for i in range(4)]
+        _, choix = self.choisir(banque, "", faits)
+        self.assertIn(sum(x["origine"] == "artiste" for x in choix), range(5, 10))
+
     def test_intro_artiste(self):
         plans = [plan(f"a{i}.mp4", 9, "artiste") for i in range(3)] + [plan(f"v{i}.mp4") for i in range(20)]
         choix = visuels.choisir_plans(plans, [(i * 2.0, i * 2.0 + 2, 0.5) for i in range(15)], "x", intro_artiste=True)
@@ -117,6 +124,36 @@ class Echecs(unittest.TestCase):
         self.assertIn("aucun extrait libre", self.cause(a, b, inter=doubles))
         self.assertEqual(self.cause(a, inter=doubles[:1]), "")
 
+    def test_autre_son_et_panne_ancienne(self):
+        p = lambda h, src: self.p(h, params=dict(artiste="artistea", titre="MINUIT", source=src))  # noqa: E731
+        juge = lambda lot, inter=(), **k: cm.echecs_repetes(lot, list(inter), [], "artistea", "MINUIT", "m", 5, **k)  # noqa: E731
+        lot = [p(0, "court.mp3"), p(1, "court.mp3")]
+        self.assertTrue(juge(lot, source="court.mp3"))
+        self.assertEqual(juge(lot, source="complet.wav"), "")          # nouveau master : le morceau repart
+        x = [dict(id=str(i), artiste="artistea", titre="MINUIT", cause="passage GitHub arrêté (failure)", moteur="m", matiere=5,
+                  fin=(MAINTENANT + timedelta(hours=i)).isoformat()) for i in (1, 2)]
+        self.assertTrue(juge([], x, instant=MAINTENANT + timedelta(hours=3)))
+        self.assertEqual(juge([], x, instant=MAINTENANT + timedelta(hours=25, minutes=30)), "")
+
+    def test_echec_vu_plus_de_3_h_apres_le_lancement(self):
+        etat = {"en_cours": {"a": dict(lance_le=(MAINTENANT - timedelta(hours=5)).isoformat(), nb=1, run_id=7,
+                                       artiste="artistea", titre="MINUIT")}}
+        c = config(actif=True, production_auto=True)
+        with patch("musique.commun.lire", lambda f, d=None: d):
+            cycle(c, etat=etat, ecrire=True, lancer_montage=lambda j: 1, statut_run=lambda i: ("completed", "failure"))
+        self.assertEqual(len(etat["interruptions"]), 1)
+
+    def test_un_morceau_arrete_ne_prend_pas_la_place_d_un_autre(self):
+        m, i = cm.empreinte_moteur(), cm.matiere(Path("absent"), "artistea")
+        lot = [self.p(-2, moteur=m, matiere=i), self.p(-1, moteur=m, matiere=i)]
+        vrai = agence.besoins
+        def besoins(ev, ca, cl, de, en, a, *x, **k):
+            j = vrai(ev, ca, cl, de, en, a, *x, **k)
+            return (j + [dict(j[0], titre="AUTRE")])[: a["montages_max_par_passage"]]
+        with patch.object(cm, "matiere", lambda *a: i), patch.object(agence, "besoins", besoins):
+            r = cycle(config(montages_max_par_passage=1), passages=lot)
+        self.assertEqual([j["titre"] for j in r["montages"]], ["AUTRE"])
+
     def test_cycle_ne_relance_plus(self):
         m, i = cm.empreinte_moteur(), cm.matiere(Path("absent"), "artistea")
         lot = [self.p(-2, moteur=m, matiere=i), self.p(-1, moteur=m, matiere=i)]
@@ -153,6 +190,39 @@ class Comptes(unittest.TestCase):
         base = {"@clipgamebybon4": dict(profil="calligraphie_rose", actif=True), "@clipsgamebybon1": dict(profil="neon_rouge", actif=True)}
         for nom, profil in ((BON4, "calligraphie_rose"), (BON1, "neon_rouge")):
             self.assertEqual(run.identite_du_compte(dict(identites=base), nom)["profil"], profil)
+
+
+class BonCompte(unittest.TestCase):
+    """Orange sur Bon1, rose sur Bon4 : aussi au planning et pour « publier maintenant »."""
+    def setUp(self):
+        self.c = config()
+        self.c["artistes"] = [dict(cle="artistea", nom="ArtisteA", accord=True)]
+        self.clip = dict(id="M1", code="M1", artiste="artistea", titre_son="X", identite="neon_rouge", duree=35, score=1,
+                         video=dict(type="release", tag="t", nom="a.mp4"))
+
+    def test_planning_sans_compte_prevu(self):
+        dec = {"M1": dict(statut="approuve")}
+        with patch.object(publier, "lire", lambda f, d=None: d):
+            publier.planifier(self.c, [self.clip], dec, MAINTENANT)
+        self.assertEqual(dec["M1"].get("chaine"), BON1)
+        self.assertNotIn("bloque", dec["M1"])
+
+    def test_maintenant_refuse_le_mauvais_compte(self):
+        faux = lambda f, d=None: [self.clip] if f == publier.CLIPS else {"M1": dict(statut="approuve", chaine=BON1)}  # noqa: E731
+        with patch.object(publier, "reglages", lambda: self.c), patch.object(publier, "lire", faux), \
+                patch.object(publier.buffer, "programmer") as envoi, patch.object(publier.subprocess, "run") as sh:
+            for x in ("M1", "M1@clipgamebybon4"):
+                with self.assertRaises(SystemExit) as e:
+                    publier.maintenant_code(x)
+                self.assertIn("bloquée", str(e.exception))
+        envoi.assert_not_called(); sh.assert_not_called()
+
+    def test_validation_efface_l_ancien_blocage(self):
+        dec = {"M1": dict(bloque=["paroles incertaines"])}
+        agence.appliquer_commandes([dict(id="1", action="approuver", code="M1", cible="M1", le=MAINTENANT.isoformat(),
+                                         raison=agence.PAROLES_RELUES)], [self.clip], dec, set())
+        self.assertTrue(dec["M1"]["paroles_ok"])
+        self.assertNotIn("bloque", dec["M1"])
 
 
 class Paroles(unittest.TestCase):

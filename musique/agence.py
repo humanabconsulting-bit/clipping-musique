@@ -27,6 +27,7 @@ Usage : python -m musique.agence              (simulation : calcule et affiche, 
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import os
 import re
@@ -161,6 +162,7 @@ def appliquer_commandes(commandes: list, clips: list[dict], decisions: dict, dej
             if (cmd.get("raison") or "").startswith(PAROLES_RELUES):
                 d["paroles_ok"] = cmd.get("le")          # case cochée dans Studio : paroles relues à l'écran
             d.pop("opposition", None)
+            d.pop("bloque", None)                     # ancien motif : tous les contrôles sont refaits au planning
             d.pop("verification_requise", None)       # ta décision récente lève le doute
             if isinstance(d.get("a_refaire"), dict) and not d["a_refaire"].get("fait"):
                 d["a_refaire"]["abandonne_le"] = cmd.get("le")   # tu as validé cette version : plus de nouvelle version
@@ -561,7 +563,7 @@ def interrompus(actifs: dict, statut_run, clips: list[dict] | None = None, echec
                     actifs.pop(cid)
                 if echecs is not None and conclusion in FINS_RATEES - {"cancelled"}:
                     echecs.append({"id": str(rid), "artiste": x.get("artiste", ""), "titre": x.get("titre", ""),
-                                   "cause": f"passage GitHub arrêté ({conclusion})"})
+                                   "source": x.get("source", ""), "cause": f"passage GitHub arrêté ({conclusion})"})
                 out.append(f"{cid}{'/' + piste if piste else ''}:{conclusion}{' (incomplet)' if court else ''}")
     return out
 
@@ -570,8 +572,9 @@ def noter_lancement(actifs, job, instant, run_id=None):
     cid = job["campagne"]
     entree = {"lance_le": instant.isoformat(timespec="seconds"), "nb": job["nb"],
               "artiste": job.get("artiste", ""), "titre": job.get("titre", "")}
-    if job.get("compte"):
-        entree["compte"] = job["compte"]
+    for k in ("compte", "source"):
+        if job.get(k):
+            entree[k] = job[k]
     if run_id:
         entree["run_id"] = run_id
     if job.get("projet"):
@@ -997,13 +1000,14 @@ def attribuer_comptes(jobs, evals, cfg, clips, decisions, campagnes, a, en_cours
     return out
 
 
-def retirer_echecs(jobs, evals, clips, passages, interruptions, moteur, images) -> list[dict]:
+def retirer_echecs(jobs, evals, clips, passages, interruptions, moteur, images, instant=None) -> list[dict]:
     """31/12 : deux échecs identiques de suite → morceau arrêté, motif visible, plus aucune relance automatique
     tant que le moteur ou les images n'ont pas changé (controle_montage.echecs_repetes)."""
     from . import controle_montage
     out = []
     for j in jobs:
-        cause = controle_montage.echecs_repetes(passages, interruptions, clips, j["artiste"], j["titre"], moteur, images(j["artiste"]))
+        cause = controle_montage.echecs_repetes(passages, interruptions, clips, j["artiste"], j["titre"], moteur, images(j["artiste"]),
+                                                 source=j.get("source") or "", instant=instant)
         if not cause:
             out.append(j)
             continue
@@ -1361,10 +1365,11 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
                                                        "le": maintenant_utc.isoformat(timespec="seconds")})
                 c["statut"] = "EN_ATTENTE_PARTICIPATION"
     # production
-    en_cours = montages_actifs(etat.get("en_cours") or {}, maintenant_utc)
+    en_cours = copy.deepcopy(etat.get("en_cours") or {})
     if statut_run is not None:                 # montage annulé / en échec / incomplet : repris tout de suite
-        rates: list = []
+        rates: list = []                       # AVANT l'oubli à 3 h : un échec est toujours compté, même vu tard
         res["interrompus"] = interrompus(en_cours, statut_run, clips, rates)
+    en_cours = montages_actifs(en_cours, maintenant_utc)
     if tracklist is not None and not isinstance(tracklist, TracklistFiable):
         tracklist = TracklistFiable(tracklist, etat.setdefault("tracklists", {}), maintenant_utc,
                                     pause=None if ecrire else (lambda s: None),
@@ -1392,15 +1397,17 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
             statut_stock = inventaire["videos"][clip["code"]]["etat"]
             if statut_stock in ("archive", "reference", "doublon", "ecartee", "sans_fichier", "duree", "qualite"):
                 decisions_stock[clip["id"]] = dict(decisions.get(clip["id"], {}), opposition=True)
-    jobs = besoins(evals, campagnes, clips, decisions_stock, en_cours, a, sons, banque, stats_titres, medias=reg, assets=assets,
-                   tracklist=tracklist, resoudre=resoudre)
+    # un morceau arrêté ne prend jamais la place d'un morceau prêt : on écarte d'abord, on coupe ensuite
+    jobs = besoins(evals, campagnes, clips, decisions_stock, en_cours, dict(a, montages_max_par_passage=10**6), sons, banque,
+                   stats_titres, medias=reg, assets=assets, tracklist=tracklist, resoudre=resoudre)
+    jobs = retirer_echecs(jobs, evals, clips, passages or [], interruptions, moteur, images, maintenant_utc)
+    jobs = jobs[: a["montages_max_par_passage"]]
     if jobs and a.get("attendre_paroles_studio") is True:
         from .commun import DATA, lire
         jobs = filtrer_attentes(jobs, evals, clips, decisions, lire(DATA / "paroles_verifiees.json", {}) or {})
     if strict:
         restant = sum(max(0,b["restant"]) for b in production.bilan_lancements(en_cours,clips).values())
         jobs = exploitation.limiter(jobs, inventaire, restant, campagnes, maintenant_utc)
-    jobs = retirer_echecs(jobs, evals, clips, passages or [], interruptions, moteur, images)
     etats = None
     if assets:
         try:

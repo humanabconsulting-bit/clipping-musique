@@ -365,7 +365,8 @@ def _visuels_pour(c: dict, params: dict, cfg: dict, fiche: dict, log, faits: lis
                 log(f"   ambiance « {', '.join(tags)} » : {len(bons)} plan(s) utilisable(s), trop peu → banque élargie")
         faits = lire(CLIPS, []) if faits is None else faits
         v = univers.choisir_variante(plans, fiche["cle"], titre, c.get("paroles", ""), faits, params.get("composition", ""),
-                                     float(c.get("fin") or 30) - float(c.get("debut") or 0), demandee)
+                                     float(c.get("fin") or 30) - float(c.get("debut") or 0), demandee,
+                                     bool(c.get("sur_base")))
         plans = univers.appliquer_variante(plans, v)
         c["composition"] = v
         log(f"   composition {v['variante']} : {univers.VARIANTES[v['variante']]}"
@@ -450,7 +451,7 @@ def _choix_base(c: dict, source: Path, segs: list, params: dict, cfg: dict, fich
     choix_ext = {}
     if inserts:
         try:
-            plans = _visuels_pour(dict(c, mode="son"), dict(params, visuels=params.get("visuels") or "banque"),
+            plans = _visuels_pour(dict(c, mode="son", sur_base=True), dict(params, visuels=params.get("visuels") or "banque"),
                                   cfg, fiche, log, faits)
             plans = [p for p in plans if p["nom"] != source.name]
             plans = visuels.filtrer_qualite(plans, qmin, log, regles_qualite(params, cfg))
@@ -796,7 +797,8 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
         c["visuels_source"] = choix[0]["origine"] if choix else ""
         c["plans"] = [{"nom": x["nom"], "depart": x["depart"], "duree": x["duree"], "origine": x["origine"],
                        "debut_source": round(float((x.get("plan") or {}).get("debut") or 0) + float(x["depart"] or 0), 3),
-                       **{k: x[k] for k in ("joueur", "action", "passage", "masques", "filtre", "action_complete") if x.get(k)}} for x in choix]
+                       **{k: x[k] for k in ("joueur", "action", "passage", "masques", "filtre", "action_complete") if x.get(k)},
+                       **{k: x["plan"][k] for k in ("univers", "serie") if (x.get("plan") or {}).get(k)}} for x in choix]
         credits = sorted({x["plan"].get("credit") for x in choix if x["plan"].get("credit")})
         if credits:
             c["credits_visuels"] = credits

@@ -102,7 +102,11 @@ def planifier(cfg: dict, clips: list[dict], decisions: dict, maintenant_utc: dat
             if not exploitation.garde(cfg, c, decisions.get(c["id"], {}), ch["nom"], maintenant_utc, contexte_stock):
                 continue
             fiche = artiste(cfg, c["artiste"])
-            pb = controles.publiable(c, fiche, decisions.get(c["id"], {}))
+            dc = decisions.get(c["id"], {})
+            cible = str(c.get("compte_cible") or controles.compte_du_style(c) or "").lower().lstrip("@")
+            if not dc.get("chaine_prevue") and cible and cible != ch["nom"].lower().lstrip("@"):
+                continue                      # faite pour l'autre compte : elle attend son tour, jamais bloquée ici
+            pb = controles.publiable(c, fiche, dict(dc, chaine=ch["nom"]))
             if pb:
                 decisions.setdefault(c["id"], {})["bloque"] = pb
                 print(f"• {c.get('code')} non planifiée : {' ; '.join(pb)}")
@@ -279,16 +283,16 @@ def maintenant_code(code: str) -> None:
         raise SystemExit(f"{code} introuvable")
     d = decisions.setdefault(c["id"], {})
     fiche = artiste(cfg, c["artiste"])
-    pb = controles.publiable(c, fiche, d)
-    if d.get("statut") != "approuve" and d.get("statut") != "publie":
-        pb.append("vidéo pas validée dans la salle de projection")
-    if pb:
-        raise SystemExit(f"{c['code']} bloquée : {' ; '.join(pb)}")
     if nom_chaine:
         ch = next(x for x in cfg.get("chaines", []) if x.get("buffer_id")
                   and x["nom"].lstrip("@").lower() == nom_chaine.strip().lstrip("@").lower())
     else:
         ch = next(x for x in cfg.get("chaines", []) if x.get("actif") and x.get("buffer_id"))
+    pb = controles.publiable(c, fiche, dict(d, chaine=ch["nom"]))
+    if d.get("statut") != "approuve" and d.get("statut") != "publie":
+        pb.append("vidéo pas validée dans la salle de projection")
+    if pb:
+        raise SystemExit(f"{c['code']} bloquée : {' ; '.join(pb)}")
     buffer.CLE = ch.get("buffer_cle", "BUFFER_API_KEY_MUSIQUE")
     for bid, info in (d.get("buffer") or {}).items():  # ancien post PROGRAMMÉ sur cette chaîne : supprimé
         if bid == ch["buffer_id"] and info.get("post") and d.get("statut") != "publie":

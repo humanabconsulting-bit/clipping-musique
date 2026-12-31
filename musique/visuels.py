@@ -359,6 +359,8 @@ def _placer(plans, coupes, graine, paroles, themes, recents, ouvertures_interdit
                 # 31/12 : l'artiste a souvent UN long clip, donc un seul nom : on compte ses passages de 8 s, pas le
                 # fichier, et il revient au moins un plan sur trois (toutes les compositions contiennent l'artiste)
                 s -= 4.0 * (utilises.get(p["nom"], 0) // max(1, int(p["duree"] / 8)))
+                if choix and choix[-1]["plan"].get("regulier"):
+                    s -= 100.0        # jamais deux plans de l'artiste de suite tant qu'il reste d'autres images
                 if len(choix) >= 2 and not any(x["origine"] == p["origine"] for x in choix[-2:]):
                     s += 6.0
             else:

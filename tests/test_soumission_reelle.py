@@ -35,14 +35,64 @@ def test_succes_enregistre_et_jamais_rejoue(base, monkeypatch):
     S.main(["appliquer", "--ecrire"])
     assert lire(base, "decisions.json")["x"]["soumission_2424"] == "SOUMISE"
     assert lire(base, "soumissions_2424.json")["demande"]["statut"] == "SOUMISE"
-    with pytest.raises(SystemExit): S.main(["appliquer", "--ecrire"])   # lien déjà au registre : lot refusé
+    assert S.main(["appliquer", "--ecrire"]) == 0          # lien déjà au registre : rien à soumettre, aucun nouvel envoi
     assert len(appels) == 1
 
 def test_reponse_incertaine_jamais_soumise(base, monkeypatch):
     monkeypatch.setattr(subprocess, "run", action(base, "A_VERIFIER", []))
     S.main(["appliquer", "--ecrire"])
     assert "soumission_2424" not in lire(base, "decisions.json")["x"]
-    assert lire(base, "soumissions_2424.json")["demande"]["statut"] == "SOUMISE_PARTIEL"
+    f = lire(base, "soumissions_2424.json")
+    assert f["demande"]["statut"] == "SOUMISE_PARTIEL"
+    assert f["commandes_vues"] == ["k"]                     # clic peut-être fait : jamais de nouvel essai automatique
+
+
+def test_echec_avant_envoi_reessaye_au_passage_suivant(base, monkeypatch):
+    appels = []
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **k: appels.append(cmd) or subprocess.CompletedProcess(cmd, 1, "", "session expirée"))
+    S.main(["appliquer", "--ecrire"])
+    assert not lire(base, "soumissions_2424.json").get("commandes_vues")
+    monkeypatch.setattr(subprocess, "run", action(base, "SOUMISE", appels))
+    S.main(["appliquer", "--ecrire"])
+    S.main(["appliquer", "--ecrire"])
+    f = lire(base, "soumissions_2424.json")
+    assert len(appels) == 2 and f["demande"]["statut"] == "SOUMISE" and f["commandes_vues"] == ["k"]
+
+
+def test_lien_change_jamais_envoye(base, monkeypatch):
+    d = lire(base, "decisions.json"); d["x"]["lien_tiktok"] = LIEN[:-1] + "8"
+    (base / "decisions.json").write_text(json.dumps(d))
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("envoi interdit"))
+    assert S.main(["appliquer", "--ecrire"]) == 0
+
+
+def lot2():
+    jour, now = S.jour_fr(), commun.maintenant()
+    items = [{"code": c, "campagne": "c", "lien": LIEN[:-1] + n, "date_fin": jour} for c, n in (("M1", "1"), ("M2", "2"))]
+    camp = {"c": {"statut": "REJOINTE", "statut_site": "en_cours", "date_fin": jour}}
+    cmd = lambda i, action, *codes: dict(id=i, source="studio", par="proprietaire", action=action, le=now, codes=list(codes),
+                                         selection={x["code"]: ["c", x["lien"]] for x in items if x["code"] in codes})
+    def passe(f, cmds, ok=True):
+        envois = []
+        r = S.appliquer(f, cmds, camp, jour, now, soumettre_un=lambda c, l: envois.append(l[-1]) or {"ok": ok})
+        return r["fichier"], envois
+    return {"demande": S.construire_demande(items, jour, now)}, cmd, passe
+
+
+def test_decision_par_video():
+    f, cmd, passe = lot2()
+    un, deux = cmd("a", "soumettre_2424", "M1"), cmd("b", "soumettre_2424", "M2")
+    r, envois = passe(f, [un, deux])                        # deux autorisations séparées : les deux partent
+    assert envois == ["1", "2"] and r["demande"]["statut"] == "SOUMISE"
+    assert passe(r, [un, deux])[1] == []
+    r, envois = passe(f, [un, cmd("b", "refuser_soumission_2424", "M2")])      # refuser M2 ne touche pas M1
+    assert envois == ["1"] and r["demande"]["statut"] == "SOUMISE_PARTIEL"
+    r, envois = passe(f, [cmd("b", "refuser_soumission_2424", "M2")])          # M1 reste à décider
+    assert envois == [] and r["demande"]["statut"] == "EN_ATTENTE"
+    assert passe(r, [cmd("b", "refuser_soumission_2424", "M2"), un])[1] == ["1"]
+    assert passe(f, [un, cmd("z", "refuser_soumission_2424", "M1")])[1] == []  # le refus postérieur l'emporte
+    r, envois = passe(f, [cmd("t", "soumettre_2424", "M1", "M2")], ok=False)   # échec puis reprise de la même commande
+    assert envois == ["1", "2"] and passe(r, [cmd("t", "soumettre_2424", "M1", "M2")])[1] == ["1", "2"]
 
 def test_refuse_hors_environnement_2424(base, monkeypatch):
     monkeypatch.delenv("SESSION_2424_RESEAU")

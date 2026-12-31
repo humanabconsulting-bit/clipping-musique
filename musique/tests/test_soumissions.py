@@ -77,7 +77,7 @@ check(r["fichier"]["demande"]["statut"] == "SOUMISE_PARTIEL", "statut partiel (M
 # 8. échec réseau : jamais marqué soumis.
 f8 = S.preparer(clips(), decisions(), campagnes(), {}, {}, JOUR, NOW)["fichier"]
 r = S.appliquer(f8, [{"id": "c3", "action": "soumettre_2424", "demande": JOUR, "le": NOW, "codes": "TOUTES"}],
-                campagnes(), JOUR, NOW, soumettre_un=lambda c, l: {"ok": False, "erreur": "403"})
+                campagnes(), JOUR, NOW, soumettre_un=lambda c, l: {"ok": False, "erreur": "403", "incertain": True})
 check(all(not x["ok"] for x in r["soumissions"]), "échec : aucun lien marqué ok")
 check(r["fichier"]["demande"]["statut"] == "SOUMISE_PARTIEL", "échec : demande reste à refaire")
 

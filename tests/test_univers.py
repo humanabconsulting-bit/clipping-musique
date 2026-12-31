@@ -79,3 +79,22 @@ def test_controle_avant_salle():
     deja = [{"code": "M0300", "artiste": "lecrime", "titre_son": "DAY-DATE", "plans": [P("snow-fall-3.mp4")]}]
     assert "déjà utilisée pour ce morceau (M0300)" in u.controle(c, deja)[0]
     assert u.controle(c, []) == []
+
+
+def test_serie_reconnue_sous_tous_ses_noms_et_dans_les_plans_enregistres():
+    assert u.categorie(P("video-snow-fall-action.mp4#12.23-16.37", origine="generale")) == "serie:snowfall"
+    assert u.categorie(P("extrait.mp4", origine="generale", univers="mobland")) == "serie:mobland"
+
+
+def test_correction_des_paroles_jamais_ecartee_pour_une_serie():
+    a, b = (fait(m, "snow-fall-1.mp4", "jetski.mp4", "lecrime_a.mp4") for m in ("M1", "M2"))
+    for x in (a, b):
+        x["plans"][0]["origine"] = x["plans"][1]["origine"] = "generale"
+    assert u.controle(b, [a, b])
+    assert u.controle(dict(b, corrige_de="M1"), [a, b]) == []
+
+
+def test_mode_base_serie_demandee_sans_banque_d_artiste():
+    sans = [p for p in PLANS if p["origine"] != "artiste"]
+    choix = lambda base: u.choisir_variante(sans, "mousk", "GANDHI", "", [], demandee="snowfall", base=base)["serie"]  # noqa: E731
+    assert choix(True) == "snowfall" and choix(False) is None

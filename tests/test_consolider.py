@@ -22,6 +22,21 @@ class Consolider(unittest.TestCase):
         self.assertEqual(r["M1"], {"statut": "approuve", "notifie_le": "t"})   # ajouté, jamais écrasé
         self.assertEqual(len(conflits), 1)
 
+    def test_soumissions_d_une_branche(self):
+        self.assertIn("data/soumissions_2424.json", cb.FICHIERS)
+        it = [{"code": "M1", "lien": "a"}, {"code": "M2", "lien": "b"}]
+        main = {"commandes_vues": ["x"], "demande": {"id": "j", "statut": "EN_ATTENTE", "items": it, "resultats": []}}
+        br = {"commandes_vues": ["y"], "demande": {"id": "j", "statut": "SOUMISE_PARTIEL", "items": it,
+                                                 "resultats": [{"lien": "a", "ok": True}]}}
+        r = cb.soumissions(main, [br, {"demande": {"id": "j", "resultats": [{"lien": "a", "ok": False}, {"lien": "b", "ok": True}]}}])
+        self.assertEqual(r["commandes_vues"], ["x", "y"])
+        self.assertEqual(r["demande"]["statut"], "SOUMISE")
+        self.assertEqual(cb.soumissions(main, [dict(br, demande=dict(br["demande"], id="hier"))])["demande"], main["demande"])
+        self.assertEqual(cb.soumissions(None, [None]), {})
+        p = cb.publications({"publications": {"a": {"statut": "A_VERIFIER"}, "b": {"statut": "SOUMISE"}}},
+                            [{"publications": {"a": {"statut": "SOUMISE"}, "b": {"statut": "A_VERIFIER"}}}])["publications"]
+        self.assertEqual([p["a"]["statut"], p["b"]["statut"]], ["SOUMISE", "SOUMISE"])
+
     def test_agence_demandes_notifiees_reportees(self):
         r = cb.agence({"demandes_en_attente": [{"campagne": "c", "empreinte": "e"}]},
                       [{"demandes_notifiees": {"c": "e"}}])

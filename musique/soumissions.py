@@ -189,130 +189,138 @@ def _parse_instant(s):
 VALIDITE_AUTORISATION_H = 48
 
 
-def _commandes_soumission(commandes: list[dict], jour: str, vues: set[str],
+ACTIONS_STUDIO = ("soumettre_2424", "refuser_soumission_2424", "reporter_soumission_2424")
+
+
+def _commandes_soumission(commandes: list[dict], items: list[dict], vues: set[str],
                           maintenant: datetime | None = None,
-                          limite_h: int = VALIDITE_AUTORISATION_H) -> dict | None:
-    """Dernière commande de soumission non encore vue et ENCORE VALIDE (≤ limite_h après son horodatage `le`,
-    quel que soit le jour de la demande). None sinon. Une décision ultérieure (refus/report) l'emporte toujours ;
-    la correspondance exacte (codes + sélection lien/campagne) avec la demande du jour est revérifiée dans `appliquer`."""
-    pertinentes = ("soumettre_2424", "refuser_soumission_2424", "reporter_soumission_2424")
-    limite = (maintenant - timedelta(hours=limite_h)) if maintenant else None
-    trouvee = None
+                          limite_h: int = VALIDITE_AUTORISATION_H) -> dict[str, dict]:
+    """Décision du propriétaire PAR VIDÉO : la dernière commande qui la nomme fait foi (même règle que le contrôle de
+    l'action JS). Un refus / report sans liste de codes vaut pour toutes les vidéos ; une autorisation plus ancienne ne
+    ressert jamais. Retourne {code: commande} pour les seules commandes nouvelles et valables (autorisation ≤ limite_h,
+    pas dans le futur, sélection campagne + lien identique à la demande du jour)."""
+    derniere: dict[str, dict] = {}
     for cmd in commandes:
-        if cmd.get("action") not in pertinentes:
+        if cmd.get("action") not in ACTIONS_STUDIO:
             continue
+        codes, envoi = cmd.get("codes"), cmd["action"] == "soumettre_2424"
+        for it in items:
+            if (it["code"] in codes) if isinstance(codes, list) else (not envoi or codes == "TOUTES"):
+                derniere[it["code"]] = cmd
+    exact = {x["code"]: [x["campagne"], x["lien"]] for x in items}
+    res = {}
+    for code, cmd in derniere.items():
         if cmd.get("id") in vues:
-            trouvee = None  # ne jamais revenir à une décision plus ancienne
             continue
-        if limite is not None and cmd.get("action") == "soumettre_2424":   # un refus, même sans date, annule toujours
-            trouvee = None                         # une autorisation plus ancienne ne ressert jamais
+        if cmd["action"] == "soumettre_2424":
             le = _parse_instant(cmd.get("le"))
-            if le is None or le < limite or le > maintenant:   # autorisation expirée (> limite_h) : à renouveler
+            if maintenant and (le is None or le > maintenant or le < maintenant - timedelta(hours=limite_h)):
                 continue
-        trouvee = cmd                              # la dernière gagne (ordre des commandes)
-    return trouvee
+            if cmd.get("source") == "studio":
+                ids, sel = cmd.get("codes"), cmd.get("selection")
+                if (cmd.get("par") != "proprietaire" or not isinstance(ids, list) or len(set(map(str, ids))) != len(ids)
+                        or not isinstance(sel, dict) or set(sel) != set(ids) or sel[code] != exact[code]):
+                    continue          # vidéo, lien, compte ou campagne changés : nouvelle autorisation nécessaire
+        res[code] = cmd
+    return res
 
 
 def appliquer(fichier_soum: dict, commandes: list[dict], campagnes: dict, jour: str, maintenant: str,
-              soumettre_un=None) -> dict:
-    """Applique la décision du propriétaire pour la demande du jour.
+              soumettre_un=None, valables: set[str] | None = None) -> dict:
+    """Applique les décisions du propriétaire pour la demande du jour, vidéo par vidéo.
 
-    - `refuser_soumission_2424` / `reporter_soumission_2424` : aucune soumission, statut noté.
-    - `soumettre_2424` : pour CHAQUE lien à la fois présenté dans la demande ET encore éligible ET
-      explicitement autorisé (codes listés, ou "TOUTES"), on écrit l'autorisation écrite dans
-      campagnes.json puis on appelle `soumettre_un(campagne, lien)` (l'action verrouillée). On ne marque
-      « soumis » que si le rappel confirme le succès ; on ne soumet jamais deux fois le même lien.
+    - refus / report : aucune soumission, statut noté quand plus rien n'est autorisé ni en attente.
+    - `soumettre_2424` : pour CHAQUE lien présenté dans la demande, encore éligible ET explicitement autorisé, on écrit
+      l'autorisation dans campagnes.json puis on appelle `soumettre_un(campagne, lien)` (l'action verrouillée). On ne
+      marque « soumis » que si le rappel confirme ; jamais deux fois le même lien.
+    - Échec AVANT tout envoi (session expirée, page illisible…) : l'autorisation reste valable jusqu'à ses 48 h et le
+      passage suivant réessaie. Réponse incertaine après le clic (`incertain`) : jamais de nouvel essai automatique.
 
-    Retourne {fichier, campagnes, soumissions:[...], journal:[...], notification}. Sans commande de
-    soumission du jour : ne touche à rien."""
+    `valables` : codes encore éligibles au moment d'agir (None = tous). Retourne {fichier, campagnes, soumissions, journal,
+    notification}. Sans décision nouvelle : ne touche à rien."""
     fichier_soum = dict(fichier_soum or {})
-    demande = fichier_soum.get("demande") or {}
+    demande = dict(fichier_soum.get("demande") or {})
     journal: list[dict] = []
+    rien = {"fichier": fichier_soum, "campagnes": campagnes, "soumissions": [], "journal": journal, "notification": ""}
     if demande.get("statut") == "OBSOLETE" or demande.get("id") != jour or not demande.get("items"):
-        return {"fichier": fichier_soum, "campagnes": campagnes, "soumissions": [], "journal": journal,
-                "notification": ""}
+        return rien
+    resultats = [dict(r) for r in demande.get("resultats") or []]
+    deja_faits = {r["lien"] for r in resultats if r.get("ok")}
+    restants = [x for x in demande["items"] if x["lien"] not in deja_faits]
     vues = set(fichier_soum.get("commandes_vues") or [])
-    cmd = _commandes_soumission(commandes, jour, vues, _parse_instant(maintenant))
-    if cmd and cmd.get("source") == "studio":
-        ids = cmd.get("codes")
-        exact = {x["code"]: [x["campagne"], x["lien"]] for x in demande["items"]}
-        # Plus de verrou « demande du jour » : la validité est la fenêtre de 48 h (voir _commandes_soumission).
-        # On exige toujours que les codes autorisés ET leur sélection (campagne+lien) correspondent EXACTEMENT
-        # à la demande du jour encore éligible — si la vidéo, le lien, le compte ou la campagne changent, refus.
-        if (cmd.get("par") != "proprietaire"
-                or not isinstance(ids, list) or not ids or not all(isinstance(x, str) for x in ids)
-                or len(set(ids)) != len(ids) or any(x not in exact for x in ids)
-                or cmd.get("selection") != {x: exact[x] for x in ids}):
-            cmd = None
-    if not cmd:
-        return {"fichier": fichier_soum, "campagnes": campagnes, "soumissions": [], "journal": journal,
-                "notification": ""}
-    vues.add(cmd.get("id"))
-    fichier_soum["commandes_vues"] = sorted(x for x in vues if x)[-500:]
-    demande["decide_le"] = maintenant
-
-    if cmd["action"] in ("refuser_soumission_2424", "reporter_soumission_2424"):
-        demande["statut"] = "REFUSEE" if cmd["action"].startswith("refuser") else "REPORTEE"
-        journal.append({"evt": "soumission_decision", "demande": jour, "statut": demande["statut"],
-                        "par": "proprietaire", "le": maintenant})
-        fichier_soum["demande"] = demande
-        return {"fichier": fichier_soum, "campagnes": campagnes, "soumissions": [], "journal": journal,
-                "notification": f"🟦 2424 — demande du {jour} {demande['statut'].lower()}."}
-
-    # Autorisation : codes explicitement présentés et encore éligibles.
-    presentes = {it["code"]: it for it in demande["items"]}
-    demandes_codes = cmd.get("codes")
-    if demandes_codes == "TOUTES":
-        codes_ok = list(presentes)
-    else:
-        codes_ok = [c for c in (demandes_codes if isinstance(demandes_codes,list) else []) if c in presentes]  # jamais hors des liens présentés
-    par = cmd.get("par") or "proprietaire"
-    note = f"autorisation depuis l'application le {maintenant} (demande {jour})"
+    decisions = _commandes_soumission(commandes, restants, vues, _parse_instant(maintenant))
+    if not decisions:
+        return rien
     campagnes = dict(campagnes)
     soumissions: list[dict] = []
-    resultats = demande.get("resultats") or []
-    deja_faits = {r["lien"] for r in resultats if r.get("ok")}
-    for code in dict.fromkeys(codes_ok):
-        it = presentes[code]
-        cid, lien = it["campagne"], it["lien"]
+    a_garder: set = set()                 # commandes dont un lien autorisé reste à réessayer
+    refus: list[str] = []
+    traites: list[dict] = []
+    for it in restants:
+        code, cid, lien = it["code"], it["campagne"], it["lien"]
+        cmd = decisions.get(code)
+        if not cmd:
+            continue
+        traites.append(cmd)
+        if cmd["action"] != "soumettre_2424":
+            refus.append("REFUSEE" if cmd["action"].startswith("refuser") else "REPORTEE")
+            journal.append({"evt": "soumission_decision", "demande": jour, "code": code, "statut": refus[-1],
+                            "par": "proprietaire", "le": maintenant})
+            continue
         if lien in deja_faits:                      # jamais deux fois
             continue
-        fin = str((campagnes.get(cid, {}) or {}).get("date_fin") or "")
-        if not _actif(campagnes.get(cid, {}), jour):                      # date limite revérifiée au moment de soumettre
-            resultats.append({"code": code, "lien": lien, "campagne": cid, "ok": False,
-                              "erreur": "campagne dépassée"})
+        if valables is not None and code not in valables:      # déjà au registre, budget épuisé, lien changé…
+            journal.append({"evt": "soumission_ignoree", "code": code, "raison": "plus_eligible"})
+            continue
+        resultats = [r for r in resultats if r["lien"] != lien]
+        if not _actif(campagnes.get(cid, {}), jour):           # date limite revérifiée au moment de soumettre
+            resultats.append({"code": code, "lien": lien, "campagne": cid, "ok": False, "erreur": "campagne dépassée"})
             journal.append({"evt": "soumission_ignoree", "code": code, "raison": "date_limite"})
             continue
         # Autorisation écrite exigée par outils/2424/actions/soumettre-video.js.
         fiche = dict(campagnes.get(cid, {}))
-        fiche["autorisation_soumission"] = {"par": par, "le": jour, "note": note}
+        fiche["autorisation_soumission"] = {"par": cmd.get("par") or "proprietaire", "le": jour,
+                                            "note": f"autorisation depuis l'application le {maintenant} (demande {jour})"}
         campagnes[cid] = fiche
-        ok, erreur = True, None
+        incertain = False
         if soumettre_un is not None:
             try:
                 r = soumettre_un(cid, lien) or {}
                 ok = r.get("ok") is True and not r.get("erreur")
-                erreur = r.get("erreur")
+                erreur, incertain = r.get("erreur"), bool(r.get("incertain"))
                 if r.get("simulation"):
                     ok, erreur = False, "simulation"
-            except Exception as e:                  # jamais « soumis » sur exception
-                ok, erreur = False, type(e).__name__
+            except Exception as e:                  # jamais « soumis » sur exception ; clic possible → pas de nouvel essai
+                ok, erreur, incertain = False, type(e).__name__, True
         else:
             ok, erreur = False, "aucun_rappel"      # pas de réseau fourni → rien n'est soumis
-        resultats.append({"code": code, "lien": lien, "campagne": cid, "ok": ok, "erreur": erreur})
+        res = {"code": code, "campagne": cid, "lien": lien, "ok": ok, "erreur": erreur}
+        if incertain:
+            res["incertain"] = True
+        resultats.append(res)
+        soumissions.append(dict(res))
         if ok:
             deja_faits.add(lien)
-        soumissions.append({"code": code, "campagne": cid, "lien": lien, "ok": ok, "erreur": erreur})
-        journal.append({"evt": "soumission", "code": code, "campagne": cid, "ok": ok,
-                        "erreur": erreur, "le": maintenant})
-    faits = sum(1 for r in resultats if r.get("ok"))
-    restants = [it for it in demande["items"] if it["lien"] not in deja_faits]
-    demande["resultats"] = resultats
-    demande["statut"] = "SOUMISE" if not restants else "SOUMISE_PARTIEL"
+        elif not incertain:
+            a_garder.add(cmd.get("id"))
+        journal.append({"evt": "soumission", "code": code, "campagne": cid, "ok": ok, "erreur": erreur, "le": maintenant})
+    vues |= {c.get("id") for c in traites if c.get("id") not in a_garder}
+    fichier_soum["commandes_vues"] = sorted(x for x in vues if x)[-500:]
+    faits = sum(1 for x in soumissions if x["ok"])
+    a_faire = [it for it in demande["items"] if it["lien"] not in deja_faits]
+    if not a_faire:
+        demande["statut"] = "SOUMISE"
+    elif resultats:
+        demande["statut"] = "SOUMISE_PARTIEL"
+    elif len(refus) == len(a_faire):                # plus rien d'autorisé ni en attente
+        demande["statut"] = "REFUSEE" if "REFUSEE" in refus else "REPORTEE"
+    demande["resultats"], demande["decide_le"] = resultats, maintenant
     fichier_soum["demande"] = demande
-    notif = (f"🟦 2424 — {faits} lien(s) soumis"
-             + (f", {len(restants)} à refaire" if restants else "")
-             + (f", {len(codes_ok) - faits} échec(s)" if (len(codes_ok) - faits) else "") + ".")
+    rates = len(soumissions) - faits
+    if soumissions:
+        notif = f"🟦 2424 — {faits} lien(s) soumis" + (f", {rates} échec(s)" if rates else "") + "."
+    else:
+        notif = f"🟦 2424 — demande du {jour} : décision enregistrée, aucun envoi."
     return {"fichier": fichier_soum, "campagnes": campagnes, "soumissions": soumissions,
             "journal": journal, "notification": notif}
 
@@ -354,6 +362,11 @@ def _soumettre_reel(dry_run: bool):
     def un(cid, lien):
         import os
         from .commun import DATA, ecrire, lire, maintenant
+
+        def registre(statuts):
+            pubs = (lire(DATA / "publications_2424.json", {}) or {}).get("publications") or {}
+            return any(_id(x.get("lien")) == _id(lien) and x.get("campagne") == cid and x.get("statut") in statuts
+                       for x in pubs.values())
         try:
             camps = lire(DATA / "campagnes.json", {"campagnes": {}})
             fiche = camps["campagnes"][cid]
@@ -364,15 +377,14 @@ def _soumettre_reel(dry_run: bool):
             p = subprocess.run(
                 ["node", "outils/2424/actions/soumettre-video.js", cid, lien, "--confirmer", lien],
                 capture_output=True, text=True, timeout=240, env={**os.environ, "DRY_RUN": "false"})
-            pubs = (lire(DATA / "publications_2424.json", {}) or {}).get("publications") or {}
-            fait = any(_id(x.get("lien")) == _id(lien) and x.get("campagne") == cid and x.get("statut") == "SOUMISE"
-                       for x in pubs.values())
-            if p.returncode == 0 and fait:
+            if p.returncode == 0 and registre({"SOUMISE"}):
                 return {"ok": True}
             sortie = (p.stdout or "") + (p.stderr or "")
-            return {"ok": False, "erreur": (sortie.strip().splitlines() or ["échec"])[-1][:200]}
+            # l'action note le lien au registre AVANT de cliquer : présent sans succès = envoi peut-être fait
+            return {"ok": False, "erreur": (sortie.strip().splitlines() or ["échec"])[-1][:200],
+                    "incertain": registre({"SOUMISE", "A_VERIFIER"})}
         except Exception as e:  # noqa: BLE001
-            return {"ok": False, "erreur": type(e).__name__}
+            return {"ok": False, "erreur": type(e).__name__, "incertain": True}
     return un
 
 
@@ -404,16 +416,22 @@ def main(argv=None):
     # Une ancienne notification ne donne aucun droit sur un lien nouveau.
     offres = eligibles(d["clips"], d["decisions"], d["campagnes"]["campagnes"], d["publications"], jour)
     permis = {(x["code"], x["campagne"], x["lien"]) for x in offres}
-    lot = (d["soumissions"].get("demande") or {}).get("items", [])
-    if len({x["code"] for x in lot}) != len(lot) or any(
-        (x["code"], x["campagne"], x["lien"]) not in permis for x in lot
-    ):
+    demande = d["soumissions"].get("demande") or {}
+    connus = _liens_soumis(d["publications"])                  # déjà soumis ou à vérifier : jamais renvoyé, jamais bloquant
+    lot = [x for x in demande.get("items", []) if _id(x["lien"]) not in connus]
+    if not lot:
+        print("Rien à soumettre.\nNOTIFICATION=(aucune)")
+        return 0
+    if len({x["code"] for x in lot}) != len(lot):
         raise SystemExit("LOT_OBSOLETE_REVALIDATION_REQUISE")
+    valables = {x["code"] for x in lot if (x["code"], x["campagne"], x["lien"]) in permis}
+    if len(valables) < len(lot):                               # une vidéo devenue inéligible ne bloque pas les autres
+        print(f"{len(lot) - len(valables)} vidéo(s) de la demande plus éligible(s) : ignorée(s).")
     # L'envoi réel n'existe que dans l'environnement qui détient la session 2424 : l'action y contrôle le site en direct.
     if not dry and os.environ.get("SESSION_2424_RESEAU") != "1":
         raise SystemExit("ENVIRONNEMENT_2424_REQUIS")
     r = appliquer(d["soumissions"], [x for x in agence.charger_commandes() if x.get("source") == "studio"], d["campagnes"]["campagnes"], jour, now,
-                  soumettre_un=_soumettre_reel(dry))
+                  soumettre_un=_soumettre_reel(dry), valables=valables)
     print(("SIMULATION (DRY_RUN) — aucune soumission réelle" if dry else "RÉEL") +
           f" | soumissions tentées={len(r['soumissions'])} ok={sum(1 for x in r['soumissions'] if x['ok'])}")
     if not dry and r["soumissions"]:

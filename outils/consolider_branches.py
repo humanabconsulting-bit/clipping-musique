@@ -26,7 +26,8 @@ import sys
 from pathlib import Path
 
 FICHIERS = ("data/journal_2424.json", "data/assets_artifact.json", "data/decisions.json", "data/campagnes.json",
-            "data/agence.json", "data/publications_2424.json", "data/bibliotheque_2424.json")
+            "data/agence.json", "data/publications_2424.json", "data/bibliotheque_2424.json",
+            "data/soumissions_2424.json")
 # Décision du propriétaire (salle de projection) : ces champs vont ensemble et suivent `maj_page` (29/12)
 GROUPE_PAGE = ("statut", "raison_tags", "raison_texte", "maj_page")
 SUIVI = "data/consolidation.json"    # branches déjà consolidées (commit) + journal compact
@@ -220,14 +221,46 @@ def agence(base: dict, autres: list[dict]) -> dict:
 
 
 def publications(base: dict, autres: list[dict]) -> dict:
-    """Vidéos soumises sur 2424media : union par lien (28/12), main conservé pour un lien déjà connu."""
+    """Vidéos soumises sur 2424media : union par lien (28/12), main conservé pour un lien déjà connu, sauf une
+    soumission CONFIRMÉE sur la branche alors que main attendait encore la vérification."""
     res = dict(base or {"version": 1, "maj": None})
     pubs = dict(res.get("publications") or {})
     for a in autres:
         for lien, v in ((a or {}).get("publications") or {}).items():
+            if (v or {}).get("statut") == "SOUMISE" and (pubs.get(lien) or {}).get("statut") == "A_VERIFIER":
+                pubs[lien] = v
             pubs.setdefault(lien, v)
     res["publications"] = pubs
     res["maj"] = max([x for x in [res.get("maj"), *[(a or {}).get("maj") for a in autres]] if x], default=None)
+    return res
+
+
+def soumissions(base: dict, autres: list[dict]) -> dict:
+    """File des soumissions (31/12) : main fait foi pour la demande ; on reporte les commandes déjà appliquées (jamais
+    rejouées) et les résultats des envois de la MÊME demande (un succès l'emporte toujours)."""
+    res = json.loads(json.dumps(base or {}))
+    for a in autres:
+        a = json.loads(json.dumps(a or {}))
+        if not res:
+            res = a
+            continue
+        vues = set(res.get("commandes_vues") or []) | set(a.get("commandes_vues") or [])
+        if vues:
+            res["commandes_vues"] = sorted(vues)[-500:]
+        m, b = res.get("demande") or {}, a.get("demande") or {}
+        if not m or m.get("id") != b.get("id"):
+            continue
+        par_lien = {r["lien"]: r for r in m.get("resultats") or []}
+        for r in b.get("resultats") or []:
+            if not (par_lien.get(r["lien"]) or {}).get("ok"):
+                par_lien[r["lien"]] = r
+        m["resultats"] = list(par_lien.values())
+        m["decide_le"] = max([x for x in (m.get("decide_le"), b.get("decide_le")) if x], default=None)
+        if m["resultats"]:
+            faits = {r["lien"] for r in m["resultats"] if r.get("ok")}
+            m["statut"] = "SOUMISE" if all(x["lien"] in faits for x in m.get("items") or []) else "SOUMISE_PARTIEL"
+        elif m.get("statut") == "EN_ATTENTE" and b.get("statut") in ("REFUSEE", "REPORTEE"):
+            m["statut"] = b["statut"]
     return res
 
 
@@ -258,6 +291,7 @@ def consolider(dossier: Path, ecrire: bool = False, fetch: bool = True) -> dict:
         "data/agence.json": agence(base["data/agence.json"], br["data/agence.json"]),
         "data/publications_2424.json": publications(base["data/publications_2424.json"], br["data/publications_2424.json"]),
         "data/bibliotheque_2424.json": bibliotheque(base["data/bibliotheque_2424.json"], br["data/bibliotheque_2424.json"]),
+        "data/soumissions_2424.json": soumissions(base["data/soumissions_2424.json"], br["data/soumissions_2424.json"]),
     }
     rapport["repris"] = sorted(set(rapport["repris"]))
     rapport["conflits"] = sorted(set(rapport["conflits"]))

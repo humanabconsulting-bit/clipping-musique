@@ -73,18 +73,24 @@ def cause_echec(p, clips):
     return re.sub(r"\d+(?:[.,]\d+)?", "#", texte).replace("✘", "").strip()[:200]
 
 
-def echecs_repetes(passages, interruptions, clips, artiste, titre, moteur, nb_images, seuil=2):
+def echecs_repetes(passages, interruptions, clips, artiste, titre, moteur, nb_images, seuil=2,
+                    source="", instant=None):
     """31/12 : cause des `seuil` DERNIERS essais du morceau s'ils ont tous échoué pareil, avec le même moteur et les
-    mêmes images ; sinon "". Une réussite, un correctif ou de nouvelles images remettent le compteur à zéro."""
+    mêmes images ; sinon "". Une réussite, un correctif, de nouvelles images ou un AUTRE fichier son remettent le compteur à zéro.
+    Un arrêt GitHub (cause inconnue : panne, réseau) ne compte que 24 h."""
     from .agence import meme_titre
     par_code = {c.get("code"): c for c in clips}
+    meme_son = lambda s: not source or not s or s == source  # noqa: E731
     lot = []
     for p in passages:
         x = p.get("params") or {}
+        if not meme_son(x.get("source")):
+            continue
         if x.get("artiste") == artiste and meme_titre(x.get("titre") or "", titre) and not x.get("refaire") and not x.get("identite"):
             lot.append(p)
     vus = {str(p.get("id")) for p in lot if p.get("id")}      # un même passage GitHub n'est compté qu'une fois
-    lot += [x for x in interruptions if str(x.get("id")) not in vus and x.get("artiste") == artiste and meme_titre(x.get("titre") or "", titre)]
+    recent = lambda x: instant is None or instant - datetime.fromisoformat(x["fin"]) < timedelta(hours=24)  # noqa: E731
+    lot += [x for x in interruptions if str(x.get("id")) not in vus and meme_son(x.get("source")) and recent(x) and x.get("artiste") == artiste and meme_titre(x.get("titre") or "", titre)]
     lot = sorted(lot, key=lambda p: datetime.fromisoformat(p["fin"]))[-seuil:]
     if len(lot) < seuil or any(p.get("moteur") != moteur or p.get("matiere") != nb_images for p in lot):
         return ""
