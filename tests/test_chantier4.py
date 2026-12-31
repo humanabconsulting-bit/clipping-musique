@@ -167,6 +167,14 @@ class Bibliotheque(unittest.TestCase):
         morceaux.ajouter_texte(f, "proprietaire", [{"debut": None, "texte": "corrigé"}])
         self.assertEqual(f["historique"][-1]["ancien"]["lignes"][0][1], "le vrai texte")            # version précédente gardée
 
+    def test_paroles_collees_dans_studio(self):
+        (morceaux.FICHIER.parent / "paroles_fournies.json").write_text(json.dumps({"a|t": {
+            "artiste": "a", "titre": "T", "lignes": ["le vrai texte"], "le": "2026-12-31T10:00:00.000Z"}}))
+        for _ in range(2):
+            f = morceaux.lire_base()["morceaux"]["a|t"]
+            self.assertEqual(morceaux.meilleur_texte(f, "x")[1][0]["texte"], "le vrai texte")
+        self.assertEqual(f["historique"], [])
+
     def test_horaires_seulement_pour_la_meme_version(self):
         f = morceaux.fiche({}, "a", "T")
         f["versions"] = {"orig.mp3": {"sha256": "1", "duree": 180}, "vite.mp3": {"sha256": "2", "duree": 150}}

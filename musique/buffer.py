@@ -93,6 +93,12 @@ def limites(channel_ids: list[str], date_iso: str) -> list[dict]:
     return gql(q, {"input": {"channelIds": channel_ids, "date": date_iso}})["dailyPostingLimits"]
 
 
+def post(post_id: str) -> dict:
+    """Un seul post, relu par son identifiant (lecture seule)."""
+    return gql("""query P($input: PostInput!) { post(input: $input) { id status dueAt sentAt externalLink channelId } }""",
+               {"input": {"id": post_id}}).get("post") or {}
+
+
 def posts(org_id: str, channel_ids: list[str]) -> list[dict]:
     q = """query P($input: PostsInput!) { posts(input: $input) { edges { node {
       id status dueAt sentAt externalLink channelId text error { message } } } } }"""

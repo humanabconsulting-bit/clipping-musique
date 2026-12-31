@@ -31,12 +31,25 @@ def identifiant(artiste: str, titre: str) -> str:
 def lire_base() -> dict:
     """Lecture stricte : un fichier abîmé lève une erreur au lieu de passer pour vide et d'être écrasé."""
     import json
-    if not FICHIER.exists():
-        return {"version": 1, "morceaux": {}}
-    b = json.loads(FICHIER.read_text(encoding="utf-8"))
+    b = json.loads(FICHIER.read_text(encoding="utf-8")) if FICHIER.exists() else {"version": 1, "morceaux": {}}
     if not isinstance(b, dict) or not isinstance(b.get("morceaux"), dict):
         raise ValueError("Bibliothèque de morceaux invalide, écriture annulée")
+    integrer_fournies(b, lire(FICHIER.with_name("paroles_fournies.json"), {}) or {})
     return b
+
+
+def integrer_fournies(base: dict, fournies: dict) -> int:
+    """Paroles complètes collées dans Studio (data/paroles_fournies.json, écrit par Studio seulement) : elles passent devant
+    toutes les autres sources du morceau et remettent en route un morceau suspendu."""
+    n = 0
+    for x in fournies.values():
+        if not isinstance(x, dict) or not x.get("lignes") or not x.get("artiste") or not x.get("titre"):
+            continue
+        f = fiche(base, x["artiste"], x["titre"])
+        if ajouter_texte(f, "proprietaire", [{"debut": None, "texte": t} for t in x["lignes"] if isinstance(t, str)]):
+            next(t for t in f["textes"] if t["source"] == "proprietaire")["recu_le"] = str(x.get("le") or maintenant()).replace("Z", "+00:00")
+            n += 1
+    return n
 
 
 def fiche(base: dict, artiste: str, titre: str, invites=()) -> dict:
