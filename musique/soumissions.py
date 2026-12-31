@@ -411,12 +411,15 @@ def _soumettre_reel(dry_run: bool):
 def main(argv=None):
     import argparse, os
     from .commun import ecrire, maintenant, reglages
-    from . import agence
+    from . import agence, suspensions
     ap = argparse.ArgumentParser(description="Soumission 2424 validée par le propriétaire")
     ap.add_argument("commande", choices=["preparer", "appliquer"])
     ap.add_argument("--ecrire", action="store_true", help="écrit les fichiers (sinon simulation)")
     a = ap.parse_args(argv)
     d = _charger()
+    if a.commande == "appliquer" and "soumissions" in suspensions.charger(d["DATA"]):
+        print("Soumissions suspendues dans Clipping Studio : rien n'est envoyé.\nNOTIFICATION=(aucune)")
+        return 0
     jour, now = jour_fr(), maintenant()
     reg = (reglages().get("auto_2424") or {})
     # DRY_RUN réel seulement si tout est explicitement ouvert (mêmes garde-fous que l'action verrouillée).

@@ -133,3 +133,9 @@ jobs:
           name: clips-demo
           path: sortie/*.mp4
           retention-days: 3
+      - uses: ./.github/actions/relever
+        if: always() && !inputs.demo
+        with:
+          tache: montage
+          statut: ${{ job.status }}
+          jeton: ${{ secrets.DONNEES_TOKEN }}

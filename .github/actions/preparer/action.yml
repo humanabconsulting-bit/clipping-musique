@@ -10,6 +10,8 @@ inputs:
 runs:
   using: composite
   steps:
+    - shell: bash
+      run: echo "DEBUT_PASSAGE=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
     - name: "🔐 Données privées"
       uses: actions/checkout@v4
       with:

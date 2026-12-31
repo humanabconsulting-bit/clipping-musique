@@ -91,6 +91,16 @@ function distant(nom) {
   } catch { return stop('réglages Studio illisibles au moment de l\'envoi'); }
 }
 
+/** Arrêts d'urgence relus sur main. Fichier jamais créé = rien n'est suspendu ; toute autre erreur = on n'envoie pas. */
+function suspensions() {
+  try {
+    return JSON.parse(gh([`${DEPOT}/contents/data/suspensions.json?ref=main`, '-H', 'Accept: application/vnd.github.raw+json']));
+  } catch (e) {
+    if (codeHttp(e) === 404) return { composants: {} };
+    return stop('arrêts d\'urgence illisibles au moment de l\'envoi');
+  }
+}
+
 function lireReservation(fichier, branche) {
   try {
     const r = JSON.parse(gh([`${DEPOT}/contents/${fichier}?ref=${encodeURIComponent(branche)}`]));
@@ -149,4 +159,4 @@ function reserver(id, lien, rev) {
   };
 }
 
-module.exports = { COMPTES_MUSIQUE, BRANCHE_SECOURS, veto, publique, verifierPublique, modeValide, verifierApercu, verifierEnvoi, distant, reserver };
+module.exports = { COMPTES_MUSIQUE, BRANCHE_SECOURS, veto, publique, verifierPublique, modeValide, verifierApercu, verifierEnvoi, distant, suspensions, reserver };

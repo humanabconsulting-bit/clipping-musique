@@ -99,6 +99,20 @@ test('redémarrage après une interruption : la réservation sur GitHub empêche
     assert.match(r.erreur.message, /RESERVATION_EXISTANTE/); assert.equal(envois(), n);
   }));
 test('autorisation manuelle de plus de 48 h : expirée', (t) => essai(t, { age: -49 }, bloque(/validation Studio absente/)));
+test('arrêt d\'urgence « soumissions » ou fichier illisible : rien envoyé, même autorisé', async (t) => {
+  for (const composants of [{ soumissions: { suspendu: true } }, { ensemble: { suspendu: true } }, 'cassé'])
+    await essai(t, { prepare: ({ w }) => w('suspensions', { composants }) }, bloque(/suspendu dans Clipping Studio/));
+});
+test('arrêt d\'urgence arrivé pendant le passage : relu sur GitHub juste avant le clic, rien envoyé', (t) => {
+  let n = 0;
+  return essai(t, { prepare: ({ gh, w }) => {
+    gh.avantLecture = (f) => { if (f.endsWith('suspensions.json') && ++n === 2) w('suspensions', { composants: { soumissions: { suspendu: true } } }); };
+  } }, bloque(/suspendu dans Clipping Studio/));
+});
+test('un autre composant suspendu ne bloque pas l\'envoi autorisé', (t) => essai(t, { prepare: ({ w }) =>
+  w('suspensions', { composants: { production: { suspendu: true }, soumissions: { suspendu: false } } }) }, ({ r, envois }) => {
+  assert.ok(r.ok, JSON.stringify(r.erreur)); assert.equal(envois(), 1);
+}));
 test('OFF juste avant le clic : rien envoyé, réservation annulée, reprise possible après ON', (t) => {
   let couper;
   return essai(t, { auto: true, gh: { apresReservation: () => couper?.() }, prepare: ({ data, w }) => {

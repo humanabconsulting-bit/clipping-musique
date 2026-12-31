@@ -336,6 +336,10 @@ def main(argv=None) -> int:
     if not (cfg.get("drive") or {}).get("actif") or not racine:
         print("Dépôt Drive désactivé (drive.actif = false)")
         return 0
+    from . import suspensions
+    if "ressources" in suspensions.charger(DATA):
+        print("Récupération des ressources suspendue dans Clipping Studio : rien n'est importé")
+        return 0
     api = Drive.depuis_env()
     if api is None:
         print("Dépôt Drive pas encore connecté : secret GDRIVE_SA_JSON absent")

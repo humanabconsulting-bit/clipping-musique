@@ -29,6 +29,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - run: echo "DEBUT_PASSAGE=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
       - name: "📥 Données (historique complet)"
         env:
           JETON: ${{ secrets.DONNEES_TOKEN }}
@@ -68,3 +69,9 @@ jobs:
               subprocess.run(["git", "push", "-q", "origin", "--delete", b.removeprefix("origin/")], check=True)
           print("branches supprimées :", len(r["branches"]))
           E
+      - uses: ./.github/actions/relever
+        if: always()
+        with:
+          tache: consolidation
+          statut: ${{ job.status }}
+          jeton: ${{ secrets.DONNEES_TOKEN }}

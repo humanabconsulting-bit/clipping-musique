@@ -49,3 +49,15 @@ test('autorisation prédéfinie mais participation_auto coupée : rien', async (
   assert.ok(r.ok);
   assert.ok(sortie.some((l) => l.includes('participation_auto coupée')));
 });
+
+test('arrêt d\'urgence « participation » : aucune offre ouverte', async () => {
+  const dir = F.preparerDonnees({ reglagesBruts: JSON.stringify({ auto_2424: { actif: true, dry_run: false },
+    agence: { participation_auto: true, participation_plafond_jour: 5 } }) });
+  F.environnement(dir, 'http://127.0.0.1:9', { DRY_RUN: 'false' });
+  C.ecrireJSON(path.join(dir, 'data', 'suspensions.json'), { composants: { participation: { suspendu: true } } });
+  C.ecrireJSON(path.join(dir, 'data', 'campagnes.json'), { version: 1, campagnes: {
+    fauxoffre00000001: { id: 'fauxoffre00000001', statut: 'EN_ATTENTE_PARTICIPATION', budget_restant: 400, date_fin: dans(15),
+      plateformes: ['TikTok'], autorisation_participation: { par: 'proprietaire', le: '2026-12-24', mode: 'autorisation_predefinie' } } } });
+  await lancer([], { chromium: F.NAVIGATEUR_INTERDIT });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'data', 'campagnes.json'))).campagnes.fauxoffre00000001.statut, 'EN_ATTENTE_PARTICIPATION');
+});

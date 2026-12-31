@@ -1,0 +1,27 @@
+name: Relever le passage
+description: >
+  Chantier 3 — note sur la branche privée « releves » ce que la tâche a vraiment fait (état, durée, opération réelle),
+  pour « État du système » de Clipping Studio. Toujours en dernière étape, avec if: always(). Ne fait jamais échouer la tâche.
+inputs:
+  tache:
+    description: "chef | publication | buffer | drive | consolidation | montage | rapport"
+    required: true
+  statut:
+    description: "job.status"
+    required: true
+  jeton:
+    description: "jeton du dépôt de données privé"
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        I_TACHE: ${{ inputs.tache }}
+        I_STATUT: ${{ inputs.statut }}
+        GH_TOKEN: ${{ inputs.jeton }}
+        GH_REPO: humanabconsulting-bit/clipping-musique-donnees
+        DONNEES: donnees
+      run: |
+        python3 -c "import requests" 2>/dev/null || pip install -q requests || true
+        python3 -m musique.releves noter "$I_TACHE" --statut "$I_STATUT" --debut "${DEBUT_PASSAGE:-}" || true

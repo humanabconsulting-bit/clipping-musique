@@ -43,6 +43,7 @@ DEFAUT = {
     "pause": False,                    # pause générale : plus rien de nouveau (montages, participations, approbations)
     "campagnes_en_pause": [],          # identifiants de campagnes en pause
     "comptes_en_pause": [],            # noms de comptes TikTok en pause
+    "remontage_auto": False,           # remontages standards de Studio sans Claude (musique/remontage.py)
     "participation_auto": False,       # rejoindre seul les campagnes qui remplissent TOUS les critères
     "participation_plafond_jour": 5,   # plafond absolu ; la limite réelle est calculée (limite_participations)
     "production_auto": False,          # lancer seul les montages de la file
@@ -88,6 +89,11 @@ def regl(cfg: dict, commandes: list | None = None) -> dict:
     a["pause"] = vrai(a["pause"]) or p["generale"]
     a["campagnes_en_pause"] = sorted(set(a["campagnes_en_pause"]) | p["campagnes"])
     a["comptes_en_pause"] = sorted(set(a["comptes_en_pause"]) | p["comptes"])
+    a["suspendus"] = sorted(p["composants"])
+    if "participation" in p["composants"]:
+        a["participation_auto"] = False
+    if "production" in p["composants"]:
+        a["production_auto"] = False
     return a
 
 
@@ -101,7 +107,7 @@ PAROLES_RELUES = "[paroles relues]"      # écrit par Clipping Studio (public/ap
 
 def pauses(commandes: list) -> dict:
     """État des pauses d'après les commandes, dans l'ordre (la dernière commande gagne)."""
-    g, camp, comptes = False, set(), set()
+    g, camp, comptes, composants = False, set(), set(), set()
     for c in commandes:
         a, cible = c.get("action"), c.get("cible", "")
         if a == "pause":
@@ -116,7 +122,9 @@ def pauses(commandes: list) -> dict:
             comptes.add(cible)
         elif a == "reprise_compte":
             comptes.discard(cible)
-    return {"generale": g, "campagnes": camp, "comptes": comptes}
+        elif a == "suspendre_composant":       # arrêts d'urgence de Studio (musique/suspensions.py)
+            composants.add(cible)
+    return {"generale": g, "campagnes": camp, "comptes": comptes, "composants": composants}
 
 
 FIGES = ("publie", "manuel", "remplace")   # jamais réactivés ni republiés
@@ -223,8 +231,9 @@ def a_refaire(clips: list[dict], decisions: dict) -> list[dict]:
 
 def charger_commandes() -> list:
     from .commun import DATA, lire
-    # + décisions envoyées par Clipping Studio (fichier écrit par l'appli seulement)
-    return [x for f in ("commandes.json", "commandes_studio.json")
+    from . import suspensions
+    # + décisions envoyées par Clipping Studio (fichier écrit par l'appli seulement) + arrêts d'urgence
+    return suspensions.commandes(DATA) + [x for f in ("commandes.json", "commandes_studio.json")
             for x in (lire(DATA / f, {"commandes": []}) or {}).get("commandes", [])]
 
 
@@ -1877,6 +1886,17 @@ def main(argv=None) -> int:
         ecrire(fc, camp_fichier)
         ecrire(DECISIONS, decisions)
         ecrire(DATA / "agence.json", etat)
+        try:      # chantier 3 : remontages standards demandés dans Studio (coupé par défaut : liste seulement)
+            from . import releves, remontage
+            ag = regl(cfg, charger_commandes())
+            allume = vrai(ag.get("remontage_auto")) and vrai(ag["production_auto"]) and not vrai(ag["pause"])
+            memoire, sauver = releves.intentions(now) if allume else ({}, None)
+            etat["remontages"] = remontage.traiter(clips, decisions, lire(DATA / "paroles_verifiees.json", {}) or {}, actif=allume,
+                                                   maintenant=maintenant(), lancer=lancer_montage_cloud, intentions=memoire, sauver=sauver)
+            ecrire(DECISIONS, decisions)
+            ecrire(DATA / "agence.json", etat)
+        except Exception as e:  # noqa: BLE001 — jamais un blocage pour le reste du passage
+            print("remontages standards non traités :", type(e).__name__)
         # Préparation locale uniquement, dans le même passage. Aucun appel réseau.
         if not vrai(regl(cfg, charger_commandes())["pause"]):
             from . import soumissions

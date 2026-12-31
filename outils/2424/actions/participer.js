@@ -34,6 +34,7 @@ async function participer(id, { opts, journal, simulation, env, chromium }) {
     journal('simulation_participation', { campagne: id, aurait_fait: 'ouvrir l\'offre et cliquer « Participer »' });
     return { simulation: true, campagne: id };
   }
+  C.verifierSuspension('participation');
   const s = await A.ouvrir({ lectureSeule: false, journal, env, chromium,
     chemins: [`/clipper/offres/${id}`, `/clipper/campaigns/${id}`, `/clipper/campaigns/${id}/*`] });
   try {

@@ -46,3 +46,15 @@ jobs:
         run: |
           echo "::error::Un compte Buffer vient d'être refusé ou n'ouvre pas le bon compte TikTok : voir le détail dans Studio."
           exit 1
+      - uses: ./.github/actions/relever
+        if: always()
+        with:
+          tache: buffer
+          statut: ${{ job.status }}
+          jeton: ${{ secrets.DONNEES_TOKEN }}
+      - name: "🛰️ Réveil Studio toujours vivant ? (surveillance indépendante de Cloudflare)"
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.DONNEES_TOKEN }}
+          GH_REPO: humanabconsulting-bit/clipping-musique-donnees
+        run: python -m musique.releves surveiller

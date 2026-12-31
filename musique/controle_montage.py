@@ -147,7 +147,11 @@ def executer(action, env, maintenant):
     data = Path(env["DONNEES"]) / "data"
     empreinte = cle(env)
     if action == "verifier":
+        from . import suspensions
         deja = doublon(data, empreinte, maintenant)
+        if env.get("MODE_DEMO") != "true" and "production" in suspensions.charger(data):
+            print("Production suspendue dans Clipping Studio : aucun montage")
+            deja = True
         with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
             print("monter=non" if deja else "monter=oui", file=f)
         return

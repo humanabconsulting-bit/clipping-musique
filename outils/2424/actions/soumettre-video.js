@@ -65,6 +65,7 @@ function controleStudio(id, lien, maintenant=new Date(), rev="", frais=false) {
   if(correspondances?.length!==1 || d?.statut!=='publie'||d.campagne!==id||d.opposition||d.doublon||
      d.soumise_le||d.soumission_2424!=='A_SOUMETTRE'||numero(d.lien_tiktok)!==numero(lien)||
      d.chaine!==lien.split('/')[3]||d.lien_tiktok.split('/')[3]!==d.chaine)refuser();
+  if(frais) C.verifierSuspension('soumissions', F.suspensions());     // arrêt arrivé pendant le passage : relu sur main
   if(rev) F.modeValide(frais?F.distant('mode_soumission'):local('mode_soumission.json'),rev,d,maintenant);
   return {...it, controle_le:[d.lien_controle_le,d.lien_verifie_le].filter(Boolean).sort((a,b)=>Date.parse(a)-Date.parse(b)).at(-1)};
 }
@@ -113,6 +114,7 @@ async function soumettre(id, lien, { opts, journal, simulation, env, chromium, f
   verifierAutorisation(original, pubs, id, lien, opts.confirmer, rev);
   let trace;
   if (!simulation) {
+    C.verifierSuspension('soumissions');
     const fiche = fichier.campagnes[id];
     if (fiche.statut_site!=='en_cours'||!(Number(fiche.budget_restant)>0))
       throw new C.ActionBloquee('campagne à vérifier');

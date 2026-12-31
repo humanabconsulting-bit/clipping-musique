@@ -93,6 +93,19 @@ function verifierActif(reglages = reglages2424()) {
   if (!reglages.actif) throw new ArretDemande('« auto_2424.actif » vaut false');
 }
 
+/** Arrêt d'urgence de Clipping Studio (data/suspensions.json). Fichier absent : actif. Illisible : suspendu, par prudence. */
+function verifierSuspension(composant, doc) {
+  let d = doc;
+  if (d === undefined) {
+    if (!fs.existsSync(fichier('suspensions.json'))) return;
+    d = lireJSON(fichier('suspensions.json'), null);
+  }
+  const c = d && d.composants;
+  if (!c || typeof c !== 'object' || [composant, 'ensemble'].some((k) => c[k] && c[k].suspendu !== false)) {
+    throw new ActionBloquee(`« ${composant} » suspendu dans Clipping Studio`);
+  }
+}
+
 function base2424(env = process.env) {
   return (env.BASE_2424 || BASE_PAR_DEFAUT).replace(/\/+$/, '');
 }
@@ -159,6 +172,6 @@ function leverVerrouSession(chemin = FICHIERS.journal()) {
 
 module.exports = {
   BASE_PAR_DEFAUT, FICHIERS, Erreur2424, ArretDemande, SessionExpiree, PageChangee, ActionBloquee,
-  lireJSON, ecrireJSON, reglages2424, enSimulation, verifierActif, base2424, masquer, creerJournal, sauverJournal,
+  lireJSON, ecrireJSON, reglages2424, enSimulation, verifierActif, verifierSuspension, base2424, masquer, creerJournal, sauverJournal,
   verrouSession, poserVerrouSession, leverVerrouSession,
 };

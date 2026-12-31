@@ -63,3 +63,9 @@ jobs:
           git commit -q -m "$MESSAGE"
           for i in 1 2 3 4; do git pull -q --rebase && git push -q && exit 0; sleep $((i * 5)); done
           exit 1
+      - uses: ./.github/actions/relever
+        if: always()
+        with:
+          tache: publication
+          statut: ${{ job.status }}
+          jeton: ${{ secrets.DONNEES_TOKEN }}
