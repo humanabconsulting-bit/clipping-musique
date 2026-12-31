@@ -369,7 +369,7 @@ def passage(cfg: dict, camps: dict, evals: dict, clips: list[dict], decisions: d
             alertes.append({"type": "production", "compte": nom, "nombre": b["a_produire"] - lance,
                             "texte": f"{nom} : {b['a_produire'] - lance} vidéo(s) encore à trouver ({pourquoi})"})
     for code, x in complet["collisions"].items():
-        alertes.append({"type": "collision", "code": code, "texte": f"{code} : mêmes extraits que {x[0]['avec']} sur l'autre compte le même jour"})
+        alertes.append({"type": "collision", "code": code, "texte": f"{code} : trop proche de {x[0]['avec']}, qui sort le même jour ({x[0]['compte']})"})
     return {"maj": now.isoformat(timespec="seconds"), "besoins": besoins, "classement": dict(sorted(scores.items(), key=lambda x: -x[1]["note"])),
             "jobs": jobs, "refus": refus, "planning": valide, "planning_avec_examen": complet, "alertes": alertes}
 

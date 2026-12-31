@@ -208,7 +208,7 @@ def programmer(cfg: dict, clips: dict, decisions: dict, maintenant_utc: datetime
             d["collision"] = {"avec": memes[0]["avec"], "correction": memes[0]["correction"], "le": maintenant()}
             d.pop("prevu_le", None)          # replacée un autre jour au prochain planning ; la vidéo n'est pas modifiée
             fiches[c["code"]]["prevu"] = None
-            print(f"✘ {c.get('code')} pas envoyée : mêmes extraits que {memes[0]['avec']} sur l'autre compte le même jour")
+            print(f"✘ {c.get('code')} pas envoyée : trop proche de {memes[0]['avec']}, qui sort le même jour ({memes[0]['compte']})")
             continue
         d.pop("collision", None)
         fiche = artiste(cfg, c["artiste"])

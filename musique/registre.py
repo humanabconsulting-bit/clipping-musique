@@ -21,6 +21,7 @@ from . import albums, strategie, variantes
 
 PARIS = ZoneInfo("Europe/Paris")
 MARGE_AUDIO = 0.5          # s de musique commune tolérées (bord de mesure)
+PART_JUMELLES = 0.5       # même compte, même jour : au-delà, les deux vidéos se ressemblent trop
 MARGE_IMAGE = 0.2          # s d'images communes tolérées (même marge que variantes.chevauche)
 PAROLES_IDENTIQUES = 0.6   # part des paroles communes : même refrain chanté à deux endroits du morceau
 MOTS_MIN = 8
@@ -168,15 +169,28 @@ def correction(cols: list[dict], impose: bool = False) -> str:
     return "remplacer_plans" if "images" in types else "autre_jour"
 
 
+def images_communes(a: dict, b: dict) -> float:
+    """Part des plans de `a` déjà montrés dans `b` (quel que soit le morceau)."""
+    ea, eb = a.get("extraits") or [], b.get("extraits") or []
+    n = sum(any(x["source"] == y["source"] and commun(x["a"], x["b"], y["a"], y["b"]) > MARGE_IMAGE for y in eb) for x in ea)
+    return n / min(len(ea), len(eb)) if ea and eb else 0.0
+
+
 def du_jour(f: dict, le_jour: str, registre: dict, dates: dict | None = None) -> list[dict]:
-    """Conflits si `f` sort ce jour-là : vidéos du même morceau, sur UN AUTRE compte, le même jour."""
+    """Conflits si `f` sort ce jour-là : vidéos du même morceau, sur UN AUTRE compte, le même jour. Sur le MÊME compte :
+    seulement deux vidéos presque jumelles, au moins la moitié des images en commun (31/12, ex. M0207 et M0212)."""
     out = []
     for code, autre in registre.items():
-        if code == f.get("code") or not autre.get("compte") or autre["compte"] == f.get("compte") \
-                or autre.get("statut") in HORS_JEU:
+        if code == f.get("code") or not autre.get("compte") or autre.get("statut") in HORS_JEU:
             continue
         quand = (dates or {}).get(code) or jour(autre.get("publie") or autre.get("prevu"))
         if quand != le_jour:
+            continue
+        if autre["compte"] == f.get("compte"):
+            part = images_communes(f, autre)
+            if part >= PART_JUMELLES:
+                out.append({"avec": code, "compte": autre["compte"], "communs": [{"type": "jumelles", "part": round(part, 2)}],
+                            "correction": "autre_jour"})
             continue
         cols = collisions(f, autre)
         if not cols and meme_morceau(f, autre) and not (verifiable(f) and verifiable(autre)):
