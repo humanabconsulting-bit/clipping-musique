@@ -287,6 +287,10 @@ class Export(unittest.TestCase):
                                 str(d / f"{nom}.mp4")], check=True)
             c = {"texte": "tout", "identite": "calligraphie_rose", "duree": 10, "paroles_mots": [[t / 2, "x"] for t in range(3, 15)]}
             self.assertTrue(controle_export.controler(d / "p.mp4", c, d / "p.wav")["ok"])
+            chante = [{"debut": t / 2, "fin": t / 2 + 0.3, "mot": "x"} for t in range(2, 16)]
+            self.assertTrue(controle_export.controler(d / "p.mp4", c, d / "p.wav", entendus=chante)["ok"])
+            tardif = [{"debut": t / 4, "fin": t / 4 + 0.2, "mot": "x"} for t in (*range(0, 3), *range(32, 38))]      # ça chante sans texte
+            self.assertFalse(controle_export.controler(d / "p.mp4", c, d / "p.wav", entendus=tardif)["ok"])
             r = controle_export.controler(d / "tard.mp4", c, d / "p.wav")
             self.assertFalse(r["ok"])
             self.assertAlmostEqual(r["ecart_son"], 0.5, delta=0.05)

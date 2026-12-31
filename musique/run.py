@@ -1170,7 +1170,9 @@ def etape_montage() -> None:
                 from . import controle_export
                 try:
                     x = c["controle_export"] = controle_export.controler(
-                        fini, c, Path(rendu["dossier"]) / "passage.wav" if rendu.get("dossier") else None)
+                        fini, c, Path(rendu["dossier"]) / "passage.wav" if rendu.get("dossier") else None,
+                        entendus=next((p["rapport"].get("entendus") for m in etat.get("morceaux") or [] if m["code"] == c["code"]
+                                       for p in reversed(m["passages"])), None))
                     for m in x["motifs"] + x["avertissements"]:
                         log(f"   contrôle du fichier exporté : {m}", "alerte")
                     if "artiste non confirmé sur les premières images" in x["avertissements"]:

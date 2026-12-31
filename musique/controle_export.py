@@ -52,6 +52,17 @@ def paroles_visibles(video: Path, mots: list, duree: float, identite: str) -> di
             "manquants": [round(t, 1) for t, v in zip(ts, vus) if not v]}
 
 
+def paroles_sur_chant(video: Path, entendus: list, duree: float, identite: str, combien: int = 14) -> dict:
+    """La vidéo montre-t-elle des paroles PENDANT que ça chante ? Regardé aux instants où un mot est réellement entendu, pas
+    aux horaires prévus : c'est ce qui voit un texte arrivé seulement à la moitié (M0207 livré : 3 instants sur 14)."""
+    t = sorted(float(w["debut"]) for w in entendus if 0 <= float(w["debut"]) < duree - 0.6)
+    if len(t) < 8:
+        return {"regardes": 0, "visibles": 0, "manquants": []}
+    ts = [t[round(k * (len(t) - 1) / (combien - 1))] for k in range(combien)]
+    vus = [any(part_lettres(i, identite) >= 0.0012 for d in (0.15, 0.5) if (i := _image(video, x + d)) is not None) for x in ts]
+    return {"regardes": len(ts), "visibles": sum(vus), "manquants": [round(x, 1) for x, v in zip(ts, vus) if not v]}
+
+
 def ecart_son(video: Path, passage: Path) -> float | None:
     """Décalage (s) entre le son de la vidéo finie et le passage prévu ; None = mesure impossible."""
     import numpy as np
@@ -71,7 +82,7 @@ def ecart_son(video: Path, passage: Path) -> float | None:
     return round(d / 8000, 3)
 
 
-def controler(video: Path, c: dict, passage: Path | None = None, detecteur=None) -> dict:
+def controler(video: Path, c: dict, passage: Path | None = None, detecteur=None, entendus: list | None = None) -> dict:
     """{ok, motifs, avertissements, paroles, ecart_son, ouverture}. Une mesure impossible est un avertissement, pas un motif."""
     motifs, avert, out = [], [], {}
     duree = float(c.get("duree") or 0)
@@ -81,6 +92,10 @@ def controler(video: Path, c: dict, passage: Path | None = None, detecteur=None)
             motifs.append(f"paroles visibles sur {p['visibles']} instant(s) sur {p['regardes']} dans le fichier exporté")
         elif not p["premier_visible"]:
             motifs.append("premières paroles absentes du fichier exporté")
+        if entendus:
+            s = out["chant"] = paroles_sur_chant(video, entendus, duree, c.get("identite") or "")
+            if s["regardes"] and s["visibles"] < 0.6 * s["regardes"]:
+                motifs.append(f"passages chantés sans paroles : {s['visibles']} instant(s) sur {s['regardes']} avec du texte")
     if passage and Path(passage).exists():
         e = out["ecart_son"] = ecart_son(video, passage)
         if e is None:
