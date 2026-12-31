@@ -181,7 +181,7 @@ def decalage_lignes(lignes: list[dict], entendus: list[dict], debut: float) -> d
     return {"ecart": ecart, "accord": round(haut, 3), "sur": bool(haut >= 0.45 and stable and len(lot) >= 6)}
 
 
-def caler_sur_lignes(lignes: list[dict], entendus: list[dict], duree: float, debut: float, ecart: float) -> list[dict]:
+def caler_sur_lignes(lignes: list[dict], entendus: list[dict], duree: float, debut: float, ecart: float, voix: list | None = None) -> list[dict]:
     """Chaque ligne garde son horaire ; les mots entendus dans la ligne servent de repères, les autres se placent ENTRE eux."""
     temps = [x for x in lignes if x.get("debut") is not None]
     out = []
@@ -199,6 +199,12 @@ def caler_sur_lignes(lignes: list[dict], entendus: list[dict], duree: float, deb
         dernier = max((w["fin"] for w in pres), default=None)
         fin = min(suivante, max(a + 0.32 * len(bouts), dernier or 0.0))
         connus = [i for i, w in enumerate(bouts) if "debut" in w]
+        # horaire de ligne posé avant la voix (M0217 : 1,4 s au lieu de 3,2 s) : le 1er mot attend que l'artiste chante
+        if voix and not any(x <= a + 0.6 and y > a for x, y in voix):
+            voisin = min((x for x, _ in voix if a < x < suivante), default=None)
+            if voisin is not None and suivante - voisin >= len(bouts) / DEBIT_MAX:
+                a = max(a, voisin - 0.2)
+                fin = min(suivante, max(fin, a + 0.32 * len(bouts)))
         bords = [(-1, min(a, bouts[connus[0]]["debut"]) if connus else a)] + [(i, None) for i in connus] + [(len(bouts), None)]
         for (i, t), (j, _) in zip(bords, bords[1:]):
             trou = bouts[i + 1:j]
@@ -284,14 +290,14 @@ def completer(cales: list[dict], entendus: list[dict], trou: float = 2.5) -> lis
     return sorted([*cales, *ajouts], key=lambda w: w["debut"])
 
 
-def caler(lignes: list[dict], entendus: list[dict], duree: float, debut: float = 0.0) -> tuple[list[dict], dict]:
+def caler(lignes: list[dict], entendus: list[dict], duree: float, debut: float = 0.0, voix: list | None = None) -> tuple[list[dict], dict]:
     """(mots calés, méthode). Le meilleur des deux calages est gardé ; aucun mot n'est étalé dans un temps impossible."""
     essais = []
     entendus = recoller(entendus, {norm(m) for x in lignes for m in x["texte"].split()})
     if any(x.get("debut") is not None for x in lignes):
         e = decalage_lignes(lignes, entendus, debut)
         if e["sur"]:
-            m = caler_sur_lignes(lignes, entendus, duree, debut, e["ecart"])
+            m = caler_sur_lignes(lignes, entendus, duree, debut, e["ecart"], voix)
             essais.append((m, {"methode": "horaires_lignes", "ecart": e["ecart"], "accord_lignes": e["accord"]}))
     if not essais:
         essais.append((caler_sans_horaires(lignes, entendus, duree), {"methode": "texte_entendu", "ecart": None}))
@@ -432,6 +438,10 @@ def controler(mots: list[dict], duree: float, entendus: list[dict] | None = None
             sourd += sum(max(0.0, min(b, y) - max(a, x)) for a, b in voix or [])
     if voix and sourd >= 0.35 * max(sum(b - a for a, b in voix), 0.1):
         noter("ecoute_incomplete", "legere", 0, duree, f"{sourd:.0f} s chantées non reconnues : synchronisation à écouter")
+    # paroles affichées alors que personne ne chante encore (ou plus)
+    muets = [w for w in mots if voix and not any(x - 0.6 <= w["debut"] <= y + 0.6 for x, y in voix)]
+    if len(muets) >= 4:
+        noter("sans_voix", "legere", muets[0]["debut"], muets[-1]["debut"], f"{len(muets)} mots affichés sans voix")
     # mauvais passage : par tranches de 8 s, les mots entendus sont absents ici mais affichés ailleurs dans la vidéo
     mal = []
     for k in range(int(duree // 8) + 1):

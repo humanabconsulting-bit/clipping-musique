@@ -31,7 +31,7 @@ def meme_son(clips: list[dict], artiste: str, titre: str, sauf: str = "") -> lis
     if not _norm(titre):
         return []
     return [c for c in clips if c.get("artiste") == artiste and _norm(c.get("titre_son", "")) == _norm(titre)
-            and c.get("code") != sauf]
+            and c.get("code") != sauf and not c.get("essai")]      # un essai jamais publié ne bloque pas la vraie vidéo
 
 
 def ouvertures(clips_son: list[dict]) -> dict[str, list[float]]:

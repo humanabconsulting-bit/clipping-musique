@@ -207,7 +207,7 @@ def _caler_et_controler(lignes: list[dict], entendus: list[dict], duree: float, 
         essais.append([dict(x, debut=None) for x in lignes])      # horaires d'une autre version : texte seul
     meilleur = None
     for k, lot in enumerate(essais):
-        mots, info = calage.caler(lot, entendus, duree, debut)
+        mots, info = calage.caler(lot, entendus, duree, debut, voix)
         mots = calage.completer(mots, entendus)
         ctl = calage.controler(mots, duree, entendus, voix)
         info = dict(info, controle=ctl, recale=bool(k))
@@ -242,18 +242,19 @@ def completer_ecoute(mots: list[dict], mixe: Path, voix: Path, presence: list, d
     modele, faisceau = cfg.get("modele_whisper_paroles", "large-v3-turbo"), int(cfg.get("faisceau_whisper", 5))
     for a, b in trous[:3]:
         a, b, meilleur = max(0.0, a - 0.5), min(duree, b + 0.5), []
-        for son in dict.fromkeys((voix, mixe)):
-            trouves = []
-            for k in range(max(1, round((b - a) / 14))):          # morceaux courts : la reconnaissance décroche moins
-                pas = (b - a) / max(1, round((b - a) / 14))
-                d0 = a + k * pas
+        nb = max(1, round((b - a) / 14))          # morceaux courts : la reconnaissance décroche moins
+        pas = (b - a) / nb
+        for k in range(nb):
+            d0, garde = a + k * pas, []
+            for son in dict.fromkeys((voix, mixe)):          # chaque morceau garde sa meilleure écoute
                 extrait = montage.extraire_audio(son, mixe.with_name(f"ecoute_{Path(son).stem}_{d0:.0f}.wav"), d0, min(pas + 0.4, duree - d0))
                 ecoute, _ = transcrire(extrait, modele, langue, consigne, faisceau)
-                trouves += [dict(w, debut=w["debut"] + d0, fin=w["fin"] + d0) for w in ecoute if w["debut"] < pas]
-            if len(trouves) > len(meilleur):
-                meilleur = trouves
-            if len(meilleur) >= 0.8 * (b - a):
-                break
+                trouves = [dict(w, debut=w["debut"] + d0, fin=w["fin"] + d0) for w in ecoute if w["debut"] < pas]
+                if len(trouves) > len(garde):
+                    garde = trouves
+                if len(garde) >= 1.5 * pas and garde[0]["debut"] - d0 < 4:
+                    break
+            meilleur += garde
         anciens = [w for w in mots if a <= w["debut"] < b]
         if len(meilleur) > len(anciens):
             mots = sorted([w for w in mots if not a <= w["debut"] < b] + meilleur, key=lambda w: w["debut"])

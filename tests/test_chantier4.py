@@ -114,6 +114,22 @@ class Paroles(unittest.TestCase):
 class Audit(unittest.TestCase):
     """Compléments de l'audit du 31/12 : écart nul par défaut, réécoute, mauvais passage, sources successives, reprise."""
 
+    def test_debut_attend_la_voix(self):
+        L = [{"debut": 21.58, "texte": "Quand les problèmes toquent à la porte l'amour passe par la fenêtre"}, {"debut": 26.69, "texte": "Y'a que maman"}]
+        sans = calage.caler_sur_lignes(L, [], 40, 20.18, 0.0)
+        avec = calage.caler_sur_lignes(L, [], 40, 20.18, 0.0, [[3.4, 30.0]])
+        self.assertAlmostEqual(sans[0]["debut"], 1.4, delta=0.05)
+        self.assertAlmostEqual(avec[0]["debut"], 3.2, delta=0.05)
+        self.assertLess(avec[11]["debut"], 6.51)
+        self.assertAlmostEqual(calage.caler_sur_lignes(L, [], 40, 20.18, 0.0, [[1.2, 30.0]])[0]["debut"], 1.4, delta=0.05)
+        mots = [{"mot": f"m{k}", "debut": 0.2 + k * .4, "fin": 0.5 + k * .4} for k in range(12)]
+        self.assertIn("sans_voix", [a["genre"] for a in calage.controler(mots, 6, [], [[3.4, 6.0]])["anomalies"]])
+
+    def test_essai_ne_bloque_rien(self):
+        from musique import variantes
+        c = [{"code": "M1", "artiste": "a", "titre_son": "T", "essai": True}, {"code": "M2", "artiste": "a", "titre_son": "T"}]
+        self.assertEqual([x["code"] for x in variantes.meme_son(c, "a", "T")], ["M2"])
+
     def test_ecart_nul_prefere(self):
         lignes = [{"debut": 4.0 * k, "texte": f"alpha{k} bravo{k} charlie{k} delta{k}"} for k in range(6)]
         e = [{"debut": 4.0 * k + i, "fin": 4.0 * k + i + .3, "mot": f"{m}{k}"} for k in range(6) for i, m in enumerate(("alpha", "bravo", "charlie", "delta"))]

@@ -125,7 +125,7 @@ def rang(plan: dict) -> int:
 
 
 def choisir(plans: list[dict], duree: float, chemin, analyses: dict | None = None, interdits: dict | None = None,
-            empreintes_interdites: list[str] | None = None, empreinte=None, seul_artiste=None, maximum: int = 8,
+            empreintes_interdites: list[str] | None = None, empreinte=None, seul_artiste=None, maximum: int = 40,
             pris: dict | None = None, log=print) -> dict | None:
     """Meilleure ouverture parmi les vidéos de l'artiste. `chemin(plan)` donne le fichier (téléchargé à la demande) ;
     `interdits` : sources déjà vues en ouverture pour ce son ; `empreinte(fichier, t)` + `empreintes_interdites` : la
@@ -141,10 +141,10 @@ def choisir(plans: list[dict], duree: float, chemin, analyses: dict | None = Non
         lus: set[str] = set()
         for p in ordre:
             cle = p["nom"].split("#")[0]
-            # assez de choix : inutile de télécharger d'autres FICHIERS ; mais toutes les scènes d'un fichier déjà lu sont comparées
+            # (chaque vidéo n'est lue qu'une fois, son analyse est gardée) — assez de choix : inutile de télécharger d'autres FICHIERS ; mais toutes les scènes d'un fichier déjà lu sont comparées
             if cle not in lus:
-                if len(lus) >= maximum or any(c[0] == 0 for c in candidats) or \
-                        len({c[2] for c in candidats if c[0] <= 2}) >= 3 and cle not in analyses:
+                if len(lus) >= maximum or any(c[0] <= 0 for c in candidats) or \
+                        len({c[2] for c in candidats if c[0] <= 2}) >= 6 and cle not in analyses:
                     continue
                 lus.add(cle)
             try:
@@ -159,7 +159,8 @@ def choisir(plans: list[dict], duree: float, chemin, analyses: dict | None = Non
                     continue
                 r = rang(p)
                 # plusieurs visages : on ne sait pas lequel est l'artiste → après toute image où une seule personne est nette
-                candidats.append((3 if not f["seul"] or not f["net"] else 0 if f["gros_plan"] and r == 1 else 1 if r == 1 else 2,
+                confirme = f["net"] and f["seul"] and seul_artiste is not None and seul_artiste(p, f["depart"])
+                candidats.append((-1 if confirme else 3 if not f["seul"] or not f["net"] else 0 if f["gros_plan"] and r == 1 else 1 if r == 1 else 2,
                                   -f["note"], p["nom"], p, f, base))
         if any(c[0] <= 2 for c in candidats):
             break
