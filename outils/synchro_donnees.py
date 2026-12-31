@@ -9,10 +9,11 @@ jamais, main fait foi pour les décisions. Le réglage ON/OFF de Studio n'est ja
   python3 outils/synchro_donnees.py <dossier-donnees> -m "message" fichier…      → enregistre CES fichiers puis pousse
 
 Ce programme n'envoie rien à 2424 et ne relance jamais un envoi : seul le push est réessayé.
-Codes : 0 = à jour (et poussé) ; 3 = conflit inconnu, copie locale remise comme avant ; 4 = push impossible."""
+Codes : 0 = à jour (et poussé, sur main ou, si main est refusé, sur la branche claude/* de la session) ; 3 = conflit inconnu, copie locale remise comme avant ; 4 = push impossible."""
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import time
@@ -102,10 +103,21 @@ def enregistrer(dossier: Path, message: str, fichiers: list[str], attente=time.s
             return 3
         if not g(dossier, "rev-list", "origin/main..HEAD").stdout.strip():
             return 0
-        if g(dossier, "push", "-q", "origin", "HEAD:main", ok=False).returncode == 0:
+        p = g(dossier, "push", "-q", "origin", "HEAD:main", ok=False)
+        if p.returncode == 0:
             print("ENREGISTRE")
             return 0
+        if re.search(r"403|denied|not allowed|protected|declined|not permitted", p.stderr, re.I):
+            break                                       # main interdit à cette session : inutile d'insister
         if essai < 4:
+            attente(2 ** (essai + 1))
+    # la session planifiée n'a souvent droit qu'à sa propre branche : la consolidation la reprend dans main
+    branche = g(dossier, "branch", "--show-current").stdout.strip()
+    if branche.startswith("claude/"):
+        for essai in range(4):
+            if g(dossier, "push", "-q", "origin", f"HEAD:refs/heads/{branche}", ok=False).returncode == 0:
+                print(f"ENREGISTRE_SUR_BRANCHE {branche}")
+                return 0
             attente(2 ** (essai + 1))
     print("PUSH_IMPOSSIBLE")
     return 4
