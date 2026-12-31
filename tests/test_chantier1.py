@@ -406,6 +406,18 @@ class Simultanes(unittest.TestCase):
 
 
 class Coupe(unittest.TestCase):
+    def test_installation_legere(self):
+        """Publication, contrôle Buffer et chef d'agence tournent sur GitHub avec `requests` seul (sans numpy ni outils vidéo)."""
+        import sys
+        code = ("import sys\nfor m in ('numpy','cv2','librosa','mediapipe','faster_whisper','torch','scenedetect','nudenet'): sys.modules[m]=None\n"
+                "import musique.publier, musique.agence, musique.decider, musique.drive, musique.rapport, musique.ressources, "
+                "musique.demandes_paroles, musique.chef, musique.registre, musique.comptes\n"
+                "from musique import registre\n"
+                "a={'code':'A','artiste':'a','morceau':'m','debut':0,'fin':9,'mots':[],'extraits':[],'ouverture':{'image':'0'*16},'images':['0'*16]*8}\n"
+                "print(len(registre.collisions(a, dict(a, code='B'))))")
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=Path(__file__).parent.parent)
+        self.assertEqual(r.returncode, 0, r.stderr[-800:])
+
     def test_interrupteur_coupe_par_defaut(self):
         c = cfg()
         del c["agence"]["chef_v2"]
