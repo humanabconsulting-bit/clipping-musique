@@ -448,6 +448,30 @@ class Chef(unittest.TestCase):
         a, n, k = lot({"statut": "approuve", "prevu_le": "2031-02-02T14:30:00+00:00"}, {}, paroles_a_verifier=True)
         self.assertEqual((a["etat"], n["etat"], n.get("double")), ("planifie", "paroles", True))
 
+    def test_lignee_un_essai_intermediaire_ne_compte_jamais(self):
+        """M0225 ← M0221 ← M0210 : une seule vidéo comptée, et la dernière version hérite de la campagne."""
+        from datetime import datetime, timezone
+        from musique import exploitation as e
+        now = datetime(2031, 2, 1, 7, tzinfo=timezone.utc)
+        cfg = {"artistes": [{"cle": "a", "accord": True}], "agence": {"stock_strict": True},
+               "chaines": [{"nom": "@demo", "actif": True, "par_jour": 3, "heures": ["15:30"], "buffer_id": "b", "buffer_cle": "k"}]}
+        camps = {"c": {"statut": "REJOINTE", "statut_site": "en_cours", "budget_restant": 9.0, "date_fin": "2031-02-05"}}
+        for ecarte in ({}, {"remplacee_par": "M3"}):
+            clips = [{"id": k, "code": k, "artiste": "a", "titre_son": "t", "duree": 35, "compte_cible": "@demo", "demande": k,
+                      "video": {"type": "release", "nom": k + ".mp4", "tag": "t"}} for k in ("M1", "M2", "M3")]
+            clips[1].update(corrige_de="M1", **ecarte)
+            clips[2].update(corrige_de="M2")
+            dec = {"M1": {"campagne": "c", "chaine_prevue": "@demo"}}
+            inv = {"videos": {k: {"etat": "ecartee" if k == "M2" and ecarte else "campagne"} for k in ("M1", "M2", "M3")}}
+            with mock.patch("musique.agence.clips_campagne", return_value=[]):
+                agence.rattacher_v2({"c": {"decision": "PRODUIRE", "artiste": "a"}}, camps, clips, dec, {}, {}, {}, inv)
+            self.assertEqual((dec["M3"]["campagne"], dec["M3"]["chaine_prevue"]), ("c", "@demo"))
+            t = e.tableau(cfg, clips, dec, camps, {}, {"t": ["M1.mp4", "M2.mp4", "M3.mp4"]}, {"@demo": {"ok": True, "le": now.isoformat()}}, now)
+            v = t["videos"]
+            self.assertEqual((v["M1"]["etat"], v["M1"]["corrigee_par"], v["M3"]["etat"]), ("corrigee", "M3", "examiner"))
+            self.assertEqual(v["M2"]["etat"], "ecartee" if ecarte else "corrigee")
+            self.assertEqual(t["comptes"]["@demo"]["examiner"], 1)
+
     def test_defectueuse_ni_reserve_ni_a_examiner(self):
         from datetime import datetime, timezone
         from musique import exploitation as e

@@ -889,16 +889,17 @@ def duree_cible() -> str:
 def rattacher_v2(evals, campagnes, clips, decisions, listes, reg, lancees, inventaire) -> list[tuple]:
     """Chef V2 : chaque nouvelle vidéo rejoint la campagne qui l'a demandée, avec le compte de son montage.
     Album : seulement les vidéos demandées POUR cette campagne et de titre certain (jamais les anciennes)."""
-    from . import albums
+    from . import albums, variantes
     out = []
     for cid, ev in evals.items():
         if ev["decision"] != "PRODUIRE":
             continue
         parente = {c.get("code"): decisions.get(c["id"], {}).get("campagne") for c in clips}
         camp = lambda c: decisions.get(c["id"], {}).get("campagne")  # noqa: E731
-        # une correction garde la campagne de la vidéo qu'elle corrige
+        # une correction garde la campagne de la vidéo qu'elle corrige, même à travers un essai intermédiaire
+        heritee = lambda c: next((parente[x] for x in sorted(variantes.lignee(c, clips), reverse=True) if parente.get(x)), None)  # noqa: E731
         siennes = [c for c in clips if not (c.get("essai") and not camp(c))
-                   and (camp(c) or lancees.get(c.get("demande")) or parente.get(c.get("corrige_de"))) == cid
+                   and (camp(c) or lancees.get(c.get("demande")) or heritee(c)) == cid
                    and (cid not in listes or albums.rapprocher(c, decisions.get(c["id"], {}), campagnes[cid], cid,
                                                               listes[cid], reg)["niveau"] == "certain")]
         if cid not in listes:          # campagne d'UN morceau : une vidéo montée pour un compte précis, au titre exact
