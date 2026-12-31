@@ -3,6 +3,8 @@ Les numéros renvoient aux 20 tests demandés. Rien n'est publié, soumis ni sup
 import base64
 import io
 import json
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -376,6 +378,17 @@ class Envois(unittest.TestCase):
 
 
 class Conflits(unittest.TestCase):
+    def test_sans_outils_de_montage(self):
+        """Panne du 31/12 : le serveur du chef et de la publication n'a ni numpy ni OpenCV. Même calcul sans eux."""
+        code = """import sys
+for m in ('numpy','cv2','librosa','mediapipe','scenedetect','PIL','torch','faster_whisper','nudenet'): sys.modules[m]=None
+from musique import agence, chef, exploitation, publier, registre, releves, remontage, soumissions
+f={'code':'M2','artiste':'a','compte':'@a','titre':'t','extraits':[],'statut':'approuve'}
+r=registre.remplacements([{'nom':'x.mp4','depart':0,'duree':2}],[1],f,{'M2':f},{'banque-generale':{'y.mp4':{'duree':9,'largeur':1080,'hauteur':1920}}},{},agence.visuels_regles())
+assert r[0]['nom']=='y.mp4', r"""
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=Path(__file__).parents[1])
+        self.assertEqual(r.returncode, 0, r.stderr[-600:])
+
     """M0192 / M0198 / M0199 : même morceau, même compte, presque les mêmes extraits."""
     def clip(self, code, noms, **plus):
         return {"id": code, "code": code, "artiste": "a", "titre_son": "t", "compte_cible": "@a", "debut": 0, "fin": 30,

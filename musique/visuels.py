@@ -17,6 +17,7 @@ import requests
 
 from . import banque as bq
 from .commun import TRAVAIL, ecrire, lire
+from .qualite import QUALITE_DEFAUT, palier
 
 PEXELS = "https://api.pexels.com/videos/search"
 MOTS_PEXELS = ["city night", "luxury car", "street", "neon lights", "highway night", "skyline", "rain city",
@@ -223,24 +224,6 @@ def plans_pexels(mots: list[str] | None, combien: int = 12, log=print) -> list[d
 def plans_clip(chemin: Path) -> list[dict]:
     fiche = bq.analyser(chemin)
     return [dict(fiche, nom=chemin.name, chemin=str(chemin), origine="clip_artiste")]
-
-
-QUALITE_DEFAUT = {"hd_px": 720, "min_px": 480, "nettete_min": 8.0, "manuels": []}
-
-
-def palier(p: dict, regles: dict | None = None) -> str:
-    """« hd » (≥ 1080 ou 4K), « normal » (720), « reduit » (480–719, si l'image est exploitable), « manuel » (sous
-    480 : seulement si le propriétaire l'a validée à la main), « refuse »."""
-    r = {**QUALITE_DEFAUT, **(regles or {})}
-    cote = min(p.get("largeur", 0), p.get("hauteur", 0))
-    if p.get("origine") == "demo" or cote >= 1080:
-        return "hd"
-    if cote >= r["hd_px"]:
-        return "normal"
-    net = p.get("nettete")
-    if cote >= r["min_px"]:
-        return "reduit" if net is None or net >= r["nettete_min"] else "refuse"
-    return "manuel" if p.get("nom") in (r.get("manuels") or []) else "refuse"
 
 
 def filtrer_qualite(plans: list[dict], minimum: int, log=print, regles: dict | None = None) -> list[dict]:

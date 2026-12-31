@@ -216,7 +216,7 @@ def remplacements(plans: list[dict], numeros: list[int], f: dict, registre: dict
                   regles: dict | None = None) -> list[dict]:
     """Un autre extrait pour chaque plan demandé (numéros à partir de 1), le reste du montage intact. Jamais un moment déjà
     montré par une vidéo du même morceau, jamais la banque d'un autre artiste. Même calcul ici et au montage."""
-    from . import visuels
+    from .qualite import palier
     vivants = [g for k, g in registre.items() if k != f.get("code") and g.get("statut") not in HORS_JEU]
     memes = [g for g in vivants if meme_morceau(f, g)] + [f]
     usage: dict[str, int] = {}
@@ -226,7 +226,7 @@ def remplacements(plans: list[dict], numeros: list[int], f: dict, registre: dict
                 usage[s] = usage.get(s, 0) + 1
     fiches = {n: dict(x, nom=n, banque=b) for b, fs in (banques or {}).items() if b in ("banque-generale", f"banque-{f.get('artiste')}")
               for n, x in (fs or {}).items() if isinstance(x, dict) and x.get("duree")}
-    libres = [x for x in fiches.values() if not regles or visuels.palier(x, regles) != "refuse"]
+    libres = [x for x in fiches.values() if not regles or palier(x, regles) != "refuse"]
     pris = fenetres_prises(libres, memes, empreintes)
     out, faits = [], set()
     for n in numeros:

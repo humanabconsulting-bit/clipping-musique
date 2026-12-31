@@ -224,7 +224,7 @@ def appliquer_sans_buffer(commandes: list, clips: list[dict], decisions: dict, d
 
 
 def visuels_regles() -> dict:
-    from .visuels import QUALITE_DEFAUT
+    from .qualite import QUALITE_DEFAUT
     return QUALITE_DEFAUT
 
 
@@ -1658,8 +1658,11 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
     if actif:
         try:
             bilan = exploitation.tableau(*contexte_stock)
-            exploitation.proposer_remplacements(bilan, clips, decisions, lire(DATA / "banque.json", {}), contexte_stock[-1],
-                                                cfg.get("qualite_lifestyle") or visuels_regles())
+            try:                             # proposition d'affichage : ne doit jamais arrêter le passage
+                exploitation.proposer_remplacements(bilan, clips, decisions, lire(DATA / "banque.json", {}), contexte_stock[-1],
+                                                    cfg.get("qualite_lifestyle") or visuels_regles())
+            except Exception as e:  # noqa: BLE001
+                print(f"⚠ remplacements d'extraits non calculés ({type(e).__name__})")
             bilan["en_cours"] = sum(max(0,b["restant"]) for b in res["bilan_lancements"].values())
             bilan["liens"] = exploitation.suivi_liens(clips, decisions, campagnes,
                 lire(DATA / "publications_2424.json", {}), charger_commandes(), maintenant_utc)
