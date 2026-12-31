@@ -148,6 +148,33 @@ class Envois(unittest.TestCase):
     def etat(self):
         return self.gh.doc("intentions.json")["envois"][self.k]["etat"]
 
+    def test_publication_a_verifier_dans_le_programme(self):
+        """La boucle de publication réelle : doute gardé, jamais recréé, levé par la preuve ou par le propriétaire."""
+        clips = {"i": {"id": "i", "code": "M1", "legende": "légende #a"}}
+        cfg = {"chaines": [{"nom": "@a", "buffer_id": "k", "actif": True}]}
+        self.b.perdre = self.b.cacher = True
+        with self.assertRaises(envois.AVerifier):
+            self.go()
+
+        def lever(d, ordres=(), h=1):
+            connus, legendes = publier.envois_connus(clips, d)
+            with patch.object(buffer, "posts", lambda *a: self.b.lire()), patch.object(buffer, "organisations", lambda: [{"id": "o"}]), \
+                    patch.object(buffer, "programmer", side_effect=AssertionError("création interdite")), patch("builtins.print"):
+                publier.lever_doutes(cfg, clips, d, self.passage(), list(ordres), connus, legendes, NOW + timedelta(hours=h))
+            return d["i"]
+        frais = lambda: {"i": {"chaine": "@a", "statut": "approuve", "prevu_le": Q.isoformat(),
+                               "envoi_a_verifier": {"le": NOW.isoformat(), "chaine": "@a", "prevu": Q.isoformat()}}}
+        for h in (1, 48):
+            self.assertIn("envoi_a_verifier", lever(frais(), h=h))
+        absente = {"action": "buffer_absente", "cible": "M1", "source": "studio", "le": (NOW + timedelta(hours=1)).isoformat()}
+        d = lever(frais(), [absente], h=48)
+        self.assertNotIn("envoi_a_verifier", d)
+        self.assertNotIn("prevu_le", d)                       # créneau passé : seulement replacée au planning
+        self.b.cacher = False
+        d = lever(frais(), h=1)
+        self.assertEqual((d["statut"], d["buffer"]["k"]["post"]), ("publie", "p1"))
+        self.assertEqual(self.b.crees, 1)
+
     def test_reservation_ecrite_avant_appel(self):
         def creer():
             self.assertEqual(self.etat(), "en_cours")
