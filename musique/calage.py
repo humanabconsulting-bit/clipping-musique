@@ -193,6 +193,10 @@ def caler_sur_lignes(lignes: list[dict], entendus: list[dict], duree: float, deb
             continue
         pres = [w for w in entendus if a - 0.7 <= w["debut"] < suivante + 0.25]
         reperes = _aligner_local([norm(w["mot"]) for w in bouts], [norm(w["mot"]) for w in pres])
+        # M0226 : « la » de la ligne d'avant pris pour celui de cette ligne → 5 mots écrasés devant lui. Un repère n'est gardé
+        # que si les mots qui le précèdent ont le temps d'être chantés depuis le début de la ligne.
+        while reperes and reperes[0][0] / DEBIT_MAX > pres[reperes[0][1]]["debut"] - (a - 0.7):
+            reperes = reperes[1:]
         for i, j in reperes:
             bouts[i].update(debut=pres[j]["debut"], fin=pres[j]["fin"], entendu=True)
         # fin réelle de la ligne : la dernière voix entendue, sinon un débit parlé normal (jamais tout le silence qui suit)
