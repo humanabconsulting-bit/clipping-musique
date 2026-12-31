@@ -924,6 +924,9 @@ def choisir_compte(c: dict, chaines: list[dict], decisions: dict, campagne: str,
     for ch in chaines:
         if not ch.get("actif") or ch["nom"] in a["comptes_en_pause"]:
             continue
+        cible = str(c.get("compte_cible") or "").lower().lstrip("@")
+        if cible and cible != ch["nom"].lower().lstrip("@"):
+            continue                              # montée pour un compte précis : jamais proposée à l'autre
         du_jour = [d for d in decisions.values() if d.get("chaine") == ch["nom"] and d.get("prevu_le")
                    and datetime.fromisoformat(d["prevu_le"]).astimezone(tz).date() == jour]
         cap = min(ch.get("par_jour", a["par_compte_par_jour"]), a["par_compte_par_jour"])

@@ -72,6 +72,11 @@ def publiable(c: dict, fiche: dict, decision: dict, typo_diag: str | None = None
         pb.append("passage muet")
     if c.get("visuels_autorises") is False:
         pb.append("visuels non autorisés")
+    # 31/12 : une vidéo montée pour un compte (style, écriture) ne part jamais sur l'autre.
+    nom = lambda x: str(x or "").lower().lstrip("@")  # noqa: E731
+    cible, prevu = nom(c.get("compte_cible")), nom(decision.get("chaine") or decision.get("chaine_prevue"))
+    if cible and prevu and cible != prevu:
+        pb.append(f"compte à confirmer : montée pour @{cible}, prévue sur @{prevu}")
     if typo_diag in _TYPO_BLOQUANTS:
         pb.append(f"typographie non conforme ({typo_diag})")
     return pb
