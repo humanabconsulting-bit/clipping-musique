@@ -13,21 +13,24 @@ from pathlib import Path
 
 PAROLES, PASSAGE, EXTRAITS = "Corriger les paroles", "Changer le passage musical", "Changer les extraits Lifestyle"
 IMAGE, LUMIERE, RYTHME = "Changer la première image", "Ajuster la luminosité", "Revoir le rythme du montage"
+PLANS = re.compile(r"Remplacer les extraits (\d{1,2}(?:, \d{1,2})*)")
 TEMPS = re.compile(r"(?:passage\s*)?(\d{1,2}):([0-5]\d)\s*(?:-|à|–)\s*(\d{1,2}):([0-5]\d)", re.I)
 
 
 def lire_demande(consignes: str) -> dict:
     """{actions, debut, fin, libre}"""
-    actions, libre, temps = [], [], None
+    actions, libre, temps, plans = [], [], None, []
     for p in [x.strip() for x in str(consignes or "").split(" · ") if x.strip()]:
         if p in (PAROLES, PASSAGE, EXTRAITS, IMAGE):
             actions.append(p)
+        elif (m := PLANS.fullmatch(p)):
+            plans = [int(n) for n in m[1].split(", ")]
         elif (m := TEMPS.fullmatch(p.strip(" ."))):
             a, b, c, d = map(int, m.groups())
             temps = (a * 60 + b, c * 60 + d)
         else:
             libre.append(p)                   # luminosité et rythme compris : le rendu validé n'est jamais changé seul
-    return {"actions": actions, "debut": temps[0] if temps else None, "fin": temps[1] if temps else None,
+    return {"actions": actions, "debut": temps[0] if temps else None, "fin": temps[1] if temps else None, "plans": plans,
             "libre": " · ".join(libre)}
 
 
@@ -44,7 +47,7 @@ def preparer(c: dict, d: dict, bibliotheque: dict) -> dict:
     """Une demande → {etat: pret|claude|intervention, motif, job}. Ne lance rien."""
     a = d["a_refaire"]
     q, out = lire_demande(a.get("consignes")), {"code": c["code"], "id": identifiant(c["code"], str(a.get("demande_le")))}
-    if q["libre"] or not q["actions"]:
+    if q["libre"] or not q["actions"] and not q["plans"]:
         return {**out, "etat": "claude", "motif": "instruction libre"}
     if not c.get("source") or not c.get("compte_cible") and not d.get("chaine_prevue"):
         return {**out, "etat": "intervention", "motif": "montage d'origine ou compte inconnu"}
@@ -61,11 +64,14 @@ def preparer(c: dict, d: dict, bibliotheque: dict) -> dict:
     else:
         if not c.get("plans"):
             return {**out, "etat": "intervention", "motif": "plans d'origine inconnus"}
-        opts = f"--refaire {c['code']} " + ("--images-neuves " if EXTRAITS in q["actions"] else "")
+        if q["plans"] and max(q["plans"]) > len(c["plans"]):
+            return {**out, "etat": "intervention", "motif": "extraits à remplacer introuvables"}
+        opts = f"--refaire {c['code']} " + ("--images-neuves " if EXTRAITS in q["actions"] else
+                                            f"--remplacer-plans {','.join(map(str, q['plans']))} " if q["plans"] else "")
     if IMAGE in q["actions"]:
         opts += "--ouverture-artiste "
     opts += f"--debut {debut} --fin {fin} --compte {c.get('compte_cible') or d['chaine_prevue']} --demande {out['id']}"
-    return {**out, "etat": "pret", "motif": " · ".join(q["actions"]),
+    return {**out, "etat": "pret", "motif": " · ".join([*q["actions"], *([f"{len(q['plans'])} extrait(s) à remplacer"] if q["plans"] else [])]),
             "job": {"mode": c.get("mode", "son"), "source": Path(c["source"]).name, "artiste": c["artiste"],
                     "titre": c.get("titre_son", ""), "nb": 1, "options": opts}}
 

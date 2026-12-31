@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import math
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -174,6 +175,79 @@ def images_communes(a: dict, b: dict) -> float:
     ea, eb = a.get("extraits") or [], b.get("extraits") or []
     n = sum(any(x["source"] == y["source"] and commun(x["a"], x["b"], y["a"], y["b"]) > MARGE_IMAGE for y in eb) for x in ea)
     return n / min(len(ea), len(eb)) if ea and eb else 0.0
+
+
+def plans_communs(a: dict, b: dict) -> list[int]:
+    """Numéros (à partir de 0) des plans de `a` dont le MOMENT exact du fichier source est aussi dans `b`."""
+    return sorted({x["i"] for x in a.get("extraits") or [] for y in b.get("extraits") or []
+                   if x["source"] == y["source"] and commun(x["a"], x["b"], y["a"], y["b"]) > MARGE_IMAGE})
+
+
+def conflits(ordre: list[str], registre: dict, acceptes: dict | None = None) -> dict[str, dict]:
+    """Vidéos presque jumelles d'un même morceau sur un même compte (31/12, M0192 / M0198 / M0199). `ordre` : la plus
+    prioritaire d'abord ; elle garde sa place, les suivantes attendent. Doublons EXACTS seulement (même fichier, même
+    moment) : deux images qui se ressemblent ne bloquent jamais. Des vidéos différentes d'un même morceau restent libres."""
+    out, gardees = {}, []
+    for code in ordre:
+        f = registre.get(code)
+        if not f or not f.get("extraits"):
+            continue
+        avec, plans, minimum, part = [], set(), 0, 0.0
+        for g in gardees:
+            if g["compte"] != f["compte"] or not meme_morceau(f, g) or g["code"] in (acceptes or {}).get(code, ()):
+                continue
+            p = max(images_communes(f, g), images_communes(g, f))
+            if p < PART_JUMELLES:
+                continue
+            miens = plans_communs(f, g)
+            avec.append(g["code"])
+            plans.update(miens)
+            petit = min(len(f["extraits"]), len(g["extraits"]))
+            minimum, part = max(minimum, len(miens) - math.ceil(PART_JUMELLES * petit) + 1), max(part, p)
+        if avec:
+            out[code] = {"avec": avec, "part": round(min(part, 1), 2), "plans": [i + 1 for i in sorted(plans)],
+                         "total": len(f["extraits"]), "minimum": max(1, min(minimum, len(plans)))}
+        else:
+            gardees.append(f)
+    return out
+
+
+def remplacements(plans: list[dict], numeros: list[int], f: dict, registre: dict, banques: dict, empreintes: dict | None = None,
+                  regles: dict | None = None) -> list[dict]:
+    """Un autre extrait pour chaque plan demandé (numéros à partir de 1), le reste du montage intact. Jamais un moment déjà
+    montré par une vidéo du même morceau, jamais la banque d'un autre artiste. Même calcul ici et au montage."""
+    from . import visuels
+    vivants = [g for k, g in registre.items() if k != f.get("code") and g.get("statut") not in HORS_JEU]
+    memes = [g for g in vivants if meme_morceau(f, g)] + [f]
+    usage: dict[str, int] = {}
+    for g in vivants:
+        if g.get("compte") == f.get("compte"):
+            for s in {x["source"] for x in g.get("extraits") or []}:
+                usage[s] = usage.get(s, 0) + 1
+    fiches = {n: dict(x, nom=n, banque=b) for b, fs in (banques or {}).items() if b in ("banque-generale", f"banque-{f.get('artiste')}")
+              for n, x in (fs or {}).items() if isinstance(x, dict) and x.get("duree")}
+    libres = [x for x in fiches.values() if not regles or visuels.palier(x, regles) != "refuse"]
+    pris = fenetres_prises(libres, memes, empreintes)
+    out, faits = [], set()
+    for n in numeros:
+        p = plans[n - 1]
+        vieux, besoin, choix = fiches.get(p.get("nom")) or {}, float(p["duree"]), []
+        for x in libres:
+            if x["nom"] in faits or x.get("serie") and x.get("serie") != vieux.get("serie"):
+                continue
+            t, fin = 0.0, float(x["duree"]) - besoin - 0.05
+            while t <= fin and any(commun(t, t + besoin, a, b) > 0 for a, b in pris.get(x["nom"], [])):
+                t += 0.25
+            if t > fin:
+                continue
+            tags = {*(x.get("tags") or []), *(x.get("tags_auto") or [])} & {*(vieux.get("tags") or []), *(vieux.get("tags_auto") or [])}
+            choix.append((usage.get(source(x["nom"], empreintes), 0) - 2 * min(len(tags), 3)
+                          + 2 * abs((x.get("luminosite") or 0.3) - (vieux.get("luminosite") or 0.3)), x["nom"], round(t, 2)))
+        if choix:
+            _, nom, t = min(choix)
+            faits.add(nom)
+            out.append({"plan": n, "actuel": p.get("nom"), "nom": nom, "depart": t})
+    return out
 
 
 def du_jour(f: dict, le_jour: str, registre: dict, dates: dict | None = None) -> list[dict]:

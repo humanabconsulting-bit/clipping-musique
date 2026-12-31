@@ -16,10 +16,12 @@ import json
 import os
 import subprocess
 import time
+import uuid
 from datetime import datetime, timedelta, timezone
 
 from . import suspensions
 from .commun import DATA, lire, reglages, sur_github
+from .suspensions import initialise
 
 BRANCHE = "releves"
 TACHES = ("chef", "publication", "buffer", "drive", "consolidation", "montage", "rapport")
@@ -81,8 +83,65 @@ def modifier(nom: str, changer, message: str, gh=_gh, essais: int = 5, pause=tim
     raise Illisible(f"{nom} : écriture refusée")
 
 
+class Intentions:
+    """Mémoire des envois Buffer. `reserver` est atomique : GitHub refuse l'écriture si le fichier a changé depuis la
+    lecture (sha), et la réservation d'un autre passage est alors vue. Hors GitHub (tests, Mac) : mémoire vive."""
+
+    def __init__(self, gh=_gh, durable: bool | None = None, pause=time.sleep):
+        self.gh, self.durable, self.pause, self.vive = gh, sur_github() if durable is None else durable, pause, {}
+
+    def _doc(self) -> dict:
+        doc, sha = lire_branche("intentions.json", self.gh)
+        if sha is None and initialise("intentions"):
+            raise Illisible("intentions.json a disparu")      # jamais lu comme « aucun envoi »
+        return doc
+
+    def lire(self, k: str) -> dict | None:
+        return (self._doc().get("envois") or {}).get(k) if self.durable else self.vive.get(k)
+
+    def reserver(self, k: str, vue: dict | None, fiche: dict) -> bool:
+        """Vrai seulement si l'état est encore celui lu (`vue`) : sinon un autre passage a réservé entre-temps."""
+        fiche = {**fiche, "jeton": uuid.uuid4().hex, "passage": os.environ.get("GITHUB_RUN_ID", "")}
+        if not self.durable:
+            if self.vive.get(k) != vue:
+                return False
+            self.vive[k] = fiche
+            return True
+        pris = {}
+
+        def changer(d):
+            if not d and initialise("intentions"):
+                raise Illisible("intentions.json a disparu")
+            actuel = (d.get("envois") or {}).get(k)
+            if actuel != vue and (actuel or {}).get("jeton") != fiche["jeton"]:
+                raise DejaPris(k)
+            d.setdefault("envois", {})[k] = fiche
+            pris["ok"] = True
+            return d
+        try:
+            modifier("intentions.json", changer, "Envoi Buffer : réservation", self.gh, pause=self.pause)
+        except DejaPris:
+            return False
+        return bool(pris)
+
+    def noter(self, k: str, **maj) -> None:
+        if not self.durable:
+            self.vive[k] = {**self.vive.get(k, {}), **maj}
+            return
+
+        def changer(d):
+            e = d.setdefault("envois", {})
+            e[k] = {**e.get(k, {}), **maj}
+            return d
+        modifier("intentions.json", changer, f"Envoi Buffer : {maj.get('etat', 'note')}", self.gh, pause=self.pause)
+
+
+class DejaPris(Exception):
+    pass
+
+
 def intentions(maintenant: datetime, gh=_gh) -> tuple[dict, object]:
-    """(mémoire, sauver) pour musique/envois.py. Hors GitHub (tests, Mac) : mémoire vive seulement."""
+    """(mémoire, sauver) pour musique/remontage.py (lancements). Hors GitHub (tests, Mac) : mémoire vive seulement."""
     if not sur_github():
         return {}, lambda: None
     try:
@@ -90,15 +149,15 @@ def intentions(maintenant: datetime, gh=_gh) -> tuple[dict, object]:
     except (Illisible, subprocess.SubprocessError, OSError):
         def refuser():
             raise Illisible("intentions")
-        return {}, refuser                # sans mémoire durable, envois.envoyer n'envoie rien
-    memoire = dict(doc.get("envois") or {})
+        return {}, refuser                # sans mémoire durable, rien n'est lancé
+    memoire = dict(doc.get("lancements") or {})
 
     def sauver():
         def changer(d):
             limite = (maintenant - timedelta(days=30)).isoformat()
-            d["envois"] = {k: v for k, v in {**(d.get("envois") or {}), **memoire}.items() if str(v.get("le", "9")) >= limite}
+            d["lancements"] = {k: v for k, v in {**(d.get("lancements") or {}), **memoire}.items() if str(v.get("le", "9")) >= limite}
             return d
-        modifier("intentions.json", changer, "Envoi Buffer : intention", gh)
+        modifier("intentions.json", changer, "Remontage : intention", gh)
     return memoire, sauver
 
 

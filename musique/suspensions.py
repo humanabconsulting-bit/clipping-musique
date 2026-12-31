@@ -2,7 +2,9 @@
 
 {"version": 1, "revision": 4, "composants": {"publications": {"suspendu": true, "le": "…", "motif": "…"}}}
 
-- Fichier absent : rien n'est suspendu (comportement d'avant). Fichier ILLISIBLE : tout est suspendu, par prudence.
+- Jamais initialisé : rien n'est suspendu. Une fois `suspensions_initialisees: true` écrit dans config/reglages.json
+  (un AUTRE fichier), un fichier absent = disparu : tout attend, comme pour un fichier ILLISIBLE. La surveillance, les
+  relevés, les alertes et le rapport ne dépendent pas de ce fichier et continuent.
 - Lu par GitHub comme par le réveil Cloudflare : un déclenchement de secours respecte les mêmes arrêts.
 - Suspendre n'annule JAMAIS un post déjà programmé dans Buffer : Studio demande une confirmation à part.
 """
@@ -17,13 +19,26 @@ COMPOSANTS = ("participation", "ressources", "production", "programmation", "pub
 ENSEMBLE = "ensemble"
 
 
+def initialise(nom: str, data: Path | None = None) -> bool:
+    """Le fichier `nom` a-t-il déjà été créé ? Réglages illisibles : oui, par prudence."""
+    if data is None:
+        from .commun import DATA as data
+    f = Path(data).parent / "config" / "reglages.json"
+    if not f.exists():
+        return False
+    try:
+        return json.loads(f.read_text(encoding="utf-8")).get(f"{nom}_initialisees", False) is not False
+    except (ValueError, AttributeError, OSError):
+        return True
+
+
 def charger(data: Path | None = None) -> set[str]:
     """Composants suspendus en ce moment."""
     if data is None:
         from .commun import DATA as data
     f = Path(data) / "suspensions.json"
     if not f.exists():
-        return set()
+        return set(COMPOSANTS) if initialise("suspensions", data) else set()
     try:
         c = json.loads(f.read_text(encoding="utf-8"))["composants"]
         out = {k for k, v in c.items() if v["suspendu"] is not False}

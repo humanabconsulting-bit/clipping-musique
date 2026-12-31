@@ -61,3 +61,13 @@ test('arrêt d\'urgence « participation » : aucune offre ouverte', async () =>
   await lancer([], { chromium: F.NAVIGATEUR_INTERDIT });
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'data', 'campagnes.json'))).campagnes.fauxoffre00000001.statut, 'EN_ATTENTE_PARTICIPATION');
 });
+
+test('arrêts d\'urgence : jamais initialisés = actif, disparus après initialisation = tout attend', () => {
+  for (const [cfg, bloque] of [['{}', false], ['{"suspensions_initialisees":true}', true], ['{cassé', true]]) {
+    const dir = F.preparerDonnees({ reglagesBruts: cfg });
+    F.environnement(dir, 'http://127.0.0.1:9', { DRY_RUN: 'false' });
+    for (const c of ['participation', 'soumissions']) {
+      if (bloque) assert.throws(() => C.verifierSuspension(c), /suspendu/); else C.verifierSuspension(c);
+    }
+  }
+});

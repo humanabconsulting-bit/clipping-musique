@@ -7,22 +7,29 @@ Docs : https://developers.buffer.com
 from __future__ import annotations
 
 import os
+import re
 import sys
 
 import requests
 
+from .envois import Refus
+
 API = "https://api.buffer.com"
+REFUS_SURS = {"InvalidInputError", "LimitReachedError", "NotFoundError", "UnauthorizedError"}
+AVEC_MEDIA = True
 CLE = "BUFFER_API_KEY_MUSIQUE"  # nom du secret utilisé (un compte Buffer par secret)
 
 
 def gql(query: str, variables: dict | None = None) -> dict:
     cle = os.environ.get(CLE, "")
     if not cle:
-        raise RuntimeError(f"clé Buffer absente (secret GitHub {CLE})")
+        raise Refus(f"clé Buffer absente (secret GitHub {CLE})")
     r = requests.post(API, json={"query": query, "variables": variables or {}},
                       headers={"Authorization": f"Bearer {cle}", "Content-Type": "application/json"}, timeout=60)
     if r.status_code == 429:
-        raise RuntimeError(f"Buffer : trop de requêtes, réessayer après {r.headers.get('Retry-After', '?')} s")
+        raise Refus(f"Buffer : trop de requêtes, réessayer après {r.headers.get('Retry-After', '?')} s")
+    if r.status_code in (400, 401, 403, 404, 413, 422):      # demande rejetée avant d'être traitée
+        raise Refus(f"Buffer : {r.status_code} Client Error")
     r.raise_for_status()
     j = r.json()
     if j.get("errors"):
@@ -61,7 +68,7 @@ def programmer(channel_id: str, service: str, texte: str, video_url: str, quand_
     q = """mutation P($input: CreatePostInput!) {
       createPost(input: $input) {
         ... on PostActionSuccess { post { id dueAt } }
-        ... on MutationError { message }
+        ... on MutationError { __typename message }
       }
     }"""
     entree = {"channelId": channel_id, "text": texte, "schedulingType": "automatic", "mode": "customScheduled",
@@ -75,7 +82,9 @@ def programmer(channel_id: str, service: str, texte: str, video_url: str, quand_
         entree["metadata"] = meta
     res = gql(q, {"input": entree})["createPost"]
     if not res.get("post"):
-        raise RuntimeError(f"Buffer a refusé le post : {res.get('message')}")
+        # seuls les refus documentés prouvent qu'aucun post n'existe ; toute autre erreur reste « à vérifier »
+        erreur = Refus if res.get("__typename") in REFUS_SURS else RuntimeError
+        raise erreur(f"Buffer a refusé le post : {res.get('message')}")
     return res["post"]["id"]
 
 
@@ -100,11 +109,28 @@ def post(post_id: str) -> dict:
 
 
 def posts(org_id: str, channel_ids: list[str]) -> list[dict]:
+    """`media` : code de la vidéo lu dans le nom du fichier envoyé (musique-M0123.mp4), quand Buffer le rend."""
     q = """query P($input: PostsInput!) { posts(input: $input) { edges { node {
-      id status dueAt sentAt externalLink channelId text error { message } } } } }"""
-    inp = {"organizationId": org_id, "filter": {"channelIds": channel_ids},
-           "sort": [{"field": "dueAt", "direction": "desc"}]}
-    return [e["node"] for e in gql(q, {"input": inp})["posts"]["edges"]]
+      id status dueAt sentAt externalLink channelId text error { message } %s } } } }"""
+    inp = {"input": {"organizationId": org_id, "filter": {"channelIds": channel_ids},
+                     "sort": [{"field": "dueAt", "direction": "desc"}]}}
+    global AVEC_MEDIA
+    if AVEC_MEDIA:
+        try:
+            r = gql(q % "assets { source }", inp)
+        except (Refus, RuntimeError, requests.RequestException):
+            AVEC_MEDIA = False                       # champ non rendu par l'API : lecture habituelle, sans média
+            r = gql(q % "", inp)
+    else:
+        r = gql(q % "", inp)
+    out = []
+    for e in r["posts"]["edges"]:
+        n = dict(e["node"])
+        trouves = {m[0] for a in n.pop("assets", None) or [] if (m := re.search(r"M\d{4,}(?=\.mp4)", str((a or {}).get("source") or "")))}
+        if len(trouves) == 1:
+            n["media"] = trouves.pop()
+        out.append(n)
+    return out
 
 
 if __name__ == "__main__":

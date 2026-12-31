@@ -148,7 +148,7 @@ def appliquer_commandes(commandes: list, clips: list[dict], decisions: dict, dej
     a_annuler = []
     for cmd in commandes:
         if cmd.get("id") in deja or cmd.get("action") not in ("refuser", "approuver", "annuler_publication", "refaire", "reporter",
-                                                              "remplacer"):
+                                                              "remplacer", "garder_extraits"):
             continue
         deja.add(cmd.get("id"))
         c = par_code.get(cmd.get("cible", ""))
@@ -203,6 +203,9 @@ def appliquer_commandes(commandes: list, clips: list[dict], decisions: dict, dej
             elif cmd.get("horaire"):
                 d.pop("collision", None)
                 d.update(horaire_propose=cmd["horaire"], reporte_le=cmd.get("le"))
+        elif cmd["action"] == "garder_extraits":
+            # le propriétaire garde deux vidéos aux extraits communs : jamais le même jour (registre.du_jour), mais plus bloquées
+            d["extraits_acceptes"] = sorted({*(d.get("extraits_acceptes") or []), *[x for x in cmd.get("avec") or [] if x in par_code]})
         elif cmd["action"] == "annuler_publication":
             d["opposition"] = True
             a_annuler.append(c["code"])
@@ -213,11 +216,16 @@ def appliquer_sans_buffer(commandes: list, clips: list[dict], decisions: dict, d
     """Applique tout de suite (synchronisation) les décisions qui ne touchent pas Buffer : approuver, refuser, refaire
     une vidéo pas encore programmée. Celles qui demandent d'annuler un post Buffer restent pour la publication."""
     par_code = {c["code"]: c for c in clips}
-    sures = [x for x in commandes if x.get("action") in ("approuver", "refuser", "refaire", "reporter")
+    sures = [x for x in commandes if x.get("action") in ("approuver", "refuser", "refaire", "reporter", "garder_extraits")
              and not (decisions.get((par_code.get(x.get("cible", "")) or {}).get("id", "")) or {}).get("buffer")]
     avant = len(deja)
     appliquer_commandes(sures, clips, decisions, deja)
     return len(deja) - avant
+
+
+def visuels_regles() -> dict:
+    from .visuels import QUALITE_DEFAUT
+    return QUALITE_DEFAUT
 
 
 def a_refaire(clips: list[dict], decisions: dict) -> list[dict]:
@@ -1482,7 +1490,7 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
     inventaire = {}
     listes = albums.tracklists(campagnes, etat.get("tracklists"))
     contexte_stock = (cfg, clips, decisions, campagnes, archives, assets, connexions, maintenant_utc,
-                      lire(DATA / "buffer_file.json", {}), listes)
+                      lire(DATA / "buffer_file.json", {}), listes, exploitation.sources_connues())
     decisions_stock = decisions
     if strict:
         inventaire = exploitation.tableau(*contexte_stock)
@@ -1500,7 +1508,7 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
         # et le chef refait les mêmes). En simulation : sur une copie, rien n'est modifié.
         dec_v2 = decisions if actif else copy.deepcopy(decisions)
         res["comptes"] += rattacher_v2(evals, campagnes, clips, dec_v2, listes, reg, etat.get("demandes_lancees") or {}, inventaire)
-        contexte_stock = (*contexte_stock[:2], dec_v2, *contexte_stock[3:-1], listes)
+        contexte_stock = (*contexte_stock[:2], dec_v2, *contexte_stock[3:-2], listes, contexte_stock[-1])
         inventaire = exploitation.tableau(*contexte_stock)
         empreintes = {**registre.empreintes_sources(reg, lire(DATA / "empreintes_sources.json", {})), **EMPREINTES}
         paroles_v = lire(DATA / "paroles_verifiees.json", {}) or {}
@@ -1650,6 +1658,8 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
     if actif:
         try:
             bilan = exploitation.tableau(*contexte_stock)
+            exploitation.proposer_remplacements(bilan, clips, decisions, lire(DATA / "banque.json", {}), contexte_stock[-1],
+                                                cfg.get("qualite_lifestyle") or visuels_regles())
             bilan["en_cours"] = sum(max(0,b["restant"]) for b in res["bilan_lancements"].values())
             bilan["liens"] = exploitation.suivi_liens(clips, decisions, campagnes,
                 lire(DATA / "publications_2424.json", {}), charger_commandes(), maintenant_utc)

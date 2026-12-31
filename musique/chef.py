@@ -122,7 +122,8 @@ def besoins_comptes(cfg: dict, tableau: dict, plan: dict, en_production: dict, n
         prod = en_production.get(nom, 0)
         # 31/12 : déjà montées, en attente de la relecture des paroles par le propriétaire. Elles ne sont PAS utilisables
         # (ni planning, ni réserve), mais en refaire d'autres ne servirait à rien : elles réduisent le besoin de production.
-        relire = sum(1 for v in tableau["videos"].values() if (v["etat"] == "paroles" and not v.get("double") or v.get("correction_prevue"))
+        relire = sum(1 for v in tableau["videos"].values() if (v["etat"] == "paroles" and not v.get("double") or v.get("correction_prevue")
+                                                                  or v.get("conflit_extraits"))
                      and v["compte"] == nom)
         couvert = validees + n["examiner"] + prod + relire
         out[nom] = {"operationnel": ouvert, "connexion": k.get("connexion"), "objectif_48h": obj48, "objectif_72h": obj72,

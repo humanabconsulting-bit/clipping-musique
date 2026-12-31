@@ -2,7 +2,7 @@
 'use strict';
 
 const cp = require('node:child_process');
-const { ActionBloquee } = require('./commun');
+const { ActionBloquee, suspensionsInitialisees } = require('./commun');
 const { analyserDetail, corrigerDateFin, lignes } = require('./analyse');
 
 const COMPTES_MUSIQUE = ['@clipgamebybon4', '@clipsgamebybon1'];
@@ -91,12 +91,12 @@ function distant(nom) {
   } catch { return stop('réglages Studio illisibles au moment de l\'envoi'); }
 }
 
-/** Arrêts d'urgence relus sur main. Fichier jamais créé = rien n'est suspendu ; toute autre erreur = on n'envoie pas. */
+/** Arrêts d'urgence relus sur main. Jamais initialisé = rien n'est suspendu ; disparu ou toute autre erreur = on n'envoie pas. */
 function suspensions() {
   try {
     return JSON.parse(gh([`${DEPOT}/contents/data/suspensions.json?ref=main`, '-H', 'Accept: application/vnd.github.raw+json']));
   } catch (e) {
-    if (codeHttp(e) === 404) return { composants: {} };
+    if (codeHttp(e) === 404 && !suspensionsInitialisees()) return { composants: {} };
     return stop('arrêts d\'urgence illisibles au moment de l\'envoi');
   }
 }

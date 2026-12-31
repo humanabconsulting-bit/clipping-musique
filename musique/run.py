@@ -724,7 +724,7 @@ def _ouvrir_sur_artiste(c: dict, choix: list[dict], params: dict, cfg: dict, qmi
     return [neuf] + choix[1:]
 
 
-def _choix_refaire(code: str, source: Path, log) -> tuple[list[dict], list]:
+def _choix_refaire(code: str, source: Path, log, remplacer: str = "", regles: dict | None = None) -> tuple[list[dict], list]:
     """28/12 — correction des paroles : MÊMES plans, mêmes instants, même ordre que la vidéo `code` ; seul le texte
     change (nouveau numéro de série, l'ancienne vidéo n'est jamais écrasée)."""
     from . import banque as bq, football
@@ -733,8 +733,24 @@ def _choix_refaire(code: str, source: Path, log) -> tuple[list[dict], list]:
         raise RuntimeError(f"{code} : plans introuvables, correction impossible sans refaire le montage")
     index = {n: (b, f) for b, fs in bq.lire_index().items() for n, f in fs.items()}
     foot = {p["id"]: p for p in (lire(football.INDEX, {}) or {}).get("passages", [])}
+    autres_plans = {}
+    if remplacer:                         # conflit d'extraits : seuls ces plans changent, le reste du montage est repris
+        from . import registre
+        numeros = sorted({int(n) for n in remplacer.split(",")})
+        if numeros[0] < 1 or numeros[-1] > len(ancien["plans"]):
+            raise RuntimeError(f"{code} : extrait à remplacer hors du montage")
+        emp = registre.empreintes_sources(lire(DATA / "medias.json", {}), lire(DATA / "empreintes_sources.json", {}))
+        reg = registre.construire(lire(CLIPS, []), lire(DATA / "decisions.json", {}), emp,
+                                  None, lire(DATA / "reservations_extraits.json", []), datetime.now(timezone.utc))
+        autres_plans = {r["plan"]: r for r in registre.remplacements(ancien["plans"], numeros, reg[code], reg, bq.lire_index(), emp, regles)}
+        if len(autres_plans) < len(numeros):
+            raise visuels.VisuelsRefuses(f"{len(numeros) - len(autres_plans)} extrait(s) sans remplaçant libre dans la banque")
     choix, segs, t = [], [], 0.0
-    for p in ancien["plans"]:
+    for i, p in enumerate(ancien["plans"], 1):
+        if i in autres_plans:
+            nom = autres_plans[i]["nom"]
+            p = {"nom": nom, "depart": autres_plans[i]["depart"], "duree": p["duree"],
+                 "origine": "generale" if index[nom][0] == "banque-generale" else "artiste"}
         if p.get("origine") == "base":
             plan = {"chemin": str(source), "nom": source.name}
         elif p.get("origine") == "football" and p.get("passage") in foot:
@@ -751,7 +767,8 @@ def _choix_refaire(code: str, source: Path, log) -> tuple[list[dict], list]:
                       "origine": p.get("origine", ""), **{k: p[k] for k in ("joueur", "action", "passage", "masques", "filtre") if p.get(k)}})
         segs.append((round(t, 3), round(t + p["duree"], 3), 0.5))
         t += p["duree"]
-    log(f"   correction de {code} : {len(choix)} plans repris à l'identique, seul le texte change")
+    log(f"   correction de {code} : {len(choix)} plans, " + (f"{len(autres_plans)} remplacé(s), le reste à l'identique"
+        if autres_plans else "repris à l'identique, seul le texte change"))
     return choix, segs
 
 
@@ -1092,7 +1109,7 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
         for essai in range(4):
             emp, autres = _registre(etat, c)       # extraits de l'autre compte, relus juste avant de choisir
             if params.get("refaire") and not params.get("images_neuves"):
-                choix, segs = _choix_refaire(params["refaire"], source, log)
+                choix, segs = _choix_refaire(params["refaire"], source, log, params.get("remplacer_plans") or "", regles_qualite(params, cfg))
                 if params.get("ouverture_artiste"):     # correction demandée : seul le 1er plan change
                     choix = _ouvrir_sur_artiste(c, choix, params, cfg, qmin, lire(CLIPS, []) + etat.get("prets", []), log)
                 c["corrige_de"] = params["refaire"]
@@ -1475,6 +1492,7 @@ def main() -> int:
     p.add_argument("--joueur", default="", help="footballeur imposé (nom ou surnom) ; sinon choisi seul")
     p.add_argument("--images-neuves", action="store_true",
                    help="avec --refaire : même passage et même compte, mais d'autres images")
+    p.add_argument("--remplacer-plans", default="", help="avec --refaire : numéros des seuls extraits à remplacer (« 3,7 »)")
     p.add_argument("--refaire", default="", help="code d'une vidéo : mêmes images, paroles corrigées (bibliothèque)")
     p.add_argument("--ouverture-artiste", dest="ouverture_artiste", action="store_true",
                    help="avec --refaire : remplace seulement le 1er plan par une image claire de l'artiste")

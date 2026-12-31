@@ -4,13 +4,14 @@ import base64
 import io
 import json
 import tempfile
+import threading
 import unittest
 from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from musique import agence, conservation, controle_montage, envois, publier, releves, remontage, soumissions, suspensions
+from musique import agence, buffer, conservation, controle_montage, envois, publier, registre, releves, remontage, soumissions, suspensions
 
 NOW = datetime(2027, 1, 20, 12, tzinfo=timezone.utc)
 Q = NOW + timedelta(hours=3)
@@ -37,6 +38,23 @@ class Arrets(unittest.TestCase):
         self.assertEqual(suspensions.charger(self.d), set(suspensions.COMPOSANTS))
         (self.d / "suspensions.json").write_text("{cassé")
         self.assertEqual(suspensions.charger(self.d), set(suspensions.COMPOSANTS))
+
+    def test_disparu_apres_initialisation(self):
+        data = self.d / "data"
+        (self.d / "config").mkdir()
+        data.mkdir()
+        cfg = self.d / "config" / "reglages.json"
+        cfg.write_text("{}")
+        self.assertEqual(suspensions.charger(data), set())                       # jamais initialisé
+        cfg.write_text('{"suspensions_initialisees": true}')
+        self.assertEqual(suspensions.charger(data), set(suspensions.COMPOSANTS))   # disparu : tout attend
+        (data / "suspensions.json").write_text('{"composants": {}}')
+        self.assertEqual(suspensions.charger(data), set())
+        (data / "suspensions.json").unlink()
+        cfg.write_text("{cassé")
+        self.assertEqual(suspensions.charger(data), set(suspensions.COMPOSANTS))
+        s = releves.services({"publication_auto": True, "chaines": []}, {"DATA": data}, NOW)  # la surveillance continue
+        self.assertIn("chef", s)
 
     def test_13_14_composants_independants(self):
         self.poser(production=True)
@@ -68,95 +86,6 @@ class Arrets(unittest.TestCase):
         self.assertIn("suspendues", str(p.call_args_list))
 
 
-class Buffer:
-    """Faux Buffer : garde les posts acceptés, peut perdre une réponse ou tomber en panne."""
-    def __init__(self):
-        self.posts, self.crees, self.perdre, self.illisible = [], 0, False, False
-
-    def lire(self):
-        if self.illisible:
-            raise TimeoutError
-        return list(self.posts)
-
-    def creer(self):
-        self.crees += 1
-        self.posts.append({"id": f"p{self.crees}", "channelId": "k", "dueAt": Q.isoformat(), "text": "légende  #a", "status": "scheduled"})
-        if self.perdre:
-            raise TimeoutError("réponse perdue")
-        return f"p{self.crees}"
-
-
-class Envois(unittest.TestCase):
-    def setUp(self):
-        self.b, self.mem, self.n = Buffer(), {}, 0
-
-    def go(self, maintenant=NOW, sauver=None, creer=None, texte="légende #a"):
-        def ok():
-            self.n += 1
-        return envois.envoyer(code="M1", chaine="@a", canal="k", texte=texte, quand=Q, maintenant=maintenant, lire_posts=self.b.lire,
-                              creer=creer or self.b.creer, intentions=self.mem, sauver=sauver or ok)
-
-    def test_intention_avant_appel(self):
-        def creer():
-            self.assertEqual((self.n, list(self.mem.values())[0]["etat"]), (1, "en_cours"))
-            return self.b.creer()
-        self.assertEqual(self.go(creer=creer), ("p1", False))
-        self.assertEqual(list(self.mem.values())[0]["etat"], "confirmee")
-
-    def test_03_arret_avant_enregistrement_final(self):
-        self.go()                                             # accepté, puis tout le passage est perdu, intentions comprises
-        self.mem.clear()
-        self.assertEqual(self.go(), ("p1", True))
-        self.assertEqual(self.b.crees, 1)
-
-    def test_04_buffer_accepte_reponse_perdue(self):
-        self.b.perdre = True
-        self.assertEqual(self.go()[0], "p1")                  # relu tout de suite
-        self.assertEqual(self.go(), ("p1", True))
-        self.assertEqual(self.b.crees, 1)
-
-    def test_04_reponse_perdue_et_buffer_illisible(self):
-        def creer():
-            self.b.illisible = True
-            return self.b.creer() and (_ for _ in ()).throw(TimeoutError())
-        with self.assertRaises(TimeoutError):
-            self.go(creer=creer)
-        with self.assertRaises(envois.Attendre):
-            self.go(NOW + timedelta(hours=1))                 # Buffer illisible : rien n'est tenté
-        self.b.illisible = False
-        self.assertEqual(self.go(NOW + timedelta(hours=1)), ("p1", True))
-        self.assertEqual(self.b.crees, 1)
-
-    def test_deux_essais_au_plus(self):
-        essais = []
-
-        def refus():
-            essais.append(1)
-            raise ConnectionError
-        for h in (0, 1):
-            with self.assertRaises(ConnectionError):
-                self.go(NOW + timedelta(hours=h), creer=refus)
-        with self.assertRaises(envois.AVerifier):
-            self.go(NOW + timedelta(hours=2), creer=refus)
-        self.assertEqual(len(essais), 2)
-
-    def test_sans_trace_durable_rien(self):
-        def refuser():
-            raise OSError
-        with self.assertRaises(envois.Attendre):
-            self.go(sauver=refuser)
-        self.assertEqual((self.b.crees, self.mem), (0, {}))
-
-    def test_creneau_occupe_ou_retire_a_la_main(self):
-        self.b.creer()
-        with self.assertRaises(envois.AVerifier):
-            self.go(texte="autre vidéo")
-        self.b.posts.clear()
-        self.mem[envois.cle("M1", "@a", Q)] = {"etat": "confirmee", "post": "p1", "le": iso(1)}
-        with self.assertRaises(envois.AVerifier):
-            self.go()
-
-
 class FauxGh:
     """Branche `releves` simulée, avec refus si le sha n'est plus le bon."""
     def __init__(self):
@@ -182,6 +111,291 @@ class FauxGh:
 
     def doc(self, nom):
         return json.loads(base64.b64decode(self.f[nom][0]))
+
+
+class Buffer:
+    """Faux Buffer : garde les posts acceptés, peut perdre une réponse, cacher un post ou tomber en panne."""
+    def __init__(self):
+        self.posts, self.crees, self.perdre, self.cacher, self.illisible = [], 0, False, False, False
+
+    def lire(self):
+        if self.illisible:
+            raise TimeoutError
+        return [] if self.cacher else list(self.posts)
+
+    def creer(self, **plus):
+        self.crees += 1
+        self.posts.append({"id": f"p{self.crees}", "channelId": "k", "dueAt": Q.isoformat(), "text": "légende  #a", "status": "scheduled", **plus})
+        if self.perdre:
+            raise TimeoutError("réponse perdue")
+        return f"p{self.crees}"
+
+
+class Envois(unittest.TestCase):
+    def setUp(self):
+        self.b, self.gh = Buffer(), FauxGh()
+        self.mem = self.passage()
+        self.k = envois.cle("M1", "@a")
+
+    def passage(self):
+        """Un autre passage GitHub : sa propre mémoire vive, la même branche."""
+        return releves.Intentions(self.gh, True, lambda s: None)
+
+    def go(self, h=0, creer=None, texte="légende #a", mem=None, quand=Q, unique=True, **plus):
+        return envois.envoyer(code="M1", chaine="@a", canal="k", texte=texte, quand=quand, maintenant=NOW + timedelta(hours=h),
+                              lire_posts=self.b.lire, creer=creer or self.b.creer, memoire=mem or self.mem, legende_unique=unique, **plus)
+
+    def etat(self):
+        return self.gh.doc("intentions.json")["envois"][self.k]["etat"]
+
+    def test_reservation_ecrite_avant_appel(self):
+        def creer():
+            self.assertEqual(self.etat(), "en_cours")
+            return self.b.creer()
+        self.assertEqual(self.go(creer=creer), ("p1", False))
+        self.assertEqual(self.etat(), "confirmee")
+
+    def test_03_arret_avant_enregistrement_final(self):
+        self.go()                                             # accepté, puis décisions perdues
+        self.assertEqual(self.go(mem=self.passage()), ("p1", True))
+        self.assertEqual(self.b.crees, 1)
+
+    def test_04_reponse_perdue_post_visible(self):
+        self.b.perdre = True
+        self.assertEqual(self.go()[0], "p1")                  # relu tout de suite
+        self.assertEqual((self.go()[0], self.b.crees), ("p1", 1))
+
+    def test_accepte_mais_invisible_jamais_recree(self):
+        """Constat de Codex : dix minutes, une heure ou trois jours sans voir le post ne prouvent pas son absence."""
+        self.b.perdre = self.b.cacher = True
+        with self.assertRaises(envois.AVerifier):
+            self.go()
+        for h in (0.2, 1, 2, 72):
+            with self.assertRaises(envois.AVerifier):
+                self.go(h, mem=self.passage())
+            with self.assertRaises(envois.AVerifier):         # changer le créneau ne contourne rien
+                self.go(h, mem=self.passage(), quand=Q + timedelta(days=5))
+        self.assertEqual((self.b.crees, self.etat()), (1, "incertaine"))
+        self.b.cacher = False
+        r = dict(code="M1", chaine="@a", canal="k", texte="légende #a", lire_posts=self.b.lire, memoire=self.passage(), maintenant=NOW)
+        self.assertEqual(envois.resoudre(**r, reponse="", legende_unique=True), ("confirmee", "p1"))
+        self.assertEqual(self.b.crees, 1)
+
+    def test_deux_passages_simultanes_un_seul_post(self):
+        """Les deux lisent un état vide ; le second réserve pendant que le premier écrit sa réservation."""
+        autre = []
+        self.gh.avant_put = lambda: autre.append(self.go(mem=self.passage()))
+        with self.assertRaises(envois.Attendre):
+            self.go()
+        self.assertEqual((autre, self.b.crees), ([("p1", False)], 1))
+
+    def test_deux_passages_reels_en_parallele(self):
+        verrou, vus, sorties = threading.Lock(), threading.Barrier(2), []
+        brut = self.gh
+
+        def gh(*a, corps=None):
+            with verrou:
+                return brut(*a, corps=corps)
+
+        def lire_posts():
+            vus.wait(5)                                       # les deux ont lu une file vide avant de réserver
+            return []
+
+        def passe():
+            try:
+                sorties.append(envois.envoyer(code="M1", chaine="@a", canal="k", texte="x", quand=Q, maintenant=NOW, lire_posts=lire_posts,
+                                              creer=self.b.creer, memoire=releves.Intentions(gh, True, lambda s: None))[0])
+            except envois.Attendre:
+                sorties.append("attend")
+        fils = [threading.Thread(target=passe) for _ in range(2)]
+        [f.start() for f in fils]
+        [f.join() for f in fils]
+        self.assertEqual((sorted(sorties), self.b.crees), (["attend", "p1"], 1))
+
+    def test_reservation_ecrite_mais_reponse_github_perdue(self):
+        brut, n = self.gh, []
+
+        def gh(*a, corps=None):
+            r = brut(*a, corps=corps)
+            if "PUT" in a and not n:
+                n.append(1)
+                return 1, "HTTP 502"
+            return r
+        self.assertEqual(self.go(mem=releves.Intentions(gh, True, lambda s: None)), ("p1", False))
+        self.assertEqual(self.b.crees, 1)
+
+    def test_legende_identique_ambigue(self):
+        self.b.creer()
+        with self.assertRaises(envois.AVerifier):             # même légende sur plusieurs de nos vidéos : pas une preuve
+            self.go(unique=False)
+        self.b.posts.append(dict(self.b.posts[0], id="p9"))
+        with self.assertRaises(envois.AVerifier):             # deux posts identiques à la même heure
+            self.go()
+        self.assertEqual(self.b.crees, 1)
+
+    def test_media_et_identifiant_font_foi(self):
+        self.b.creer(media="M1", text="légende changée")
+        self.assertEqual(self.go(unique=False), ("p1", True))
+        self.b.posts[0]["media"] = "M2"                       # même légende, même heure, autre vidéo
+        self.gh.f.clear()
+        with self.assertRaises(envois.AVerifier):
+            self.go(texte="légende changée")
+        self.b.posts = [{"id": "p1", "channelId": "k", "dueAt": Q.isoformat(), "text": "légende #a", "status": "scheduled"}]
+        with self.assertRaises(envois.AVerifier):             # post déjà rattaché à une autre vidéo
+            self.go(connus={"p1": "M2"})
+        self.b.posts[0].update(media="M1", dueAt=(Q + timedelta(days=1)).isoformat())
+        with self.assertRaises(envois.AVerifier):             # la même vidéo à une autre heure
+            self.go()
+        self.assertEqual(self.b.crees, 1)
+
+    def test_refus_explicite_deux_essais_au_plus(self):
+        essais = []
+
+        def refus():
+            essais.append(1)
+            raise envois.Refus("limite")
+        for h in (0, 1):
+            with self.assertRaises(envois.Refus):
+                self.go(h, creer=refus)
+        with self.assertRaises(envois.AVerifier):
+            self.go(2, creer=refus)
+        self.assertEqual(len(essais), 2)
+
+    def test_reponse_du_proprietaire(self):
+        self.b.perdre = self.b.cacher = True
+        with self.assertRaises(envois.AVerifier):
+            self.go()
+        ordres = [{"action": "buffer_absente", "cible": "M1", "source": "studio", "le": iso(h=1)},
+                  {"action": "buffer_absente", "cible": "M1", "source": "autre", "le": iso(h=-1)}]
+        self.assertEqual(envois.ordre(ordres, "M1", iso()), "")          # trop vieux, ou pas venu de Studio
+        ordres.append({"action": "buffer_absente", "cible": "M1", "source": "studio", "le": iso(h=-1)})
+        self.assertEqual(envois.ordre(ordres, "M1", iso()), "absente")
+        r = dict(code="M1", chaine="@a", canal="k", texte="légende #a", lire_posts=self.b.lire, memoire=self.mem, maintenant=NOW)
+        self.assertEqual(envois.resoudre(**r, reponse="")[0], "a_verifier")
+        self.b.cacher = False                                 # dit « absente », mais Buffer la montre : jamais libérée
+        self.assertEqual(envois.resoudre(**r, reponse="absente")[0], "a_verifier")
+        self.b.posts.clear()
+        self.assertEqual(envois.resoudre(**r, reponse="absente")[0], "libre")
+        self.b.perdre = False
+        self.assertEqual((self.go()[0], self.b.crees), ("p2", 2))
+
+    def test_sans_trace_durable_rien(self):
+        self.gh.panne = True
+        with self.assertRaises(envois.Attendre):
+            self.go()
+        self.assertEqual(self.b.crees, 0)
+
+    def test_memoire_disparue_apres_initialisation(self):
+        with patch.object(releves, "initialise", return_value=True), self.assertRaises(envois.Attendre):
+            self.go()
+        self.assertEqual(self.b.crees, 0)
+
+    def test_buffer_illisible(self):
+        self.b.illisible = True
+        with self.assertRaises(envois.Attendre):
+            self.go()
+        self.assertEqual((self.b.crees, self.gh.f), (0, {}))
+
+    def test_retire_de_buffer_a_la_main(self):
+        self.go()
+        self.b.posts.clear()
+        with self.assertRaises(envois.AVerifier):
+            self.go(mem=self.passage())
+        self.mem.noter(self.k, etat="annulee")                # annulée par nous : l'absence est certaine
+        self.assertEqual(self.go(mem=self.passage())[0], "p2")
+
+    def test_publication_immediate_meme_protection(self):
+        self.b.perdre = self.b.cacher = True
+        for _ in range(2):
+            with self.assertRaises(envois.AVerifier):
+                self.go(immediat=True)
+        self.assertEqual(self.b.crees, 1)
+
+    def test_erreurs_buffer_certaines_ou_non(self):
+        class R:
+            headers = {}
+
+            def __init__(self, s, j=None):
+                self.status_code, self.j = s, j
+
+            def json(self):
+                return self.j
+
+            def raise_for_status(self):
+                if self.status_code >= 400:
+                    raise RuntimeError(self.status_code)
+        refus = lambda t: R(200, {"data": {"createPost": {"__typename": t, "message": "x"}}})     # noqa: E731
+        cas = [(R(429), True), (R(401), True), (R(502), False), (refus("InvalidInputError"), True), (refus("LimitReachedError"), True),
+               (refus("UnexpectedError"), False), (R(200, {"errors": [{"message": "x"}]}), False)]
+        for r, certain in cas:
+            with patch.dict("os.environ", {buffer.CLE: "x"}), patch.object(buffer.requests, "post", return_value=r), \
+                    self.assertRaises(RuntimeError) as e:
+                buffer.programmer("k", "tiktok", "t", "u", None)
+            self.assertEqual(isinstance(e.exception, envois.Refus), certain, r.status_code)
+
+    def test_media_lu_ou_lecture_habituelle(self):
+        n = {"id": "p", "assets": [{"source": "https://x/musique-M0123.mp4?s=1"}]}
+        ok = lambda q, v: {"posts": {"edges": [{"node": dict(n)}]}}                      # noqa: E731
+        with patch.object(buffer, "AVEC_MEDIA", True), patch.object(buffer, "gql", side_effect=ok):
+            self.assertEqual(buffer.posts("o", ["k"])[0]["media"], "M0123")
+
+        def ancien(q, v):
+            if "assets" in q:
+                raise envois.Refus("champ inconnu")
+            return {"posts": {"edges": [{"node": {"id": "p"}}]}}
+        with patch.object(buffer, "AVEC_MEDIA", True), patch.object(buffer, "gql", side_effect=ancien):
+            self.assertEqual(buffer.posts("o", ["k"]), [{"id": "p"}])
+            self.assertFalse(buffer.AVEC_MEDIA)
+
+
+class Conflits(unittest.TestCase):
+    """M0192 / M0198 / M0199 : même morceau, même compte, presque les mêmes extraits."""
+    def clip(self, code, noms, **plus):
+        return {"id": code, "code": code, "artiste": "a", "titre_son": "t", "compte_cible": "@a", "debut": 0, "fin": 30,
+                "plans": [{"nom": n, "depart": 0, "duree": 2, "origine": "generale"} for n in noms], **plus}
+
+    def reg(self, *clips):
+        return registre.construire(list(clips), {}, None)
+
+    def test_une_seule_garde_sa_place(self):
+        r = self.reg(self.clip("M1", "abcd"), self.clip("M2", "abce"), self.clip("M3", "abfg"), self.clip("M4", "hijk"))
+        c = registre.conflits(["M1", "M2", "M3", "M4"], r)
+        self.assertEqual((sorted(c), c["M2"]["plans"], c["M2"]["avec"], c["M2"]["minimum"], c["M3"]["minimum"]), (["M2", "M3"], [1, 2, 3], ["M1"], 2, 1))
+
+    def test_ressemblance_autre_moment_autre_compte_autre_morceau(self):
+        a = self.clip("M1", "abcd", empreinte={"images": ["0" * 16] * 8})
+        moment = self.clip("M2", "abcd", empreinte={"images": ["0" * 16] * 8})
+        for p in moment["plans"]:
+            p["depart"] = 8                                   # même fichier, autre moment : pas un doublon exact
+        r = self.reg(a, moment, self.clip("M3", "abcd", compte_cible="@b"), self.clip("M4", "abcd", titre_son="u"))
+        self.assertEqual(registre.conflits(["M1", "M2", "M3", "M4"], r), {})
+
+    def test_accepte_par_le_proprietaire(self):
+        r = self.reg(self.clip("M1", "abcd"), self.clip("M2", "abcd"))
+        self.assertEqual(registre.conflits(["M1", "M2"], r, {"M2": ["M1"]}), {})
+        clips, dec = [self.clip("M1", "abcd"), self.clip("M2", "abcd")], {}
+        agence.appliquer_commandes([{"id": "1", "action": "garder_extraits", "cible": "M2", "avec": ["M1", "M999"], "le": iso()}], clips, dec, set())
+        self.assertEqual(dec["M2"]["extraits_acceptes"], ["M1"])
+
+    def test_remplacements_sans_toucher_au_reste(self):
+        banque = {"banque-generale": {n: {"duree": 5, "tags": ["auto"], "luminosite": .3} for n in "abcdxyz"},
+                  "banque-autre": {"interdit": {"duree": 9, "tags": ["auto"]}}}
+        m1, m2 = self.clip("M1", "abcd"), self.clip("M2", "abce")
+        r = self.reg(m1, m2)
+        n = registre.conflits(["M1", "M2"], r)["M2"]["plans"]
+        out = registre.remplacements(m2["plans"], n, r["M2"], r, banque)
+        self.assertEqual([x["plan"] for x in out], [1, 2, 3])
+        neuf = [dict(p) for p in m2["plans"]]
+        for x in out:
+            neuf[x["plan"] - 1].update(nom=x["nom"], depart=x["depart"])
+        self.assertNotIn("interdit", [p["nom"] for p in neuf])
+        r["M2"] = registre.fiche(dict(m2, plans=neuf))
+        self.assertEqual((registre.conflits(["M1", "M2"], r), registre.plans_communs(r["M2"], r["M1"]), neuf[3]), ({}, [], m2["plans"][3]))
+
+    def test_consigne_studio(self):
+        q = remontage.lire_demande("Remplacer les extraits 1, 3, 7")
+        self.assertEqual((q["plans"], q["libre"]), ([1, 3, 7], ""))
+        self.assertTrue(remontage.lire_demande("Remplacer les extraits du début")["libre"])
 
 
 class Releves(unittest.TestCase):

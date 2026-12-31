@@ -19,6 +19,7 @@ from __future__ import annotations
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -186,7 +187,10 @@ def programmer(cfg: dict, clips: dict, decisions: dict, maintenant_utc: datetime
     if "publications" in ag["suspendus"]:
         print("Publications suspendues dans Clipping Studio : rien n'est envoyé à Buffer")
         return 0
-    memoire, sauver = releves.intentions(maintenant_utc)
+    memoire = releves.Intentions()
+    connus, legendes = envois_connus(clips, decisions)
+    ordres = agence.charger_commandes()
+    lever_doutes(cfg, clips, decisions, memoire, ordres, connus, legendes, maintenant_utc)
     finies = campagnes_finies()
     contexte_stock = exploitation.contexte(cfg, list(clips.values()), decisions, maintenant_utc)
     fiches = registre.construire(list(clips.values()), decisions, registre.empreintes_sources(
@@ -197,7 +201,8 @@ def programmer(cfg: dict, clips: dict, decisions: dict, maintenant_utc: datetime
     for cid, d in sorted(decisions.items(), key=lambda x: x[1].get("prevu_le", "")):
         c = clips.get(cid)
         ch = chaines.get(d.get("chaine", ""))
-        if not c or not ch or ch["nom"] in pleins or not d.get("prevu_le") or ch["buffer_id"] in (d.get("buffer") or {}):
+        if not c or not ch or ch["nom"] in pleins or not d.get("prevu_le") or ch["buffer_id"] in (d.get("buffer") or {}) \
+                or d.get("envoi_a_verifier"):      # jamais renvoyée tant que le doute n'est pas levé
             continue
         if contexte_stock is not None and (d.get("statut") != "approuve" or
                 not exploitation.garde(cfg, c, d, ch["nom"], maintenant_utc, contexte_stock)):
@@ -247,7 +252,7 @@ def programmer(cfg: dict, clips: dict, decisions: dict, maintenant_utc: datetime
             texte = d.get("legende") or c.get("legende", "")
             pid, present = envois.envoyer(
                 code=c["code"], chaine=ch["nom"], canal=ch["buffer_id"], texte=texte, quand=quand,
-                maintenant=maintenant_utc, intentions=memoire, sauver=sauver,
+                maintenant=maintenant_utc, memoire=memoire, connus=connus, legende_unique=legendes[envois._texte(texte)] <= 1,
                 lire_posts=lambda: buffer.posts(buffer.organisations()[0]["id"], [ch["buffer_id"]]),
                 creer=lambda: buffer.programmer(ch["buffer_id"], "tiktok", texte, d["cloud_url"],
                                                 quand.strftime("%Y-%m-%dT%H:%M:%S.000Z")))
@@ -263,11 +268,59 @@ def programmer(cfg: dict, clips: dict, decisions: dict, maintenant_utc: datetime
                 d["marque_a_cocher"] = True
                 print(ALERTE_MARQUE.format(code=c["code"], artiste=fiche["nom"]))
         except envois.AVerifier as e:
-            d["envoi_a_verifier"] = {"motif": str(e), "le": maintenant()}
+            d["envoi_a_verifier"] = {"motif": str(e), "le": maintenant(), "chaine": ch["nom"], "prevu": quand.isoformat()}
             print(f"⚠ {c.get('code')} : à vérifier dans Buffer ({e}), pas renvoyée")
         except Exception as e:
             print(f"✘ {c.get('code')} : {e}")
     return total
+
+
+def envois_connus(clips: dict, decisions: dict) -> tuple[dict, Counter]:
+    """({post Buffer: code}, combien de nos vidéos portent chaque légende)."""
+    connus, legendes = {}, Counter()
+    for k, c in clips.items():
+        d = decisions.get(k) or {}
+        legendes[envois._texte(d.get("legende") or c.get("legende", ""))] += 1
+        for i in (d.get("buffer") or {}).values():
+            if isinstance(i, dict) and i.get("post"):
+                connus[i["post"]] = c.get("code")
+    return connus, legendes
+
+
+def lever_doutes(cfg, clips, decisions, memoire, ordres, connus, legendes, now) -> None:
+    """« Publications à vérifier » : même après le créneau, même vidéo en pause. Lecture de Buffer, jamais de création."""
+    for cid, d in decisions.items():
+        doute = d.get("envoi_a_verifier")
+        nom = (doute or {}).get("chaine") or d.get("chaine")
+        ch = next((x for x in cfg.get("chaines", []) if x.get("nom") == nom and x.get("buffer_id")), None)
+        if doute and ch and clips.get(cid) and verifier_envoi(clips[cid], d, ch, memoire, ordres, connus, legendes, now) \
+                and not d.get("buffer") and (d.get("prevu_le") or "9") <= now.isoformat():
+            d.pop("prevu_le", None)              # créneau passé : replacée au prochain planning
+
+
+def verifier_envoi(c: dict, d: dict, ch: dict, memoire, ordres: list, connus: dict, legendes, now: datetime) -> bool:
+    """Relit Buffer pour une « Publication à vérifier », sans rien créer. Vrai = le doute est levé."""
+    doute, texte = d["envoi_a_verifier"], d.get("legende") or c.get("legende", "")
+    try:
+        buffer.CLE = ch.get("buffer_cle", "BUFFER_API_KEY_MUSIQUE")
+        etat, pid = envois.resoudre(
+            code=c["code"], chaine=ch["nom"], canal=ch["buffer_id"], texte=texte, memoire=memoire, maintenant=now, connus=connus,
+            legende_unique=legendes[envois._texte(texte)] <= 1, reponse=envois.ordre(ordres, c["code"], doute.get("le")),
+            lire_posts=lambda: buffer.posts(buffer.organisations()[0]["id"], [ch["buffer_id"]]))
+    except Exception as e:  # noqa: BLE001 — illisible : le doute reste
+        print(f"⚠ {c['code']} : toujours à vérifier dans Buffer ({type(e).__name__})")
+        return False
+    if etat == "a_verifier":
+        print(f"⚠ {c['code']} : toujours à vérifier dans Buffer, pas renvoyée")
+        return False
+    d.pop("envoi_a_verifier", None)
+    if etat == "confirmee":
+        prevu = doute.get("prevu") or d.get("prevu_le")
+        d.setdefault("buffer", {})[ch["buffer_id"]] = {"post": pid, "chaine": ch["nom"], "le": maintenant(), "prevu": prevu}
+        d.update(statut="publie", publie_le=prevu, prevu_le=prevu, chaine=ch["nom"])
+        connus[pid] = c["code"]
+        print(f"✔ {c['code']} : retrouvée dans Buffer, aucun nouvel envoi")
+    return True
 
 
 def nettoyer(cfg: dict, clips: list[dict], decisions: dict, maintenant_utc: datetime) -> None:
@@ -345,21 +398,30 @@ def maintenant_code(code: str) -> None:
         if bid == ch["buffer_id"] and info.get("post") and d.get("statut") != "publie":
             try:
                 buffer.supprimer(info["post"])
-            except Exception as e:
-                print(f"ancien post : {e}")
+                releves.Intentions().noter(envois.cle(c["code"], ch["nom"]), etat="annulee", post=info["post"])
+            except Exception as e:      # l'ancien post existe peut-être encore : un 2e envoi ferait un doublon
+                raise SystemExit(f"{c['code']} pas envoyée : ancien post non retiré ({type(e).__name__})") from e
     v = c["video"]
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(["gh", "release", "download", v["tag"], "-p", v["nom"], "-D", tmp], check=True, capture_output=True)
         d["cloud_url"] = cloud.envoyer(Path(tmp) / v["nom"], c["code"])
     d.update(cloud_id=c["code"], cloud_le=maintenant())
     d.pop("cloud_supprime", None)
-    try:
-        pid = buffer.programmer(ch["buffer_id"], "tiktok", d.get("legende") or c.get("legende", ""), d["cloud_url"], None,
-                                notification=notif)
-    except Exception as e:  # réponse perdue ou refus : jamais relancé sans vérifier Buffer
-        d["envoi_a_verifier"] = {"motif": f"publication immédiate sans réponse ({type(e).__name__})", "le": maintenant()}
+    texte = d.get("legende") or c.get("legende", "")
+    connus, legendes = envois_connus({x["id"]: x for x in clips_l}, decisions)
+    instant = datetime.now(timezone.utc)
+    try:                                  # même réservation que l'envoi programmé : jamais deux créations
+        pid, _ = envois.envoyer(
+            code=c["code"], chaine=ch["nom"], canal=ch["buffer_id"], texte=texte, quand=instant, maintenant=instant,
+            memoire=releves.Intentions(), connus=connus, legende_unique=legendes[envois._texte(texte)] <= 1, immediat=True,
+            lire_posts=lambda: buffer.posts(buffer.organisations()[0]["id"], [ch["buffer_id"]]),
+            creer=lambda: buffer.programmer(ch["buffer_id"], "tiktok", texte, d["cloud_url"], None, notification=notif))
+    except envois.AVerifier as e:
+        d["envoi_a_verifier"] = {"motif": str(e), "le": maintenant(), "chaine": ch["nom"], "prevu": instant.isoformat()}
         ecrire(DECISIONS, decisions)
         raise SystemExit(f"{c['code']} : résultat inconnu, à vérifier dans Buffer avant tout nouvel essai") from e
+    except (envois.Attendre, envois.Refus) as e:
+        raise SystemExit(f"{c['code']} pas envoyée : {e}") from e
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     d.setdefault("buffer", {})[ch["buffer_id"]] = {"post": pid, "chaine": ch["nom"], "le": maintenant(), "prevu": now}
     if d.get("statut") == "publie" and d.get("chaine") and d["chaine"] != ch["nom"]:
@@ -396,6 +458,7 @@ def annuler_codes(codes: str, raison: str = "", clips_l: list | None = None, dec
                 try:
                     buffer.supprimer(info["post"])
                     print(f"✔ {code} : post Buffer supprimé")
+                    releves.Intentions().noter(envois.cle(code, info.get("chaine", "")), etat="annulee", post=info["post"])
                 except Exception as e:
                     print(f"✘ {code} : post Buffer non supprimé ({e})")
         if d.get("cloud_id") and not d.get("cloud_supprime"):
@@ -439,6 +502,7 @@ def annuler_fins_de_campagne(cfg: dict, clips_l: list[dict], decisions: dict, ca
             try:
                 supprimer(info["post"])
                 d["buffer"].pop(bid, None)
+                releves.Intentions().noter(envois.cle(x["code"], info.get("chaine", "")), etat="annulee", post=info["post"])
             except Exception as e:  # noqa: BLE001
                 ok = False
                 print(f"✘ {x['code']} : annulation Buffer impossible ({type(e).__name__})")
