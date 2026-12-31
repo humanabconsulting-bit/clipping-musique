@@ -130,6 +130,35 @@ class Audit(unittest.TestCase):
         c = [{"code": "M1", "artiste": "a", "titre_son": "T", "essai": True}, {"code": "M2", "artiste": "a", "titre_son": "T"}]
         self.assertEqual([x["code"] for x in variantes.meme_son(c, "a", "T")], ["M2"])
 
+    def test_images_neuves(self):
+        """Correction avec d'autres images : aucun moment déjà montré ; banque trop petite → les plus anciennes d'abord."""
+        from unittest import mock
+        from musique import run
+        vus = []
+
+        def choisir(*a, reservees=None):
+            vus.append(reservees)
+            if reservees and len(reservees.get("p", [])) > 1:
+                raise run.visuels.VisuelsRefuses("trop peu")
+            return ["ok"]
+        with mock.patch.object(run.visuels, "choisir_plans", choisir):
+            r = run._choisir_libres([], [], {"id": "x"}, [], {}, {}, {}, [], None, MUET, False,
+                                    [{"p": [(0, 1), (2, 3)]}, {"p": [(2, 3)]}, {}])
+        self.assertEqual(r, ["ok"])
+        self.assertEqual([len(v["p"]) for v in vus], [2, 1])
+
+    def test_ouverture_de_face_et_seul(self):
+        """M0214 s'ouvrait sur un profil sous capuche, M0209 et M0215 sur un groupe."""
+        def a(taille, face, autour=1):
+            vues = [[round(k * .25, 2), [960, 400, 200, taille * 1080], autour if k == 14 else 1, 500.0, 100.0, face] for k in range(40)]
+            return {"version": ouverture.VERSION, "largeur": 1920, "hauteur": 1080, "duree": 10.0, "vues": vues}
+        f = lambda *x: ouverture.fenetres(a(*x), 1.5)[0]  # noqa: E731
+        self.assertTrue(f(0.3, 0.4)["net"] and f(0.3, 0.4)["seul"])
+        self.assertFalse(f(0.3, 0.1)["net"])                       # profil
+        self.assertFalse(f(0.3, None)["net"])                      # jamais mesuré de face
+        loin = [x for x in ouverture.fenetres(a(0.15, 0.4, 3), 1.5) if 1 <= x["depart"] <= 5]
+        self.assertTrue(loin and not any(x["seul"] for x in loin))    # d'autres personnes juste avant ou après
+
     def test_ecart_nul_prefere(self):
         lignes = [{"debut": 4.0 * k, "texte": f"alpha{k} bravo{k} charlie{k} delta{k}"} for k in range(6)]
         e = [{"debut": 4.0 * k + i, "fin": 4.0 * k + i + .3, "mot": f"{m}{k}"} for k in range(6) for i, m in enumerate(("alpha", "bravo", "charlie", "delta"))]

@@ -470,6 +470,24 @@ def _choix_son(c: dict, params: dict, cfg: dict, fiche: dict, segs: list, qmin: 
     for x in memes:                       # mêmes extraits d'une variante à l'autre : en dernier recours seulement
         for nom in {p["nom"] for p in x.get("plans") or [] if p.get("origine") != "base"}:
             recents[nom] = recents.get(nom, 0) + 1
+    evites = [{}]
+    if params.get("images_neuves"):       # correction avec d'autres images : aucun MOMENT déjà montré par ce compte, si la banque suffit
+        params = dict(params, composition=params.get("composition") or "B")
+        miens = [x for x in faits if x.get("artiste") == c["artiste"] and x.get("compte_cible") == c.get("compte_cible")
+                 and not (x.get("essai") or x.get("ecartee") or x.get("remplacee_par"))]
+        def moments(lot):
+            r: dict = {}
+            for x in lot:
+                for q in x.get("plans") or []:
+                    if q.get("origine") != "base":
+                        r.setdefault(q["nom"], []).append((float(q["depart"]), float(q["depart"]) + float(q["duree"])))
+            return r
+        for x in miens:
+            for nom in moments([x]):
+                recents[nom] = recents.get(nom, 0) + 1
+        # banque trop petite : on relâche d'abord les vidéos les plus anciennes, celles du même son en dernier
+        ordre = [x for x in miens if x not in memes] + [x for x in miens if x in memes]
+        evites = [moments(ordre[k:]) for k in range(len(ordre) + 1)]
     essais = [params]
     if params.get("tags") or not params.get("composition"):
         essais.append(dict(params, tags="", composition="B"))
@@ -478,7 +496,7 @@ def _choix_son(c: dict, params: dict, cfg: dict, fiche: dict, segs: list, qmin: 
             plans = visuels.filtrer_qualite(_visuels_pour(c, p, cfg, fiche, log, faits), qmin, log, regles_qualite(params, cfg))
             plans = [dict(x, regulier=True) if univers.categorie(x) == "artiste" else x for x in plans]
             choix = _choisir_libres(plans, segs, c, mots, cfg, recents, deja, autres, emp, log,
-                                    (c.get("composition") or {}).get("variante") == "E")
+                                    (c.get("composition") or {}).get("variante") == "E", evites)
             pb = univers.motifs({univers.categorie(dict(x.get("plan") or {}, nom=x["nom"], origine=x["origine"])) for x in choix})
             if pb:
                 raise visuels.VisuelsRefuses(" ; ".join(pb))
@@ -492,12 +510,22 @@ def _choix_son(c: dict, params: dict, cfg: dict, fiche: dict, segs: list, qmin: 
     raise visuels.VisuelsRefuses("aucun plan")
 
 
-def _choisir_libres(plans, segs, c, mots, cfg, recents, deja, autres, emp, log, intro: bool = False) -> list[dict]:
+def _choisir_libres(plans, segs, c, mots, cfg, recents, deja, autres, emp, log, intro: bool = False,
+                    evites: list[dict] | None = None) -> list[dict]:
     """visuels.choisir_plans sans les moments déjà pris par l'autre compte. Banque trop pauvre : le montage se fait quand
     même, et le planning interdira de publier les deux vidéos le même jour."""
     from . import registre
     pris = registre.fenetres_prises(plans, autres or [], emp)
     args = (plans, segs, c["id"], mots, cfg.get("themes_paroles"), recents, deja, intro)
+    for k, moi in enumerate(evites or []):
+        if not moi:
+            break
+        try:
+            choix = visuels.choisir_plans(*args, reservees={n: [*pris.get(n, []), *moi.get(n, [])] for n in {*pris, *moi}})
+            log(f"   images neuves : {len(evites) - 1 - k} vidéo(s) du compte sans aucun moment en commun")
+            return choix
+        except visuels.VisuelsRefuses:
+            continue
     try:
         return visuels.choisir_plans(*args, reservees=pris) if pris else visuels.choisir_plans(*args)
     except visuels.VisuelsRefuses:
@@ -616,6 +644,9 @@ def _ouvrir_sur_artiste(c: dict, choix: list[dict], params: dict, cfg: dict, qmi
     if c.get("demo") or not choix or choix[0]["origine"] == "football" or cfg.get("ouverture_artiste", True) is not True:
         return choix
     memes = variantes.meme_son(faits, c["artiste"], c.get("titre_son", ""), c["code"])
+    # la 1re image est la miniature du compte : différente aussi des autres sons du même artiste
+    tous = [x for x in faits if x.get("artiste") == c["artiste"] and x.get("code") not in (c["code"], params.get("refaire"))
+            and not (x.get("essai") or x.get("ecartee") or x.get("remplacee_par"))]
     d = choix[0]["duree"]
     if choix[0]["origine"] == "base":            # vidéo fournie par le propriétaire : gardée si une personne s'y voit dès le début
         try:
@@ -637,6 +668,10 @@ def _ouvrir_sur_artiste(c: dict, choix: list[dict], params: dict, cfg: dict, qmi
     dedans = {}
     for x in choix[1:]:
         dedans.setdefault(x["nom"], []).append((float(x["depart"]), float(x["depart"]) + float(x["duree"])))
+    for x in tous:
+        p0 = (x.get("plans") or [{}])[0]
+        if p0.get("nom"):
+            dedans.setdefault(p0["nom"], []).append((float(p0.get("depart") or 0) - 2, float(p0.get("depart") or 0) + 5))   # même scène = même miniature
     permis, morceaux_, clips, ann = artistes_sources.contexte(c["artiste"], c.get("titre_son", ""))
     plans = [p for p in plans if not artistes_sources.exclu(artistes_sources.profil_fichier(
         p["nom"].split("#")[0], c["artiste"], clips, morceaux_, ann), permis)]
@@ -654,7 +689,7 @@ def _ouvrir_sur_artiste(c: dict, choix: list[dict], params: dict, cfg: dict, qmi
     memoire = DATA / "ouvertures_analyse.json"
     analyses = lire(memoire, {}) or {}
     neuf = ouverture.choisir(plans, d, visuels.chemin_plan, analyses, variantes.ouvertures(memes),
-                             [(x.get("empreinte") or {}).get("debut") for x in memes if not x.get("ecartee")], variantes.empreinte_source,
+                             [(x.get("empreinte") or {}).get("debut") for x in tous], variantes.empreinte_source,
                              seul, pris=dedans, log=log)
     ecrire(memoire, analyses)
     ecrire(TRAVAIL / memoire.name, analyses)         # la sauvegarde repart des données à jour : copie gardée à part
@@ -1035,7 +1070,7 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
         qmin = int(qmin if qmin not in (None, "") else cfg.get("qualite_min_px", 720))
         for essai in range(4):
             emp, autres = _registre(etat, c)       # extraits de l'autre compte, relus juste avant de choisir
-            if params.get("refaire"):
+            if params.get("refaire") and not params.get("images_neuves"):
                 choix, segs = _choix_refaire(params["refaire"], source, log)
                 if params.get("ouverture_artiste"):     # correction demandée : seul le 1er plan change
                     choix = _ouvrir_sur_artiste(c, choix, params, cfg, qmin, lire(CLIPS, []) + etat.get("prets", []), log)
@@ -1049,10 +1084,12 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
             else:
                 faits = lire(CLIPS, []) + etat.get("prets", [])
                 choix = _choix_son(c, params, cfg, fiche, segs, qmin, mots, faits, log, autres, emp)
+                if params.get("refaire"):
+                    c["corrige_de"] = params["refaire"]
                 choix = _ouvrir_sur_artiste(c, choix, params, cfg, qmin, faits, log)
             c["plans"] = [{"nom": x["nom"], "depart": x["depart"], "duree": x["duree"], "origine": x["origine"],
                            "debut_source": round(float((x.get("plan") or {}).get("debut") or 0) + float(x["depart"] or 0), 3)} for x in choix]
-            if emp is None or c.get("passage_partage") or c.get("images_partagees") or params.get("refaire"):
+            if emp is None or c.get("passage_partage") or c.get("images_partagees") or params.get("refaire") and not params.get("images_neuves"):
                 break                              # rien à réserver, ou versions déjà réservées à des jours différents
             if not _reserver(c, emp, log):
                 break
@@ -1413,6 +1450,8 @@ def main() -> int:
     p.add_argument("--football", default="", choices=["", "A1", "A2", "B"],
                    help="format Football : A1 artiste puis joueur, A2 alternance, B football intégral (mode son)")
     p.add_argument("--joueur", default="", help="footballeur imposé (nom ou surnom) ; sinon choisi seul")
+    p.add_argument("--images-neuves", action="store_true",
+                   help="avec --refaire : même passage et même compte, mais d'autres images")
     p.add_argument("--refaire", default="", help="code d'une vidéo : mêmes images, paroles corrigées (bibliothèque)")
     p.add_argument("--ouverture-artiste", dest="ouverture_artiste", action="store_true",
                    help="avec --refaire : remplace seulement le 1er plan par une image claire de l'artiste")

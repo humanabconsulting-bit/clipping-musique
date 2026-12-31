@@ -58,6 +58,7 @@ class _Detecteur:
         import cv2
         h, w = img_bgr.shape[:2]
         res = []
+        self.faces = {}          # visage → de face ? (0 = profil, ≥ 0,28 = les deux yeux bien visibles)
         if self.mp:
             mp, det = self.mp
             # le modèle « courte distance » voit mieux les visages sur une image réduite et carrée-ish
@@ -66,6 +67,11 @@ class _Detecteur:
             for d in r.detections:
                 b = d.bounding_box
                 res.append((b.origin_x + b.width / 2, b.origin_y + b.height / 2, b.width, b.height))
+                k = d.keypoints or []
+                if len(k) >= 3 and b.width:
+                    ecart, milieu = abs(k[0].x - k[1].x) * w, (k[0].x + k[1].x) / 2 * w
+                    tourne = abs(k[2].x * w - milieu) / max(ecart, 1)        # nez loin du milieu des yeux = tête tournée
+                    self.faces[res[-1]] = round(ecart / b.width * max(0.0, 1 - max(0.0, tourne - 0.35)), 3)
         if not res and self.haar is not None:
             gris = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
             for (x, y, fw, fh) in self.haar.detectMultiScale(gris, 1.1, 6, minSize=(int(h * 0.08), int(h * 0.08))):

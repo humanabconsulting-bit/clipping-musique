@@ -12,10 +12,12 @@ from __future__ import annotations
 from pathlib import Path
 
 GROS_PLAN, NET, PETIT = 0.17, 0.085, 0.05     # hauteur du visage / hauteur de l'image finale 9:16
+FACE_MIN = 0.28            # écart des yeux / largeur du visage : en dessous, profil ou tête tournée
+TRES_GROS = 0.2            # si près, les gens autour ne gênent pas
 SEUL_MIN = 0.12            # en dessous, « personne seule » n'est pas fiable
 NETTETE_MIN = 150.0        # visage flou ou en mouvement : jamais en miniature
 DUREE_SCAN = 90.0
-VERSION = 2            # 31/12 : relecture avec le détecteur précis (il ne démarrait pas sur GitHub)
+VERSION = 3            # 31/12 : relecture avec le détecteur précis (il ne démarrait pas sur GitHub)
 
 
 def _apres_recadrage(v, W: int, H: int, centre: float | None) -> tuple[float, float, float] | None:
@@ -61,9 +63,10 @@ def analyser(video: Path, detecteur=None, pas: float = 0.25, limite: float = DUR
                 zone = gris[max(0, int(y - h / 2)):int(y + h / 2), max(0, int(x - w / 2)):int(x + w / 2)]
                 net = float(cv2.Laplacian(zone, cv2.CV_64F).var()) if zone.size else 0.0
                 grands = sum(1 for v in vs if v[3] >= 0.5 * h)
-                vues.append([round(k / ips, 2), [round(c / e, 1) for c in vs[0]], grands, round(net, 1), round(float(zone.mean()) if zone.size else 0, 1)])
+                vues.append([round(k / ips, 2), [round(c / e, 1) for c in vs[0]], grands, round(net, 1), round(float(zone.mean()) if zone.size else 0, 1),
+                             det.faces.get(vs[0]) if hasattr(det, "faces") else 1.0])        # None : non mesuré
             else:
-                vues.append([round(k / ips, 2), None, 0, 0.0, round(float(gris.mean()), 1)])
+                vues.append([round(k / ips, 2), None, 0, 0.0, round(float(gris.mean()), 1), 0.0])
         k += 1
     cap.release()
     precis = bool(getattr(det, "mp", True))        # détecteur de secours : résultat utilisé, jamais gardé en mémoire
@@ -74,7 +77,7 @@ def fenetres(a: dict, duree: float, debut_min: float = 0.0, debut_max: float | N
     """Débuts possibles, du meilleur au moins bon : le visage est là dès la 1re image et reste au moins 1,2 s."""
     vues, out = a["vues"], []
     fin = min(a["duree"], debut_max if debut_max is not None else a["duree"])
-    for i, (t, v, nb, net, lum) in enumerate(vues):
+    for i, (t, v, nb, net, lum, *_) in enumerate(vues):
         if v is None or t < debut_min or t + duree > fin + 0.05:
             continue
         centre = round(v[0] / a["largeur"], 3)
@@ -89,11 +92,18 @@ def fenetres(a: dict, duree: float, debut_min: float = 0.0, debut_max: float | N
         if sorted(x[3] for x in lot)[len(lot) // 2] < NETTETE_MIN or net < NETTETE_MIN:
             continue
         # un petit visage dans une scène large ne prouve rien : d'autres personnes y sont souvent non détectées (M0218)
-        seul = max(x[2] for x in lot) <= 1 and taille >= SEUL_MIN
+        # ni les autres personnes vues juste avant ou après : le détecteur en manque sur une image isolée (M0209, M0215)
+        autour = [x for x in vues if t - 3 <= x[0] <= t + duree + 1]
+        plusieurs = sum(1 for x in autour if x[2] > 1)
+        debut = [x[2] for x in lot if x[0] < t + 1.3]          # la miniature et la première seconde : le plan peut s'élargir ensuite
+        seul = max(debut) <= 1 and taille >= TRES_GROS or max(x[2] for x in lot) <= 1 and taille >= SEUL_MIN and not plusieurs
+        # l'artiste doit être reconnaissable sur la miniature : de face, pas de profil
+        mesures = [x[5] for x in lot if x[0] < t + 1.3 and len(x) > 5]
+        de_face = not mesures or max((m for m in mesures if m is not None), default=0) >= FACE_MIN
         note = min(taille, 0.35) * 10 + (1.0 if seul else 0) + min(net, 300) / 300 + (0.5 if 45 <= lum <= 200 else -0.5) \
             + len(vus) / len(r)
         out.append({"depart": t, "centre": centre, "taille": round(taille, 3), "gros_plan": taille >= GROS_PLAN,
-                    "net": taille >= NET, "seul": seul, "note": round(note, 3)})
+                    "net": taille >= NET and de_face, "seul": seul, "de_face": de_face, "note": round(note, 3)})
     return sorted(out, key=lambda x: -x["note"])
 
 
@@ -163,7 +173,7 @@ def choisir(plans: list[dict], duree: float, chemin, analyses: dict | None = Non
                 r = rang(p)
                 # plusieurs visages : on ne sait pas lequel est l'artiste → après toute image où une seule personne est nette
                 confirme = f["net"] and f["seul"] and seul_artiste is not None and seul_artiste(p, f["depart"])
-                candidats.append((-1 if confirme else 3 if not f["seul"] or not f["net"] else 0 if f["gros_plan"] and r == 1 else 1 if r == 1 else 2,
+                candidats.append((-1 if confirme else 4 if not f["de_face"] else 3 if not f["seul"] or not f["net"] else 0 if f["gros_plan"] and r == 1 else 1 if r == 1 else 2,
                                   -f["note"], p["nom"], p, f, base))
         if any(c[0] <= 2 for c in candidats):
             break
