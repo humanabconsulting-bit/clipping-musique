@@ -24,6 +24,14 @@ test('un refus ultérieur annule une autorisation', t=>{
  const d=donnees(t);d['commandes_studio.json'].commandes.push({action:'refuser_soumission_2424',demande:jour,le:'2031-02-01T11:00Z',codes:['M9999'],par:'proprietaire',source:'studio'})
  assert.throws(()=>controleStudio('C',lien,now))
 })
+test('un refus incomplet (sans codes ni date) annule aussi', t=>{
+ const d=donnees(t);d['commandes_studio.json'].commandes.push({action:'refuser_soumission_2424',demande:jour})
+ assert.throws(()=>controleStudio('C',lien,now))
+})
+test('un refus visant une autre vidéo ne bloque pas celle-ci', t=>{
+ const d=donnees(t);d['commandes_studio.json'].commandes.push({action:'refuser_soumission_2424',demande:jour,le:'2031-02-01T11:00Z',codes:['M0001'],par:'proprietaire',source:'studio'})
+ controleStudio('C',lien,now)
+})
 test('autorisation valable jusqu\'au traitement dans la limite de 48 h', t=>{
  const d=donnees(t)
  // Le lot est régénéré chaque jour (agence.yml) avec le MÊME item ; l'autorisation (le=01-02 10:00Z) date de la veille.

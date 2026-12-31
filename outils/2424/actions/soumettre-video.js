@@ -47,10 +47,12 @@ function controleStudio(id, lien, maintenant=new Date()) {
   // Autorisation valable jusqu'au traitement, dans la limite de 48 h (quelle que soit la demande du jour).
   // La DERNIÈRE décision du propriétaire pour CE code l'emporte : un refus/report ultérieur annule l'autorisation.
   const VALIDITE_MS = 48*3600*1000;
-  const cmd = commandes.filter(x=>x.source==='studio' && x.par==='proprietaire' &&
-    ['soumettre_2424','refuser_soumission_2424','reporter_soumission_2424'].includes(x.action) &&
-    Array.isArray(x.codes) && x.codes.includes(it.code) && Number.isFinite(Date.parse(x.le))).at(-1);
-  if(!cmd || cmd.action!=='soumettre_2424' || (maintenant.getTime()-Date.parse(cmd.le))>VALIDITE_MS)refuser();
+  // Un refus/report incomplet (sans codes, sans date, autre source) annule quand même : dans le doute, on bloque.
+  const cmd = commandes.filter(x=>['refuser_soumission_2424','reporter_soumission_2424'].includes(x?.action)
+    ? !Array.isArray(x.codes) || x.codes.includes(it.code)
+    : x?.action==='soumettre_2424' && x.source==='studio' && x.par==='proprietaire' &&
+      Array.isArray(x.codes) && x.codes.includes(it.code)).at(-1);
+  if(!cmd || !Number.isFinite(Date.parse(cmd.le)) || cmd.action!=='soumettre_2424' || (maintenant.getTime()-Date.parse(cmd.le))>VALIDITE_MS)refuser();
   const sel = cmd.selection?.[it.code];
   if(sel?.[0]!==id||sel?.[1]!==it.lien||
      !it.date_fin||it.date_fin<jour||it.lien.replace('https://tiktok.com/','https://www.tiktok.com/')!==lien||

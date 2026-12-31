@@ -119,4 +119,11 @@ S.appliquer(f11c, [cmd_lien], campagnes(), "2026-12-31", _iso(maintenant),
             soumettre_un=lambda c, l: (ap3.append((c, l)) or {"ok": True}))
 check(ap3 == [], "lien modifie : autorisation non reprise")
 
+# Refus sans horodatage après une autorisation : il annule (jamais de retour à l'autorisation).
+ap4 = []
+f11d = S.preparer(clips(), decisions(), campagnes(), {}, {}, "2026-12-31", _iso(maintenant))["fichier"]
+S.appliquer(f11d, [cmd_hier, {"id": "v4", "action": "refuser_soumission_2424"}], campagnes(), "2026-12-31",
+            _iso(maintenant), soumettre_un=lambda c, l: (ap4.append((c, l)) or {"ok": True}))
+check(ap4 == [], "refus sans date : autorisation annulée")
+
 print(f"\n{ok} verifications OK (dont fenetre 48 h)")
