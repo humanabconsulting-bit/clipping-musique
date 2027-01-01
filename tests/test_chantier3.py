@@ -637,12 +637,13 @@ class Conserver(unittest.TestCase):
         self.assertEqual((f["master"], f["lien_tiktok"], f["plans"]), ("supprimé", self.LIEN, [1]))
 
     def test_ressources_de_campagne(self):
+        # règle unique (bibliotheque.py) : éphémère, dernière campagne officiellement finie depuis 5 jours, fichier prouvé
         x = self.monde()
-        x["ou"]["r.mov"] = [{"tag": "entrees", "nom": "r.mov", "taille": 9}]
-        x["ou"]["l.mov"] = [{"tag": "banque-generale", "nom": "l.mov", "taille": 9}]
-        x["ou"]["p.mov"] = [{"tag": "entrees", "nom": "p.mov", "taille": 9}]
-        m = {"medias": {n: {"campagnes": c, "emplacements": [f"release:t/{n}"]} for n, c in
-                        (("r.mov", ["z"]), ("l.mov", ["z"]), ("p.mov", ["z", "y"]))}}
+        lot = (("r.mov", ["z"], "entrees", "rushs"), ("l.mov", ["z"], "banque-generale", "lifestyle"), ("p.mov", ["z", "y"], "entrees", "rushs"))
+        for n, _, tag, _ in lot:
+            x["ou"][n] = [{"tag": tag, "nom": n, "taille": 9, "digest": "sha256:" + n}]
+        m = {"medias": {n: {"id": n, "type": t, "sha256": n, "nom_fichier": n, "campagnes": c, "emplacements": [f"release:{tag}/{n}"]}
+                        for n, c, tag, t in lot}}
         self.assertEqual([r["nom"] for r in conservation.ressources_finies(m, x["campagnes"], x)], ["r.mov"])
 
     def test_aucun_code_de_suppression(self):

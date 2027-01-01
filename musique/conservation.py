@@ -16,7 +16,9 @@ from datetime import datetime, timedelta, timezone
 from .commun import DATA, ecrire, lire, reglages
 from .stockage import doublons_candidats, taille_lisible
 
-JOURS_PUBLIEE, JOURS_REFUSEE, JOURS_CAMPAGNE, JOURS_STATS = 14, 7, 30, 3
+# Ressources de campagne : la règle (fin CONFIRMÉE de la dernière campagne + 5 jours, préavis 24 h) est dans
+# bibliotheque.py et nulle part ailleurs ; l'ancien délai de 30 jours a disparu (tests/test_fiabilite_stockage.py).
+JOURS_PUBLIEE, JOURS_REFUSEE, JOURS_STATS = 14, 7, 3
 SEUIL_VUES = 50_000
 SOUMIS = {"SOUMISE", "DEJA_SOUMISE"}
 SEUILS = ((95, "critique", "Suspendre les productions secondaires"), (85, "nettoyage", "Nettoyage recommandé"),
@@ -51,6 +53,21 @@ def vues_connues(d: dict, stats: dict) -> tuple[int | None, str | None]:
     if not r:
         return None, None
     return int(max(x["vues"] for x in r)), max(str(x.get("le") or "") for x in r)
+
+
+def publication_effective(d: dict) -> str | None:
+    """Début des 14 jours de conservation du master. `publie_le` est posé dès l'ENVOI à Buffer (heure du créneau) : il
+    ne prouve pas la mise en ligne. On compte donc depuis la dernière preuve : le plus tardif entre ce créneau, la
+    première vérification du lien TikTok et chaque publication supplémentaire (autre compte). Sans lien vérifié : None
+    (rien ne commence à courir ; la vidéo est de toute façon gardée « publication pas confirmée »)."""
+    if not d.get("lien_tiktok") or not d.get("lien_verifie_le"):
+        return None
+    dates = [_d(d.get("publie_le")), _d(d.get("lien_verifie_le"))]
+    for p in (d.get("publications") or {}).values():
+        if isinstance(p, dict):
+            dates += [_d(p.get("publie_le")), _d(p.get("verifie_le"))]
+    dates = [t for t in dates if t]
+    return max(dates).isoformat() if _d(d.get("publie_le")) and dates else None
 
 
 def references(clips, decisions, cfg) -> set[str]:
@@ -92,7 +109,7 @@ def juger(c: dict, d: dict, *, now, etat: dict, campagnes: dict, pubs: dict, sta
         lien = d.get("lien_tiktok")
         if not lien or not (d.get("lien_verifie_le") or d.get("lien_controle_le")):
             garde.append("publication pas confirmée par un lien TikTok")
-        if (_jours(d.get("publie_le"), now) or 0) < JOURS_PUBLIEE:
+        if (_jours(publication_effective(d), now) or 0) < JOURS_PUBLIEE:
             garde.append(f"publiée depuis moins de {JOURS_PUBLIEE} jours")
         ctrl = _jours(d.get("lien_controle_le") or d.get("lien_verifie_le"), now)
         if ctrl is None or ctrl > JOURS_STATS or d.get("lien_absent"):
@@ -122,11 +139,13 @@ def juger(c: dict, d: dict, *, now, etat: dict, campagnes: dict, pubs: dict, sta
     return cat, garde
 
 
-def contexte(now, clips, decisions, campagnes, pubs, stats, etat, cfg, assets) -> dict:
+def contexte(now, clips, decisions, campagnes, pubs, stats, etat, cfg, assets, choix=None, en_cours=None) -> dict:
+    """`choix` = data/bibliotheque.json (permanents, protégés, prolongations), `en_cours` = montages lancés."""
     ou = {}
     for a in assets:
         ou.setdefault(a["nom"], []).append(a)
     return {"now": now, "etat": etat or {}, "campagnes": campagnes, "pubs": pubs, "stats": stats, "ou": ou,
+            "cfg": cfg or {}, "choix": choix or {}, "en_cours": en_cours or {},
             "refs": references(clips, decisions, cfg), "clips": {c["code"]: c for c in clips if c.get("code")}, "decisions": decisions,
             "utilisees": {c["code"] for c in clips if c.get("code") and any(
                 (t := _d(i.get("prevu"))) and t > now for i in ((decisions.get(c.get("id")) or {}).get("buffer") or {}).values()
@@ -146,20 +165,25 @@ def juger_code(code: str, x: dict) -> tuple[str | None, list[str], list[dict]]:
     return cat, garde, [{**a, "derniere_copie": copies == 1} for a in f]
 
 
-def ressources_finies(medias: dict, campagnes: dict, x: dict) -> list[dict]:
-    """Ressources EXCLUSIVES d'une campagne close depuis 30 jours. Banques, musiques et fichiers partagés : jamais."""
-    par, out = {}, []
+def ressources_finies(medias: dict, campagnes: dict, x: dict, etats=("supprimable",)) -> list[dict]:
+    """Ressources ÉPHÉMÈRES proposables : dernière campagne OFFICIELLEMENT terminée depuis 5 jours, plus rien n'en dépend,
+    fichier présent et empreinte prouvée. Une seule règle, celle de bibliotheque.py (classe, fin de campagne, protections,
+    prolongations) : une campagne en cours, suspendue, inaccessible ou inconnue n'est jamais « terminée ».
+    Jamais proposés : une ressource permanente, protégée, à vérifier, ou un fichier seulement RATTACHÉ (référence vers le
+    fichier d'une autre fiche ou d'une banque). `etats=("a_venir",)` donne la liste du préavis."""
+    from . import bibliotheque as b                       # import tardif : bibliotheque importe ce module
+    bx = b.contexte(x["now"], medias, list(x["clips"].values()), x["decisions"], campagnes, x.get("cfg") or {},
+                    [a for lot in x["ou"].values() for a in lot], x.get("choix") or {}, x.get("en_cours") or {})
+    out = []
     for m in (medias.get("medias") or {}).values():
-        for e in (m.get("emplacements") or []) if isinstance(m, dict) else []:
-            par.setdefault(str(e).split("/", 1)[-1], set()).update(m.get("campagnes") or ["?"])
-    servis = {str(c.get("source") or "").split("/")[-1] for c in x["clips"].values()}
-    for nom, camps in par.items():
-        a = next((y for y in x["ou"].get(nom, []) if not y["tag"].startswith(PERMANENTS)), None)
-        cid = next(iter(camps)) if len(camps) == 1 else None
-        c = campagnes.get(cid or "") or {}
-        j = _jours(c.get("date_fin"), x["now"])
-        if a and c.get("statut") == "TERMINEE" and j is not None and j >= JOURS_CAMPAGNE and nom not in servis:
-            out.append({"nom": nom, "tag": a["tag"], "octets": a["taille"], "campagne": cid})
+        f = b.fiche(m, bx) if isinstance(m, dict) else None
+        if not f or f["etat"] not in etats:
+            continue
+        for l in f["emplacements"]:
+            tag, nom = b._fichier(l["lieu"])
+            if not l["reference"] and not b.protege_nom(nom, bx["choix"]):
+                out.append({"id": f["id"], "nom": nom, "tag": tag, "octets": l["octets"] or 0, "campagne": (f["campagnes"] or [None])[-1],
+                            "expire_le": f["expire_le"], "prevenir_le": f["prevenir_le"]})
     return out
 
 
@@ -192,6 +216,7 @@ def proposer(x: dict, assets: list[dict], medias: dict) -> dict:
             for g in garde:
                 proteges[g if not g.endswith(" vues") else "vues au-dessus du seuil"] = proteges.get(g if not g.endswith(" vues") else "vues au-dessus du seuil", 0) + 1
     cats["ressource_campagne"] = [{**r, "code": None, "derniere_copie": True} for r in ressources_finies(medias, x["campagnes"], x)]
+    a_venir = ressources_finies(medias, x["campagnes"], x, etats=("a_venir",))       # préavis : jamais dans la liste à valider
     par_jour = croissance(assets, x["now"])
     total, cap = sum(a["taille"] for a in assets), {**CAPACITES, **(x["etat"].get("capacites") or {})}
     drive = x["etat"].get("drive_octets")                 # quota du compte personnel : illisible par le robot Google
@@ -199,6 +224,7 @@ def proposer(x: dict, assets: list[dict], medias: dict) -> dict:
             "seuil_vues": int(x["etat"].get("seuil_vues") or SEUIL_VUES),
             "categories": {k: {"n": len(v), "octets": sum(a["octets"] for a in v), "fichiers": v[:300]} for k, v in cats.items()},
             "gardees_parce_que": dict(sorted(proteges.items(), key=lambda y: -y[1])),
+            "ressources_a_venir": {"n": len(a_venir), "octets": sum(r["octets"] for r in a_venir), "fichiers": a_venir[:300]},
             "github": {**occupation(total, cap.get("github")), "fichiers": len(assets), "par_jour": round(par_jour),
                        "par_tag": {t: {"n": sum(1 for a in assets if a["tag"] == t), "octets": sum(a["taille"] for a in assets if a["tag"] == t)}
                                    for t in sorted({a["tag"] for a in assets})}},
@@ -259,7 +285,8 @@ def main(argv=None) -> int:
     f = lambda n, v: lire(DATA / f"{n}.json", v) or v                               # noqa: E731
     camp, medias = f("campagnes", {}).get("campagnes") or {}, f("medias", {})
     x = contexte(now, f("clips", []), f("decisions", {}), camp, f("publications_2424", {}).get("publications") or {},
-                 f("stats_2424", {}), f("conservation", {}), reglages(), assets)
+                 f("stats_2424", {}), f("conservation", {}), reglages(), assets, f("bibliotheque", {}),
+                 f("agence", {}).get("en_cours"))
     r = proposer(x, assets, medias)
     if a.sauver == "releves":
         from . import releves

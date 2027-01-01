@@ -14,7 +14,7 @@ import argparse
 import json
 from datetime import datetime, timedelta, timezone
 
-from .commun import DATA, lire, reglages
+from .commun import DATA, lire, reglages, simplifier
 from .conservation import PERMANENTS, _d, references
 
 JOURS_EPHEMERE, PREAVIS_H, QUOTA = 5, 24, (3, 5)
@@ -32,7 +32,31 @@ def _fichier(emplacement: str) -> tuple[str, str]:
 
 def _simple(nom) -> str:
     """« Nom-X », « nom-x » et « nomx » désignent le même artiste : une seule clé (celle des réglages)."""
-    return "".join(ch for ch in str(nom or "").casefold() if ch.isalnum())
+    return simplifier(nom)
+
+
+def protege(m: dict, choix: dict) -> bool:
+    """Protection posée par le propriétaire, par IDENTIFIANT (« MD00030 », « banque-x/x.mov ») ou par NOM de fichier
+    (avec ou sans extension, sans tenir compte des majuscules) ; une entrée peut aussi porter {"nom": …}.
+    Vaut pour toute ressource, même ABSENTE de nos Releases (fiche du registre sans fichier, copie restée sur Drive)."""
+    lot = (choix or {}).get("proteges") or {}
+    if m.get("id") in lot:
+        return True
+    return any(protege_nom(n, choix) for n in (m.get("nom_fichier"), *(_fichier(e)[1] for e in m.get("emplacements") or [])) if n)
+
+
+def protege_nom(nom: str, choix: dict) -> bool:
+    """Un fichier (Release, Drive, Mac) porte-t-il un nom protégé ? À appeler avant TOUTE liste de nettoyage."""
+    lot = (choix or {}).get("proteges") or {}
+    sans = lambda t: str(t or "").casefold().rsplit("/", 1)[-1]                       # noqa: E731
+    tige = lambda t: sans(t).rsplit(".", 1)[0] if "." in sans(t) else sans(t)          # noqa: E731
+    voulus = {tige(k) for k in lot} | {tige(v.get("nom")) for v in lot.values() if isinstance(v, dict) and v.get("nom")}
+    return bool(nom) and tige(nom) in voulus - {""}
+
+
+def _tige(nom) -> str:
+    n = str(nom or "").casefold().rsplit("/", 1)[-1]
+    return n.rsplit(".", 1)[0] if "." in n else n
 
 
 def fin_campagne(c: dict):
@@ -80,7 +104,7 @@ def utilisation(m: dict, clips: list[dict]) -> dict:
 def dependances(m: dict, usage: dict, x: dict) -> list[str]:
     """Tout ce qui interdit de toucher au fichier. Liste vide = plus rien n'en dépend."""
     out, choix = [], x["choix"]
-    if m.get("id") in (choix.get("proteges") or {}):
+    if protege(m, choix):
         out.append("protégée à la main")
     for cid in m.get("campagnes") or []:
         c = x["campagnes"].get(cid)
@@ -98,6 +122,9 @@ def dependances(m: dict, usage: dict, x: dict) -> list[str]:
             out.append(f"{code} : validée, pas encore publiée")
         elif d.get("lien_tiktok") and not d.get("soumise_le") and d.get("soumission_2424") not in ("SOUMISE", "DEJA_SOUMISE"):
             out.append(f"{code} : publiée, soumission pas encore confirmée")
+        elif (d.get("statut") == "publie" or d.get("buffer") or d.get("publie_le")) and not d.get("lien_tiktok"):
+            # « publie » est posé dès l'ENVOI à Buffer : sans lien TikTok, la publication n'est pas prouvée
+            out.append(f"{code} : envoyée à Buffer, publication pas encore confirmée sur TikTok")
     if any(v.get("campagne") in (m.get("campagnes") or []) for v in (x.get("en_cours") or {}).values() if isinstance(v, dict)):
         out.append("montage en cours pour cette campagne")
     return out
@@ -113,7 +140,7 @@ def fiche(m: dict, x: dict) -> dict:
     for e in m.get("emplacements") or []:
         tag, nom = _fichier(e)
         a = next((y for y in x["ou"].get(nom, []) if y["tag"] == tag), None)
-        lieux.append({"lieu": e, "present": bool(a), "octets": (a or {}).get("taille"),
+        lieux.append({"lieu": e, "present": bool(a), "octets": (a or {}).get("taille"), "reference": e in (m.get("references") or []),
                       "empreinte_ok": bool(a) and str(a.get("digest") or "").removeprefix("sha256:") == m.get("sha256") if a and a.get("digest") else None})
     fins = [fin_campagne(x["campagnes"].get(c)) for c in m.get("campagnes") or []]
     expire = None
@@ -121,14 +148,14 @@ def fiche(m: dict, x: dict) -> dict:
         expire = max(fins) + timedelta(days=JOURS_EPHEMERE)
         plus = _d((choix.get("prolongations") or {}).get(m.get("id")))
         expire = max(expire, plus) if plus else expire
-    bloque = dependances(m, usage, x) if sorte == "ephemere" else []
+    bloque = dependances(m, usage, x) if sorte == "ephemere" else (["protégée à la main"] if protege(m, choix) else [])
     gardes = (choix.get("passages") or {}).get(m.get("id")) or []
     if gardes and not all(p.get("fichier") for p in gardes):
         bloque.append("passages à conserver pas encore extraits")
     if sorte == "ephemere" and (not lieux or not all(l["present"] and l["empreinte_ok"] for l in lieux)):
         etat = "a_verifier"                      # fichier absent ou empreinte non prouvée : on ne propose rien
-    elif sorte != "ephemere":
-        etat = "gardee"
+    elif sorte != "ephemere" or all(l["reference"] for l in lieux):
+        etat = "gardee"                          # permanente, ou sans copie propre (rattachée à un fichier conservé ailleurs)
     elif bloque or expire is None:
         etat = "retenue"
     else:
@@ -142,7 +169,7 @@ def fiche(m: dict, x: dict) -> dict:
             "passages_utilises": usage["passages"], "derniere_utilisation": usage["derniere"], "passages_gardes": gardes,
             "classe": sorte, "pourquoi": pourquoi, "expire_le": expire.isoformat() if expire else None,
             "prevenir_le": (expire - timedelta(hours=PREAVIS_H)).isoformat() if expire else None,
-            "protection_manuelle": m.get("id") in (choix.get("proteges") or {}), "retenue_par": bloque, "etat": etat}
+            "protection_manuelle": protege(m, choix), "retenue_par": bloque, "etat": etat}
 
 
 def contexte(now, medias, clips, decisions, campagnes, cfg, assets, choix=None, en_cours=None) -> dict:
@@ -192,7 +219,10 @@ def inventaire(medias: dict, x: dict, banque: dict | None = None) -> dict:
             if a.get("digest"):
                 vus.setdefault(a["digest"], []).append(a)
     doubles = [{"fichiers": [f"{a['tag']}/{a['nom']}" for a in v], "octets": v[0]["taille"] * (len(v) - 1)} for v in vus.values() if len(v) > 1]
+    connus = {str(f["id"]).casefold() for f in fiches} | {n for f in fiches for n in (_tige(f["nom"]), *(_tige(_fichier(l["lieu"])[1]) for l in f["emplacements"]))}
+    orphelines = sorted(k for k in (x["choix"].get("proteges") or {}) if str(k).casefold() not in connus and _tige(k) not in connus)
     return {"maj": x["now"].isoformat(), "simulation": True, "ressources": fiches, "artistes": par, "doublons": doubles,
+            "protections_sans_fichier": orphelines,      # nom protégé introuvable dans le registre et les Releases : à vérifier
             "octets": {"supprimable": t("supprimable"), "a_venir": t("a_venir"), "retenue": t("retenue"), "gardee": t("gardee"),
                        "a_verifier": t("a_verifier"), "doublons": sum(d["octets"] for d in doubles)},
             "prochaines": sorted(({"id": f["id"], "nom": f["nom"], "expire_le": f["expire_le"], "prevenir_le": f["prevenir_le"],
