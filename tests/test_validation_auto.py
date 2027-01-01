@@ -1,0 +1,135 @@
+"""Validation automatique (01/01/2027) : niveaux vert / orange / rouge, interrupteurs, priorité des décisions manuelles."""
+import copy
+from datetime import datetime, timezone
+
+from musique import exploitation, validation
+
+NOW = datetime(2027, 1, 2, 9, 0, tzinfo=timezone.utc)
+CAMP = {"k1": {"statut_site": "en_cours", "statut": "REJOINTE", "date_fin": "2027-01-20", "budget_restant": 300.0}}
+CFG = {"artistes": [{"cle": "art", "nom": "Art", "accord": True}], "agence": {"chef_v2": True},
+       "chaines": [{"nom": "@a", "actif": True, "par_jour": 3, "heures": ["15:30", "18:30", "21:00"]}]}
+ON = {**CFG, "validation_auto": {"actif": True}}
+
+
+def clip(code="M0900", **plus):
+    c = {"id": code, "code": code, "artiste": "art", "titre_son": "T", "duree": 32.0, "format": "1080x1920", "debut": 10.0, "fin": 42.0,
+         "compte_cible": "@a", "texte": "tout", "controle_qualite": {"ok": True, "motifs": []}, "paroles_source": "paroles_verifiees",
+         "paroles_a_verifier": False, "paroles_niveaux": {"elevee": 80, "moyenne": 0, "faible": 0, "incomprehensible": 0},
+         "controle_paroles": {"etat": "ok", "anomalies": [], "mesures": {"accord": None}},
+         "controle_export": {"ok": True, "motifs": [], "avertissements": [], "ecart_son": 0.0,
+                             "paroles": {"regardes": 12, "visibles": 12, "premier_visible": True}},
+         "video": {"type": "release", "tag": "clips", "nom": code + ".mp4"}}
+    c.update(plus)
+    return c
+
+
+def orange(code="M0901", accord=0.78, **plus):
+    return clip(code, **{"paroles_source": "bibliotheque", "paroles_a_verifier": True,
+                         "paroles_niveaux": {"elevee": 80, "moyenne": 30, "faible": 0, "incomprehensible": 0},
+                         "controle_paroles": {"etat": "ok", "anomalies": [], "mesures": {"accord": accord}}, **plus})
+
+
+def niv(c, d=None, cfg=ON):
+    return validation.niveau(c, d or {}, cfg, CAMP["k1"], "@a", jour="2027-01-02")
+
+
+def tableau(cfg, clips, decisions):
+    assets = {"clips": [c["video"]["nom"] for c in clips]}
+    conn = {"@a": {"ok": True, "etat": "ok", "le": NOW.isoformat()}}
+    return exploitation.tableau(cfg, clips, decisions, CAMP, {}, assets, conn, NOW)
+
+
+def test_niveaux():
+    assert niv(clip())["niveau"] == "vert"
+    o = niv(orange())
+    assert o["niveau"] == "orange" and "confiance moyenne" in o["avertissements"][0]
+    assert niv(orange(accord=0.55))["niveau"] == "rouge"                      # synchronisation incertaine
+    assert niv(orange(paroles_niveaux={"elevee": 80, "moyenne": 5, "faible": 2, "incomprehensible": 0}))["niveau"] == "rouge"
+    assert niv(orange(paroles_source="whisper+voix_separee"))["niveau"] == "rouge"   # pas de texte de référence
+
+
+def test_preuves_obligatoires():
+    sans = clip()
+    del sans["controle_export"]
+    assert "contrôle du fichier exporté indisponible" in niv(sans)["motifs"]
+    assert niv(clip(controle_qualite={}))["niveau"] == "rouge"
+    peu = clip(controle_export={"ok": True, "paroles": {"regardes": 12, "visibles": 6, "premier_visible": True}})
+    assert niv(peu)["niveau"] == "rouge"
+    assert niv(clip(duree=52.0))["niveau"] == "rouge"
+    assert niv(clip(ouverture={"exigee": True, "a_verifier": True, "motif": "artiste non confirmé"}))["niveau"] == "rouge"
+    assert niv(clip(), cfg={**ON, "artistes": [{"cle": "art", "nom": "Art", "accord": False}]})["niveau"] == "rouge"
+    assert validation.niveau(clip(), {}, ON, {**CAMP["k1"], "budget_restant": 0}, "@a", jour="2027-01-02")["niveau"] == "rouge"
+
+
+def test_decision_manuelle_prioritaire():
+    for d in ({"opposition": True}, {"statut": "rejete"}, {"statut": "bloque", "motif_blocage": "Gims visible"},
+              {"verification_requise": "x"}, {"a_refaire": {"consignes": "x"}}, {"validation_personnelle": True}):
+        assert niv(clip(), d)["niveau"] == "rouge", d
+    clips, dec = [clip("M0900"), clip("M0902")], {"M0900": {"campagne": "k1", "statut": "rejete"},
+                                                   "M0902": {"campagne": "k1", "statut": "approuve", "approuve_par": "proprietaire"}}
+    avant = copy.deepcopy(dec)
+    validation.passer(ON, clips, dec, CAMP, tableau(ON, clips, dec), "2027-01-02T09:00:00+00:00", {}, "2027-01-02")
+    assert dec["M0900"]["statut"] == "rejete" and dec["M0902"] == avant["M0902"]       # ni réactivée, ni réécrite
+
+
+def test_eteinte_rien_ne_change():
+    clips, dec = [clip(), orange()], {"M0900": {"campagne": "k1"}, "M0901": {"campagne": "k1"}}
+    t = tableau(CFG, clips, dec)
+    assert t["videos"]["M0900"]["etat"] == "examiner" and t["videos"]["M0901"]["etat"] == "paroles"
+    r = validation.passer(CFG, clips, dec, CAMP, t, "x", {}, "2027-01-02")
+    assert not r["validees"] and all(d.get("statut") is None for d in dec.values())
+    assert dec["M0900"]["controle_auto"]["niveau"] == "vert"                          # le niveau est noté, rien n'est validé
+
+
+def test_allumee_puis_coupee():
+    clips, dec = [clip(), orange(), orange("M0903", accord=0.5)], {k: {"campagne": "k1"} for k in ("M0900", "M0901", "M0903")}
+    r = validation.passer(ON, clips, dec, CAMP, tableau(ON, clips, dec), "2027-01-02T09:00:00+00:00", {}, "2027-01-02")
+    assert sorted(r["validees"]) == ["M0900", "M0901"] and r["interventions"][0]["code"] == "M0903"
+    assert dec["M0901"]["approuve_par"] == "auto" and dec["M0901"]["paroles_ok_auto"] and dec["M0901"]["validation_auto"]["niveau"] == "orange"
+    t = tableau(ON, clips, dec)
+    assert {k: t["videos"][k]["etat"] for k in dec} == {"M0900": "pret", "M0901": "pret", "M0903": "paroles"}
+    assert t["videos"]["M0900"]["validation"] == "auto"
+    t = tableau(CFG, clips, dec)                                                      # interrupteur coupé : retour arrière immédiat
+    assert {k: t["videos"][k]["etat"] for k in dec} == {"M0900": "examiner", "M0901": "paroles", "M0903": "paroles"}
+    seul_vert = {**ON, "validation_auto": {"actif": True, "niveaux_publiables": ["vert"]}}
+    t = tableau(seul_vert, clips, dec)
+    assert t["videos"]["M0900"]["etat"] == "pret" and t["videos"]["M0901"]["etat"] == "paroles"
+
+
+def test_reglages_par_compte_et_studio():
+    cfg = {**CFG, "validation_auto": {"actif": True, "comptes": {"@a": {"humaine_obligatoire": True}}}}
+    assert not validation.autorise(cfg, "@a", "validation", {}) and validation.autorise(cfg, "@b", "validation", {})
+    assert not validation.autorise(ON, "@a", "validation", {"arret": True})
+    assert not validation.autorise(ON, "@a", "publication", {"comptes": {"@a": {"publication": False}}})
+    assert validation.autorise(ON, "@a", "validation", {"comptes": {"@a": {"publication": False}}})
+    assert not validation.autorise(CFG, "@a", "validation", {"actif": True})          # Studio n'allume jamais à la place des réglages
+    assert not validation.autorise(ON, "@a", "validation", {"actif": "oui", "validation": False})
+    assert not validation.autorise(ON, "@a", "correction", {})                        # correction : coupée par défaut
+
+
+def test_correction_limitee():
+    cfg = {**CFG, "validation_auto": {"actif": True, "correction": True}}
+    c1 = clip("M0910")
+    t = {"videos": {"M0910": {"etat": "examiner", "compte": "@a", "double": True, "conflit_extraits": {"avec": "M0905", "plans": [1, 3]}}}}
+    dec = {"M0910": {"campagne": "k1"}}
+    r = validation.passer(cfg, [c1], dec, CAMP, t, "t1", {}, "2027-01-02")
+    assert r["corrections"] == ["M0910"] and dec["M0910"]["a_refaire"]["consignes"] == "Remplacer les extraits 1, 3"
+    assert dec["M0910"].get("statut") is None
+    c3 = clip("M0912", corrige_de="M0911")
+    lignee = [clip("M0909"), clip("M0911", corrige_de="M0909"), c3]
+    assert validation.tentatives(c3, lignee) == 2
+    t = {"videos": {"M0912": {"etat": "examiner", "compte": "@a", "double": True, "conflit_extraits": {"avec": "M0905", "plans": [2]}}}}
+    dec = {"M0912": {"campagne": "k1"}}
+    r = validation.passer(cfg, lignee, dec, CAMP, t, "t1", {}, "2027-01-02")
+    assert not r["corrections"] and r["interventions"][0]["code"] == "M0912" and "a_refaire" not in dec["M0912"]
+
+
+def test_une_intervention_par_passage():
+    clips = [orange("M0920", accord=0.4), orange("M0921", accord=0.45), clip("M0922", duree=60.0)]
+    for c in clips[:2]:
+        c["paroles_cle"] = "art|t|son.mp3"
+    dec = {c["id"]: {"campagne": "k1"} for c in clips}
+    t = {"videos": {c["code"]: {"etat": "paroles" if c["code"] != "M0922" else "examiner", "compte": "@a"} for c in clips}}
+    validation.passer(ON, clips, dec, CAMP, t, "t1", {}, "2027-01-02")
+    g = validation.interventions(clips, dec)
+    assert g[0]["codes"] == ["M0920", "M0921"] and g[0]["type"] == "paroles" and len(g) == 2

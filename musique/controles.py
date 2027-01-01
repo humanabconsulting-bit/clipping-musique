@@ -91,10 +91,12 @@ def publiable(c: dict, fiche: dict, decision: dict, typo_diag: str | None = None
         pb.append(f"écriture du compte @{style}, prévue sur @{prevu}")
     # 31/12 (chantier 4) : ouverture incertaine → il faut l'accord du propriétaire, jamais une validation automatique.
     if (c.get("ouverture") or {}).get("a_verifier") and not decision.get("ouverture_ok") and (
-            decision.get("statut") != "approuve" or decision.get("approuve_par") == "exception"):
+            decision.get("statut") != "approuve" or decision.get("approuve_par") in ("exception", "auto")):
         pb.append("ouverture à vérifier : " + (c["ouverture"].get("motif") or "artiste non confirmé"))
     # 31/12 : paroles incertaines → jamais publiées sans la case « paroles relues » cochée par le propriétaire.
-    if c.get("paroles_a_verifier") and not decision.get("paroles_ok"):
+    # 01/01 : ou jugées assez fiables par la validation automatique (niveau orange), tant qu'elle est allumée.
+    if c.get("paroles_a_verifier") and not decision.get("paroles_ok") and not (
+            decision.get("paroles_ok_auto") and decision.get("approuve_par") == "auto"):
         pb.append("paroles incertaines : à relire avant publication")
     # 31/12 (V4, réglage agence.controle_paroles_v4, éteint par défaut) : texte gravé ≠ paroles corrigées depuis.
     elif c.get("controle_paroles_v4") and not decision.get("paroles_ok"):

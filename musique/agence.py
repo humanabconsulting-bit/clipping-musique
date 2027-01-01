@@ -1650,6 +1650,15 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
     if actif:
         etat["demandes_en_attente"] = res["demandes"]
         res["approuvees"] = approuver_par_exception(clips, decisions, cfg, maintenant_utc, commandes)
+        try:      # 01/01 : validation automatique des vidéos conformes (coupée par défaut : `validation_auto.actif`)
+            from . import validation
+            if validation.observe(cfg) and not vrai(a.get("pause")):
+                va = validation.passer(cfg, clips, decisions, campagnes, exploitation.tableau(*contexte_stock),
+                                       maintenant_utc.isoformat(timespec="seconds"))
+                res["validation_auto"] = {k: (len(v) if k != "interventions" else v[:20]) for k, v in va.items()}
+                etat["interventions"] = validation.interventions(clips, decisions)
+        except Exception as e:  # noqa: BLE001 — jamais un blocage pour le reste du passage
+            print("validation automatique non faite :", type(e).__name__)
         etat.update(en_cours=en_cours, evaluations=evals, maj=maintenant_utc.isoformat(timespec="seconds"))
         etat.setdefault("journal", []).append({"le": maintenant_utc.isoformat(timespec="seconds"),
                                                **{k: (len(v) if isinstance(v, list) else v) for k, v in res.items()

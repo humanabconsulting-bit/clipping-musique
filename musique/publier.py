@@ -24,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import agence, buffer, chef, cloud, comptes, controles, envois, exploitation, registre, releves, suivi, suspensions
+from . import agence, buffer, chef, cloud, comptes, controles, envois, exploitation, registre, releves, suivi, suspensions, validation
 from .commun import CLIPS, DATA, DECISIONS, artiste, ecrire, lire, maintenant, reglages
 
 ALERTE_MARQUE = ("⚠ {code} : {artiste} est en « contenu de marque » : l'API Buffer ne permet pas (à notre "
@@ -163,6 +163,8 @@ def planifier_besoins(cfg: dict, clips: list[dict], decisions: dict, maintenant_
             continue
         c = par_code[x["code"]]
         d = decisions.setdefault(c["id"], {})
+        if validation.automatique(d) and not validation.autorise(cfg, x["compte"], "programmation"):
+            continue                          # programmation automatique coupée pour ce compte : elle attend
         pb = controles.publiable(c, artiste(cfg, c["artiste"]), dict(d, chaine=x["compte"]))
         if pb:
             d["bloque"] = pb
@@ -207,6 +209,8 @@ def programmer(cfg: dict, clips: dict, decisions: dict, maintenant_utc: datetime
         if contexte_stock is not None and (d.get("statut") != "approuve" or
                 not exploitation.garde(cfg, c, d, ch["nom"], maintenant_utc, contexte_stock)):
             continue
+        if validation.automatique(d) and not validation.autorise(cfg, ch["nom"], "publication"):
+            continue                          # publication automatique coupée pour ce compte : rien n'est envoyé
         quand = datetime.fromisoformat(d["prevu_le"])
         if quand < maintenant_utc + timedelta(minutes=10) or quand > maintenant_utc + timedelta(hours=cfg.get("fenetre_heures", 6)):
             continue
@@ -560,6 +564,14 @@ def main(planning_seul: bool = False) -> None:
                                      lectures=etat.get("lectures_budget"))
     except Exception as e:  # noqa: BLE001
         print(f"annulation des campagnes terminées impossible : {type(e).__name__}")
+    try:      # 01/01 : validation automatique des vidéos conformes (coupée par défaut), avant le planning
+        if validation.observe(cfg) and "programmation" not in suspensions.charger(DATA):
+            v = exploitation.vue(cfg, clips_l, decisions, maintenant_utc)
+            r = validation.passer(cfg, clips_l, decisions, v["camps"], v["tableau"], maintenant())
+            print(f"Validation automatique : {len(r['validees'])} validée(s), {len(r['interventions'])} à voir, "
+                  f"{len(r['corrections'])} correction(s) demandée(s)")
+    except Exception as e:  # noqa: BLE001 — jamais un blocage : sans validation, les vidéos attendent simplement
+        print(f"validation automatique non faite : {type(e).__name__}")
     n = planifier(cfg, clips_l, decisions, maintenant_utc)
     print(f"Planning : {n} nouvelle(s) vidéo(s) planifiée(s)")
     if not planning_seul:

@@ -12,11 +12,13 @@ import math
 from collections import Counter
 from datetime import datetime, timedelta
 
-from . import albums, exploitation, registre, strategie
+from . import albums, exploitation, registre, strategie, validation
 
 PARIS = exploitation.PARIS
 DEFAUT = {
-    "objectifs": {"reserve_heures": 48, "couverture_heures": 72},     # 3/jour → 6 validées + 3 à examiner = 9 par compte
+    # 3/jour → 6 validées + 3 à examiner = 9 par compte. 01/01 (réserve de 7 jours) : couverture_heures 168, puis
+    # `disponibles` (validées en plus des créneaux) et `preparation` (en production ou à examiner) ; absents = ancien calcul.
+    "objectifs": {"reserve_heures": 48, "couverture_heures": 72, "disponibles": None, "preparation": None},
     "poids": {"potentiel": 25, "remuneration": 20, "urgence": 20, "ressources": 15, "historique": 10, "budget": 10},
     "variantes_max_par_morceau": 6,        # par passage du chef d'agence, tous comptes confondus
     "videos_max_par_cycle": 12, "montages_max_par_cycle": 4, "videos_max_par_montage": 4,
@@ -122,16 +124,23 @@ def besoins_comptes(cfg: dict, tableau: dict, plan: dict, en_production: dict, n
         prod = en_production.get(nom, 0)
         # 31/12 : déjà montées, en attente de la relecture des paroles par le propriétaire. Elles ne sont PAS utilisables
         # (ni planning, ni réserve), mais en refaire d'autres ne servirait à rien : elles réduisent le besoin de production.
+        # 01/01 : avec la validation automatique, une vidéo « rouge » (intervention nécessaire) ne couvre plus aucun besoin.
+        auto = validation.autorise(cfg, nom, "validation")
         relire = sum(1 for v in tableau["videos"].values() if (v["etat"] == "paroles" and not v.get("double") or v.get("correction_prevue")
                                                                   or v.get("conflit_extraits"))
-                     and v["compte"] == nom)
-        couvert = validees + n["examiner"] + prod + relire
+                     and v["compte"] == nom and not (auto and v.get("niveau") == "rouge" and not v.get("correction_prevue")))
+        rouges = sum(1 for x in lignes if x["etat"] == "examiner" and auto
+                     and (tableau["videos"].get(x["code"]) or {}).get("niveau") == "rouge")
+        couvert = validees + n["examiner"] - rouges + prod + relire
+        plus = [r.get(k) for k in ("disponibles", "preparation")]
+        total = obj72 + sum(int(x) for x in plus) if all(isinstance(x, int) and x >= 0 for x in plus) else obj72
         out[nom] = {"operationnel": ouvert, "connexion": k.get("connexion"), "objectif_48h": obj48, "objectif_72h": obj72,
                     "programmees": n["buffer"], "confirmees": k.get("confirmees", 0), "validees": n["planifie"] + n["pret"],
                     "a_examiner": n["examiner"], "en_production": prod, "a_relire": relire,
                     "couvert_48h": sum(1 for x in lignes if x["etat"] != "examiner" and x["quand"] < now + timedelta(hours=48)),
                     "a_valider": max(0, obj48 - validees) if ouvert else 0,
-                    "a_produire": max(0, obj72 - couvert) if ouvert else 0}
+                    "objectif": total, "horizon_h": r["couverture_heures"], "bloquees": rouges,
+                    "a_produire": max(0, total - couvert) if ouvert else 0}
     return out
 
 
