@@ -133,3 +133,14 @@ def test_une_intervention_par_passage():
     validation.passer(ON, clips, dec, CAMP, t, "t1", {}, "2027-01-02")
     g = validation.interventions(clips, dec)
     assert g[0]["codes"] == ["M0920", "M0921"] and g[0]["type"] == "paroles" and len(g) == 2
+
+
+def test_correction_premiere_image():
+    cfg = {**CFG, "validation_auto": {"actif": True, "correction": True}}
+    c = clip("M0930", ouverture={"exigee": True, "a_verifier": True, "motif": "artiste non confirmé"})
+    dec = {"M0930": {"campagne": "k1"}}
+    r = validation.passer(cfg, [c], dec, CAMP, {"videos": {"M0930": {"etat": "examiner", "compte": "@a"}}}, "t1", {}, "2027-01-02")
+    assert r["corrections"] == ["M0930"] and dec["M0930"]["a_refaire"]["consignes"] == "Changer la première image"
+    dec = {"M0930": {"campagne": "k1"}}
+    r = validation.passer(ON, [c], dec, CAMP, {"videos": {"M0930": {"etat": "examiner", "compte": "@a"}}}, "t1", {}, "2027-01-02")
+    assert not r["corrections"] and "a_refaire" not in dec["M0930"]              # correction coupée : simple intervention

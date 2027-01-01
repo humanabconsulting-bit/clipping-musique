@@ -224,8 +224,13 @@ def services(cfg: dict, d: dict, now: datetime) -> dict:
                               "" if ok or not p[0] else "dernier montage sans vidéo", fraicheur_h=None)
     par = d.get("paroles")
     if isinstance(par, dict):
-        relire = sum(1 for c in clips if c.get("paroles_a_verifier") and not (decisions.get(c.get("id")) or {}).get("paroles_ok")
-                     and (decisions.get(c.get("id")) or {}).get("statut") in (None, "en_attente") and not c.get("ecartee"))
+        # 01/01 : seules comptent les vidéos réellement bloquées par leurs paroles (état exclusif du stock), pas les
+        # essais, écartées, défectueuses ou campagnes terminées qui portent encore la marque « à vérifier » (47 au lieu de 11).
+        etats = (ex.get("videos") or {})
+        relire = sum(1 for c in clips if (etats.get(c.get("code")) or {}).get("etat") == "paroles"
+                     and (decisions.get(c.get("id")) or {}).get("statut") in (None, "attente", "en_attente")) if etats else \
+            sum(1 for c in clips if c.get("paroles_a_verifier") and not (decisions.get(c.get("id")) or {}).get("paroles_ok")
+                and (decisions.get(c.get("id")) or {}).get("statut") in (None, "en_attente") and not c.get("ecartee"))
         valides = sum(1 for e in par.values() if isinstance(e, dict) and e.get("zones_valides"))
         out["paroles"] = _service("ok", now.isoformat(timespec="seconds"),
                                   f"{len(par)} morceau(x), {valides} avec passage validé, {relire} vidéo(s) à relire")

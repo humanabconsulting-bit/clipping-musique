@@ -242,6 +242,12 @@ def passer(cfg: dict, clips: list[dict], decisions: dict, camps: dict, tableau: 
                                       "par": "auto", "tentative": tentatives(c, clips) + 1}
                     res["corrections"].append(c["code"])
                     continue
+            if (all(m.startswith("ouverture") or "premières images" in m for m in n["motifs"]) and not d.get("a_refaire")
+                    and autorise(cfg, compte, "correction", choix) and tentatives(c, clips) < int(r["tentatives_correction"])):
+                d["a_refaire"] = {"consignes": "Changer la première image", "demande_le": maintenant, "par": "auto",
+                                  "tentative": tentatives(c, clips) + 1}     # première image sans l'artiste : nouvelle ouverture
+                res["corrections"].append(c["code"])
+                continue
             res["interventions"].append({"code": c["code"], "motifs": n["motifs"]})
             continue
         if d.get("statut") not in ATTENTE or not autorise(cfg, compte, "validation", choix) or n["niveau"] not in r["niveaux_publiables"]:
