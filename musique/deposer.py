@@ -287,6 +287,10 @@ def main() -> int:
     p.add_argument("--artiste", default="")
     p.add_argument("--lien", default="")
     a = p.parse_args()
+    from . import suspensions
+    if "ressources" in suspensions.charger(DONNEES / "data"):
+        print("Récupération des ressources suspendue dans Clipping Studio : rien n'est déposé")
+        return 1
     dossier = a.dossier.strip().lower()
     travail = TRAVAIL / "depot"
     if travail.exists():
