@@ -347,12 +347,8 @@ def preparer(api: Drive, racine: str, campagnes: dict, evals: dict, etat: dict,
 def cle_artiste(nom: str, artistes: list[dict]) -> str:
     """Nom du dossier Drive → clé de l'artiste (« Mous-K » → mousk) ; un artiste inconnu (un invité comme Niaks)
     garde son nom simplifié (« niaks »)."""
-    slug = _slug   # 28/12 : pas d'import de visuels (numpy n'est pas installé dans le workflow Drive)
-    s = slug(nom)
-    for a in artistes:
-        if s in (slug(a.get("cle", "")), slug(a.get("nom", ""))):
-            return a["cle"]
-    return s
+    from .commun import cle_artiste as commune          # une seule règle pour tout le programme
+    return commune(nom, {"artistes": artistes})
 
 
 def preparer_artistes(api: Drive, parent: str, etat: dict, artistes: list[dict] | None = None) -> None:
@@ -570,6 +566,10 @@ def _vers_banque(api, f, tag, cle, ranger, deja, sonder) -> tuple[str, dict]:
                 lieu = ranger(dest, tag, cle)
             except Exception as e:  # noqa: BLE001
                 raise ErreurImport("ENVOI_REFUSE", str(e)) from None
+            if str(lieu).removeprefix("release:").split("/", 1)[0] not in (tag, "entrees"):
+                # même contenu déjà rangé dans une AUTRE Release : rattaché à ce fichier, rien n'a été envoyé
+                return "DOUBLON", {"sha256": sha, "copie_de": str(lieu).removeprefix("release:"), "emplacement": lieu,
+                                   "reference": True, "nom_copie": dest.name}
             connus[sha] = str(lieu).rsplit("/", 1)[-1]      # vu par les fichiers suivants du même passage
             return "", {"sha256": sha, "emplacement": lieu, "nom_copie": dest.name}
         return "", {"nom_copie": dest.name}
@@ -606,7 +606,7 @@ def _importer(api, f, campagnes, etat, reg, ranger, apres, maintenant, deja, son
         if ranger and f["sous"] != "Lifestyle":
             creer_banque(tag)
         statut, plus = _vers_banque(api, f, tag, cle or "lifestyle", ranger, deja, sonder)
-        if f["sous"] != "Lifestyle" and statut != "DOUBLON":
+        if f["sous"] != "Lifestyle" and (statut != "DOUBLON" or plus.get("reference")):
             etat.setdefault("banques_a_indexer", [])
             if tag not in etat["banques_a_indexer"]:
                 etat["banques_a_indexer"].append(tag)
@@ -795,6 +795,8 @@ def main(argv=None) -> int:
     appliquer_actions(etat, lire(ACTIONS, {}), maintenant)
     reg = medias.charger()
     ranger = ressources.ranger_release if a.ranger else None
+    if a.ranger and (cfg.get("stockage") or {}).get("references_entre_releases") is True:
+        ressources.activer_references(ressources.inventaire_releases())      # doublons entre TOUTES les Releases
     cache = {}
 
     def deja(tag):

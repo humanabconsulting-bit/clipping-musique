@@ -160,6 +160,10 @@ def plans_banque(cle_artiste: str, sources: list[str], tags: list[str] | None = 
                 continue
             if f.get("doublon_de"):
                 continue
+            orig = str(f.get("reference") or "").removeprefix("release:").split("/")[0]
+            if orig and orig != banque and orig in index and (
+                    ("artiste" in sources and orig in autorisees) or ("generale" in sources and bq.type_banque(orig) == "generale")):
+                continue        # entrée rattachée à un fichier d'une banque DÉJÀ lue pour ce montage : pas deux fois le même
             if f.get("a_valider_droits") and not f.get("droits_valides"):
                 continue        # 28/12 : extrait de série (Snowfall, MobLand…) jamais choisi seul avant validation
             if t == "reacts" and f.get("artiste") != cle:  # jamais le react d'un autre artiste

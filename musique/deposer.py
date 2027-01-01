@@ -288,6 +288,40 @@ def deposer(fichiers: list[Path], release: str, artiste: str) -> list[str]:
     return deposes
 
 
+def deja_ranges(fichiers: list[Path], release: str, artiste: str, existants: dict | None) -> tuple[list[Path], dict]:
+    """Sépare les fichiers à envoyer de ceux dont le contenu existe DÉJÀ dans une de nos Releases (même SHA-256) :
+    (à envoyer, {nom prévu: "release:TAG/NOM" existant}). Rien n'est envoyé ni supprimé ici."""
+    from . import medias, ressources
+    a_envoyer, refs = [], {}
+    for f in fichiers:
+        lieu = ressources.copie_existante(medias.empreinte(f), release, existants) if existants and f.suffix.lower() in EXTENSIONS else None
+        if lieu:
+            refs[nom_propre(f.name, artiste, release)] = lieu
+        else:
+            a_envoyer.append(f)
+    return a_envoyer, refs
+
+
+def noter_references(refs: dict, release: str, artiste: str = "") -> int:
+    """Fichiers non envoyés parce qu'ils existent déjà : la fiche du registre qui les attendait est rattachée au fichier
+    existant, et une banque reçoit une entrée d'index qui pointe dessus (voir ressources.noter_reference)."""
+    from . import medias, ressources
+    chemin = DONNEES / "data" / "medias.json"
+    reg = medias.charger(chemin) if chemin.exists() else {"medias": {}}
+    n = 0
+    for nom, lieu in refs.items():
+        if release.startswith("banque-") and lieu.removeprefix("release:").split("/", 1)[0] != release:
+            ressources.noter_reference(release, nom, lieu)
+        for m in reg["medias"].values():
+            if (m.get("a_deposer") or {}).get("nom") == nom:
+                medias.rattacher(m, lieu, artiste)
+                m.pop("a_deposer")
+                n += 1
+    if n:
+        medias.sauver(reg, chemin)
+    return n
+
+
 def noter_emplacements(deposes: list, dossier: str) -> int:
     """Fiches du registre des médias qui attendaient ces fichiers (`a_deposer`) : emplacement noté."""
     from . import medias
@@ -343,13 +377,21 @@ def main() -> int:
                 shutil.copy2(f, travail / f.name)
                 fichiers.append(travail / f.name)
     print(f"{len(fichiers)} fichier(s) récupéré(s)")
+    refs = {}
+    from .commun import reglages
+    if (reglages().get("stockage") or {}).get("references_entre_releases") is True:     # éteint par défaut
+        from . import ressources
+        fichiers, refs = deja_ranges(fichiers, dossier, a.artiste.strip(), ressources.inventaire_releases())
+        if refs:
+            noter_references(refs, dossier, a.artiste.strip())
+            print(f"{len(refs)} fichier(s) déjà présent(s) dans nos dossiers (même contenu) : rattaché(s), aucune copie envoyée")
     deposes = deposer(fichiers, dossier, a.artiste.strip())
     if deposes:
         noter_emplacements(deposes, dossier)
     if git.exists() and deposes:
         shutil.rmtree(git)  # le workflow retire ensuite ces fichiers (et le lien) de Git
     print(f"Terminé : {len(deposes)} fichier(s) dans « {dossier} »")
-    return 0 if deposes else 1
+    return 0 if (deposes or refs) else 1
 
 
 if __name__ == "__main__":

@@ -39,8 +39,10 @@ jobs:
           git config user.email "clipping-musique-bot@users.noreply.github.com"
           # file réelle de Buffer (heures, états, codes) : dépôt PRIVÉ seulement, jamais dans ce journal
           git add data/comptes_buffer.json $(ls data/buffer_file.json 2>/dev/null)
-          git diff --cached --quiet || { git commit -q -m "Comptes Buffer : contrôle de connexion"
-            for i in 1 2 3 4; do git pull -q --rebase && git push -q && break; sleep $((i * 5)); done; }
+          git diff --cached --quiet && exit 0
+          git commit -q -m "Comptes Buffer : contrôle de connexion"
+          # « Publier », « Dépôt Drive » et « Chef d'agence » écrivent les mêmes relevés : en cas de conflit ce contrôle cède
+          bash "$GITHUB_WORKSPACE/outils/pousser_donnees.sh" --ceder
       - name: "🔴 Alerte"
         if: steps.controle.outcome == 'failure'
         run: |

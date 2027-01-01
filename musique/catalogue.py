@@ -27,6 +27,11 @@ DONNEES = Path(os.environ.get("DONNEES", "."))
 EXT_AUDIO = {".mp3", ".wav", ".m4a", ".flac", ".aac"}
 
 
+def _simple(t) -> str:
+    """Même artiste avec ou sans tiret (anciennes fiches du registre) : lettres et chiffres seulement."""
+    return "".join(ch for ch in unicodedata.normalize("NFKD", str(t or "").casefold()) if ch.isalnum())
+
+
 def norm(t: str) -> str:
     t = unicodedata.normalize("NFKD", t or "").encode("ascii", "ignore").decode().lower()
     t = re.split(r"[(\[]| feat\b| ft\b", t)[0]
@@ -70,7 +75,7 @@ def construire(cle: str, *, assets: dict[str, list[str]], banque: dict, medias: 
         else:
             cat["videos"].append({"release": "entrees", "nom": nom, "titre": k})
             titre_de(k)["videos"].append(nom)
-    fiches_medias = {Path(e).name: m for m in (medias.get("medias") or {}).values() if m.get("artiste") == cle
+    fiches_medias = {Path(e).name: m for m in (medias.get("medias") or {}).values() if _simple(m.get("artiste")) == _simple(cle)
                      for e in m.get("emplacements", [])}
     for nom, f in (banque.get(f"banque-{cle}") or {}).items():
         m = fiches_medias.get(nom, {})
