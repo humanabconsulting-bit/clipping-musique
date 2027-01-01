@@ -38,6 +38,10 @@ def main() -> None:
             print(f"• {code} déjà programmée/publiée : inchangée")
             continue
         d.update(statut="approuve" if a.action == "valider" else "rejete", maj=maintenant(), maj_page=maintenant())
+        if a.action == "valider":              # décision du propriétaire : elle remplace une validation automatique
+            d.update(approuve_par="proprietaire", approuve_le=maintenant())
+        for k in ("validation_auto", "paroles_ok_auto"):
+            d.pop(k, None)
         if a.action == "rejeter":
             d["raison_texte"] = a.raison
         print(f"✔ {code} {'validée' if a.action == 'valider' else 'rejetée'}")

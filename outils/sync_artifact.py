@@ -62,6 +62,9 @@ def rapatrier(dossier: Path) -> None:
             continue  # déjà programmée : la page ne la change plus
         actuel.update(statut={"attente": "en_attente"}.get(d.get("statut"), d.get("statut")),
                       raison_tags=d.get("raisons", []), raison_texte=d.get("commentaire", ""), maj_page=d.get("maj"))
+        if actuel.get("approuve_par") == "auto":       # décision prise dans la salle : elle remplace la validation automatique
+            actuel.pop("validation_auto", None), actuel.pop("paroles_ok_auto", None)
+            actuel["approuve_par"] = "proprietaire" if d.get("statut") == "approuve" else None
         n += 1
     ecrire(DONNEES / "data/decisions.json", decisions)
     print(f"{n} décision(s) reportée(s) vers le dépôt de données")

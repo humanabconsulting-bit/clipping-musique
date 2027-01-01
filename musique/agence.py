@@ -1658,7 +1658,7 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
                 va = validation.passer(cfg, clips, decisions, campagnes, exploitation.tableau(*contexte_stock),
                                        maintenant_utc.isoformat(timespec="seconds"))
                 res["validation_auto"] = {k: (len(v) if k != "interventions" else v[:20]) for k, v in va.items()}
-                etat["interventions"] = validation.interventions(clips, decisions)
+                etat["interventions"] = validation.interventions(clips, decisions, exploitation.tableau(*contexte_stock))
         except Exception as e:  # noqa: BLE001 — jamais un blocage pour le reste du passage
             print("validation automatique non faite :", type(e).__name__)
         etat.update(en_cours=en_cours, evaluations=evals, maj=maintenant_utc.isoformat(timespec="seconds"))

@@ -124,18 +124,23 @@ def besoins_comptes(cfg: dict, tableau: dict, plan: dict, en_production: dict, n
         prod = en_production.get(nom, 0)
         # 31/12 : déjà montées, en attente de la relecture des paroles par le propriétaire. Elles ne sont PAS utilisables
         # (ni planning, ni réserve), mais en refaire d'autres ne servirait à rien : elles réduisent le besoin de production.
-        # 01/01 : avec la validation automatique, une vidéo « rouge » (intervention nécessaire) ne couvre plus aucun besoin.
+        # 01/01 (validation automatique) : une vidéo « à examiner » classée rouge n'est pas une réserve utilisable ; on en
+        # retire au plus la part « à examiner » de l'objectif, pour ne jamais commander sans fin. Les vidéos bloquées par
+        # leurs paroles comptent comme avant (refaire le même passage redonnerait les mêmes paroles).
         auto = validation.autorise(cfg, nom, "validation")
         relire = sum(1 for v in tableau["videos"].values() if (v["etat"] == "paroles" and not v.get("double") or v.get("correction_prevue")
                                                                   or v.get("conflit_extraits"))
-                     and v["compte"] == nom and not (auto and v.get("niveau") == "rouge" and not v.get("correction_prevue")
-                                                     # extraits en conflit : couverts seulement si leur correction automatique est allumée
-                                                     and not (v.get("conflit_extraits") and validation.autorise(cfg, nom, "correction"))))
+                     and v["compte"] == nom)
         rouges = sum(1 for x in lignes if x["etat"] == "examiner" and auto
                      and (tableau["videos"].get(x["code"]) or {}).get("niveau") == "rouge")
-        couvert = validees + n["examiner"] - rouges + prod + relire
-        plus = [r.get(k) for k in ("disponibles", "preparation")]
-        total = obj72 + sum(int(x) for x in plus) if all(isinstance(x, int) and x >= 0 for x in plus) else obj72
+        couvert = validees + n["examiner"] - min(rouges, max(0, obj72 - obj48)) + prod + relire
+        plus = sum(x for x in (r.get(k) for k in ("disponibles", "preparation")) if type(x) is int and x >= 0)
+        total = obj72 + plus
+        if plus:      # réserve au-delà des créneaux : le stock validé ou à examiner qui n'a pas trouvé de créneau compte aussi
+            places = {x["code"] for x in lignes}
+            couvert += sum(1 for k, v in tableau["videos"].items() if v["compte"] == nom and v["etat"] in ("pret", "examiner")
+                           and not v.get("double") and not v.get("conflit_extraits") and k not in places
+                           and not (auto and v.get("niveau") == "rouge"))
         out[nom] = {"operationnel": ouvert, "connexion": k.get("connexion"), "objectif_48h": obj48, "objectif_72h": obj72,
                     "programmees": n["buffer"], "confirmees": k.get("confirmees", 0), "validees": n["planifie"] + n["pret"],
                     "a_examiner": n["examiner"], "en_production": prod, "a_relire": relire,

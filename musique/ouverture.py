@@ -136,7 +136,7 @@ def confirmees(clips: list[dict], decisions: dict) -> dict[str, list[tuple[float
     for c in clips:
         d = decisions.get(c.get("id")) or {}
         o = c.get("ouverture") or {}
-        if o.get("source") and (d.get("ouverture_ok") or d.get("statut") == "approuve" and d.get("approuve_par") != "exception"):
+        if o.get("source") and (d.get("ouverture_ok") or d.get("statut") == "approuve" and d.get("approuve_par") not in ("exception", "auto")):
             p = (c.get("plans") or [{}])[0]
             t = float(p.get("debut_source") if p.get("debut_source") is not None else p.get("depart") or 0)
             out.setdefault(o["source"].split("#")[0], []).append((t, t + float(p.get("duree") or 1.5)))

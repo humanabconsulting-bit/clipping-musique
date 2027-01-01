@@ -17,7 +17,8 @@ def clip(code="M0900", **plus):
          "paroles_a_verifier": False, "paroles_niveaux": {"elevee": 80, "moyenne": 0, "faible": 0, "incomprehensible": 0},
          "controle_paroles": {"etat": "ok", "anomalies": [], "mesures": {"accord": None}},
          "controle_export": {"ok": True, "motifs": [], "avertissements": [], "ecart_son": 0.0,
-                             "paroles": {"regardes": 12, "visibles": 12, "premier_visible": True}},
+                             "paroles": {"regardes": 12, "visibles": 12, "premier_visible": True},
+                             "chant": {"regardes": 14, "visibles": 14, "manquants": []}},
          "video": {"type": "release", "tag": "clips", "nom": code + ".mp4"}}
     c.update(plus)
     return c
@@ -156,3 +157,54 @@ def test_reserve_choisie_dans_studio():
     e = validation.etat(ON, "t", {"comptes": {"@a": {"publication": False}}})
     assert e["actif"] and e["comptes"]["@a"]["publication"] is False and e["general"]["publication"] is True
     assert validation.etat(CFG, "t", {})["actif"] is False
+
+
+def test_relecture_defauts_corriges():
+    # paroles transcrites à l'écoute seule : jamais vertes, même sans mot douteux
+    assert niv(clip(paroles_source="whisper+voix_separee", controle_paroles={"etat": "ok", "anomalies": [], "mesures": {"accord": 0.97}}))["niveau"] == "rouge"
+    # mesure obligatoire absente = rouge ; contrôle du chant absent = avertissement
+    sans_son = clip()
+    del sans_son["controle_export"]["ecart_son"]
+    assert niv(sans_son)["niveau"] == "rouge"
+    sans_chant = clip()
+    del sans_chant["controle_export"]["chant"]
+    assert niv(sans_chant)["niveau"] == "orange"
+    assert niv(clip(), cfg={**ON, "son_tiktok_obligatoire": True})["niveau"] == "rouge"
+    assert niv(clip(controle_paroles_v4={"x": 1}))["niveau"] == "rouge"
+    # réglage abîmé = arrêté, jamais une erreur
+    for abime in ({"comptes": ["@a"]}, {"comptes": {"@a": False}}, {"validation": "oui"}):
+        assert not validation.autorise(ON, "@a", "validation", abime), abime
+    assert validation.reglage({**CFG, "validation_auto": {"actif": True, "accord_min": 0.1}}, "@a", {})["accord_min"] == 0.5
+
+
+def test_jamais_de_correction_sur_une_decision_du_proprietaire():
+    cfg = {**CFG, "validation_auto": {"actif": True, "correction": True}}
+    c = orange("M0940", ouverture={"exigee": True, "a_verifier": True, "motif": "artiste non confirmé"})
+    dec = {"M0940": {"campagne": "k1", "statut": "approuve", "approuve_par": "proprietaire"}}
+    avant = copy.deepcopy(dec)
+    r = validation.passer(cfg, [c], dec, CAMP, {"videos": {"M0940": {"etat": "paroles", "compte": "@a"}}}, "t1", {}, "2027-01-02")
+    assert not r["corrections"] and "a_refaire" not in dec["M0940"] and dec["M0940"]["statut"] == "approuve"
+    assert {k: v for k, v in dec["M0940"].items() if k != "controle_auto"} == avant["M0940"]
+
+
+def test_validation_automatique_reevaluee_et_retiree():
+    clips, dec = [clip()], {"M0900": {"campagne": "k1"}}
+    validation.passer(ON, clips, dec, CAMP, tableau(ON, clips, dec), "t1", {}, "2027-01-02")
+    assert dec["M0900"]["approuve_par"] == "auto" and validation.refus_envoi(ON, clips[0], dec["M0900"], "@a", "publication") == []
+    dec["M0900"]["prevu_le"] = "2027-01-03T14:30:00+00:00"
+    assert validation.refus_envoi(CFG, clips[0], dec["M0900"], "@a", "publication")              # interrupteur coupé : pas d'envoi
+    marque = {**ON, "artistes": [{"cle": "art", "nom": "Art", "accord": True, "contenu_de_marque": True}]}
+    assert "retirée" in validation.refus_envoi(marque, clips[0], dec["M0900"], "@a", "publication")[0]   # fiche changée après coup
+    r = validation.passer(marque, clips, dec, CAMP, {"videos": {"M0900": {"etat": "planifie", "compte": "@a"}}}, "t2", {}, "2027-01-02")
+    assert r["retirees"] == ["M0900"] and "statut" not in dec["M0900"] and "prevu_le" not in dec["M0900"]
+    perso = {"statut": "approuve", "approuve_par": "proprietaire", "prevu_le": "x"}
+    validation.retirer(perso, ["x"], "t")
+    assert perso == {"statut": "approuve", "approuve_par": "proprietaire", "prevu_le": "x"}       # jamais une décision du propriétaire
+    assert validation.refus_envoi(CFG, clips[0], perso, "@a", "publication") == []
+
+
+def test_ouverture_auto_jamais_confirmee():
+    from musique import ouverture
+    c = clip(ouverture={"source": "clip.mp4#3"}, plans=[{"debut_source": 41.0, "duree": 1.5}])
+    assert ouverture.confirmees([c], {"M0900": {"statut": "approuve", "approuve_par": "auto"}}) == {}
+    assert ouverture.confirmees([c], {"M0900": {"statut": "approuve", "approuve_par": "proprietaire"}}) == {"clip.mp4": [(41.0, 42.5)]}

@@ -112,6 +112,8 @@ def planifier(cfg: dict, clips: list[dict], decisions: dict, maintenant_utc: dat
             cible = str(c.get("compte_cible") or controles.compte_du_style(c) or "").lower().lstrip("@")
             if not dc.get("chaine_prevue") and cible and cible != ch["nom"].lower().lstrip("@"):
                 continue                      # faite pour l'autre compte : elle attend son tour, jamais bloquée ici
+            if validation.refus_envoi(cfg, c, dc, ch["nom"], "programmation"):
+                continue                      # validation automatique coupée ou retirée : elle attend le propriétaire
             pb = controles.publiable(c, fiche, dict(dc, chaine=ch["nom"]))
             if pb:
                 decisions.setdefault(c["id"], {})["bloque"] = pb
@@ -163,8 +165,8 @@ def planifier_besoins(cfg: dict, clips: list[dict], decisions: dict, maintenant_
             continue
         c = par_code[x["code"]]
         d = decisions.setdefault(c["id"], {})
-        if validation.automatique(d) and not validation.autorise(cfg, x["compte"], "programmation"):
-            continue                          # programmation automatique coupée pour ce compte : elle attend
+        if validation.refus_envoi(cfg, c, d, x["compte"], "programmation", v["camps"].get(d.get("campagne"))):
+            continue                          # programmation automatique coupée pour ce compte, ou niveau retombé : elle attend
         pb = controles.publiable(c, artiste(cfg, c["artiste"]), dict(d, chaine=x["compte"]))
         if pb:
             d["bloque"] = pb
@@ -209,8 +211,10 @@ def programmer(cfg: dict, clips: dict, decisions: dict, maintenant_utc: datetime
         if contexte_stock is not None and (d.get("statut") != "approuve" or
                 not exploitation.garde(cfg, c, d, ch["nom"], maintenant_utc, contexte_stock)):
             continue
-        if validation.automatique(d) and not validation.autorise(cfg, ch["nom"], "publication"):
-            continue                          # publication automatique coupée pour ce compte : rien n'est envoyé
+        refus = validation.refus_envoi(cfg, c, d, ch["nom"], "publication")
+        if refus:                             # interrupteur coupé, étape coupée ou niveau retombé : rien n'est envoyé
+            print(f"• {c.get('code')} pas envoyée : {refus[0]}")
+            continue
         quand = datetime.fromisoformat(d["prevu_le"])
         if quand < maintenant_utc + timedelta(minutes=10) or quand > maintenant_utc + timedelta(hours=cfg.get("fenetre_heures", 6)):
             continue
@@ -232,7 +236,7 @@ def programmer(cfg: dict, clips: dict, decisions: dict, maintenant_utc: datetime
         # Le diagnostic est celui écrit par le moteur de rendu (`typo_diag`) ; absent = pas de blocage.
         td = d.get("typo_diag") if (cfg.get("controle_typo") or {}).get("bloquant") else None
         pb = controles.publiable(c, fiche, d, typo_diag=td)  # revérifié juste avant (accord retiré entre-temps ?)
-        if fiche.get("contenu_de_marque") and d.get("approuve_par") == "exception":
+        if fiche.get("contenu_de_marque") and d.get("approuve_par") in ("exception", "auto"):
             pb.append("contenu de marque : la mention ne peut pas être cochée automatiquement")
         if pb:
             print(f"✘ {c.get('code')} bloquée : {' ; '.join(pb)}")
@@ -389,6 +393,7 @@ def maintenant_code(code: str) -> None:
     else:
         ch = next(x for x in cfg.get("chaines", []) if x.get("actif") and x.get("buffer_id"))
     pb = controles.publiable(c, fiche, dict(d, chaine=ch["nom"]))
+    pb += validation.refus_envoi(cfg, c, d, ch["nom"], "publication")     # validation automatique coupée : jamais envoyée
     if d.get("envoi_a_verifier"):
         pb.append("envoi précédent à vérifier dans Buffer")
     if (lire(DATA / "comptes_buffer.json", {}) or {}).get(ch["nom"], {}).get("ok") is False:

@@ -38,16 +38,30 @@ def reglage(cfg: dict, compte: str | None = None, choix: dict | None = None) -> 
     `actif` exige `true` dans les réglages (décision d'activation) ; Studio peut couper, jamais allumer à sa place."""
     base = cfg.get("validation_auto") if isinstance(cfg.get("validation_auto"), dict) else {}
     choix = studio() if choix is None else choix
-    out = dict(DEFAUT)
-    for source in (base, (base.get("comptes") or {}).get(compte or "") or {}, choix, (choix.get("comptes") or {}).get(compte or "") or {}):
+    choix = choix if isinstance(choix, dict) else {}
+    out, abime = dict(DEFAUT), False
+    sources = []
+    for racine in (base, choix):                      # réglage abîmé (mauvais type) = ARRÊTÉ pour ce compte, jamais une erreur
+        comptes = racine.get("comptes")
+        du_compte = comptes.get(compte or "") if isinstance(comptes, dict) else None
+        abime = abime or comptes is not None and not isinstance(comptes, dict) or du_compte is not None and not isinstance(du_compte, dict)
+        sources += [racine, du_compte if isinstance(du_compte, dict) else {}]
+    for source in sources:
         for k, v in source.items():
-            if k in DEFAUT and type(v) is type(DEFAUT[k]):
+            if k not in DEFAUT:
+                continue
+            if type(v) is type(DEFAUT[k]) or isinstance(DEFAUT[k], float) and type(v) in (int, float):
                 out[k] = v
-    sources = (base, (base.get("comptes") or {}).get(compte or "") or {}, choix, (choix.get("comptes") or {}).get(compte or "") or {})
+            else:
+                abime = True
+    for k, bas, haut in (("accord_min", 0.5, 1.0), ("paroles_visibles_min", 0.5, 1.0), ("chant_visible_min", 0.5, 1.0)):
+        out[k] = min(haut, max(bas, float(out[k])))   # un seuil ne peut pas être abaissé sous le plancher
+    out["tentatives_correction"] = min(5, max(0, out["tentatives_correction"]))
+    out["niveaux_publiables"] = out["niveaux_publiables"] if isinstance(out["niveaux_publiables"], list) else []
     out["actif"] = base.get("actif") is True and not any(s.get("actif") is False for s in sources)
-    out["arret"] = any(s.get("arret") is True for s in sources)
+    out["arret"] = abime or any(s.get("arret") is True for s in sources)
     out["humaine_obligatoire"] = any(s.get("humaine_obligatoire") is True for s in sources)
-    out["niveaux_publiables"] = [n for n in out["niveaux_publiables"] if n in ("vert", "orange")]
+    out["niveaux_publiables"] = [n for n in out["niveaux_publiables"] if n in ("vert", "orange")] or ["vert"]
     return out
 
 
@@ -104,6 +118,32 @@ def paroles_admises(cfg: dict, d: dict, compte: str | None, choix: dict | None =
     return bool(d.get("paroles_ok")) or bool(d.get("paroles_ok_auto")) and tenue(cfg, d, compte, choix)
 
 
+def retirer(d: dict, motifs: list[str], maintenant: str) -> None:
+    """Annule une validation AUTOMATIQUE qui ne tient plus (jamais une décision du propriétaire) et libère son créneau
+    si rien n'est parti dans Buffer."""
+    if not automatique(d):
+        return
+    for k in ("statut", "approuve_par", "approuve_le", "validation_auto", "paroles_ok_auto"):
+        d.pop(k, None)
+    if not d.get("buffer") and not d.get("envoi_a_verifier"):
+        d.pop("prevu_le", None)
+        d.pop("chaine", None)
+    d["validation_retiree"] = {"le": maintenant, "motifs": motifs[:5]}
+
+
+def refus_envoi(cfg: dict, c: dict, d: dict, compte: str | None, etape: str, campagne: dict | None = None,
+                jour: str | None = None) -> list[str]:
+    """Dernier contrôle d'une validation AUTOMATIQUE avant de planifier (`programmation`) ou d'envoyer (`publication`) :
+    interrupteur, étape du compte, et niveau RECALCULÉ à l'instant. Liste vide = permis. Décision du propriétaire : []."""
+    if not automatique(d):
+        return []
+    if not (tenue(cfg, d, compte) and autorise(cfg, compte, etape)):
+        return ["validation automatique coupée pour ce compte : à valider par le propriétaire"]
+    r = reglage(cfg, compte)
+    n = niveau(c, dict(d, statut=None), cfg, campagne, compte, r, None, jour)
+    return [] if n["niveau"] in r["niveaux_publiables"] else ["validation automatique retirée : " + " ; ".join(n["motifs"][:3] or n["avertissements"][:3])]
+
+
 def _officielle(source: str) -> bool:
     return str(source or "").startswith(OFFICIELLES)
 
@@ -155,11 +195,16 @@ def niveau(c: dict, d: dict, cfg: dict, campagne: dict | None = None, compte: st
                 rouges.append(f"passage chanté sans paroles ({ch.get('visibles', 0)}/{ch['regardes']} instants)")
             elif ch.get("manquants"):
                 oranges.append(f"{len(ch['manquants'])} instant(s) chanté(s) sans mot visible")
-        if abs(float(ex.get("ecart_son") or 0)) > 0.2:
+        if ex.get("ecart_son") is None:               # mesure absente ou impossible : contrôle obligatoire indisponible
+            rouges.append("décalage entre le son et les paroles non mesuré sur le fichier")
+        elif abs(float(ex["ecart_son"])) > 0.2:
             rouges.append(f"son décalé de {ex['ecart_son']} s sur le fichier")
+        if p.get("regardes") and not ch.get("regardes"):
+            oranges.append("paroles pendant le chant non vérifiées instant par instant")
         exigee = (c.get("ouverture") or {}).get("exigee")
         for a in ex.get("avertissements") or []:
-            (rouges if exigee and "artiste" in str(a) else oranges).append(str(a)[:120])
+            if "non mesuré" not in str(a):
+                (rouges if exigee and "artiste" in str(a) else oranges).append(str(a)[:120])
     if c.get("format") != "1080x1920":
         rouges.append(f"format {c.get('format') or 'inconnu'} (1080x1920 exigé)")
     try:
@@ -168,7 +213,8 @@ def niveau(c: dict, d: dict, cfg: dict, campagne: dict | None = None, compte: st
     except (TypeError, ValueError):
         rouges.append("durée inconnue")
     ouv = c.get("ouverture") or {}
-    if ouv.get("a_verifier") and not d.get("ouverture_ok"):
+    du_proprietaire = d.get("statut") == "approuve" and d.get("approuve_par") not in ("exception", "auto")
+    if ouv.get("a_verifier") and not d.get("ouverture_ok") and not du_proprietaire:
         rouges.append("ouverture : " + str(ouv.get("motif") or "artiste non confirmé")[:100])
     # ---- règles de publication (accord de l'artiste, nudité, silence, visuels, compte et écriture)
     fiche = artiste(cfg, c.get("artiste"))
@@ -177,6 +223,10 @@ def niveau(c: dict, d: dict, cfg: dict, campagne: dict | None = None, compte: st
         rouges.append("contenu de marque : option à cocher à la main dans TikTok")
     if d.get("son_tiktok"):
         rouges.append("son TikTok imposé : publication à la main")
+    if cfg.get("son_tiktok_obligatoire") and not d.get("son_tiktok_ok"):
+        rouges.append("son TikTok à choisir dans l'appli")
+    if c.get("controle_paroles_v4") and not d.get("paroles_ok"):
+        rouges.append("paroles corrigées depuis le montage (contrôle V4) : à relire")
     if campagne is not None:
         from . import exploitation
         if not compte:
@@ -207,7 +257,7 @@ def niveau(c: dict, d: dict, cfg: dict, campagne: dict | None = None, compte: st
                 rouges.append("contrôle des paroles indisponible")
             if caches:
                 rouges.append(f"{caches} mot(s) trop incertain(s), cachés à l'écran")
-            if c.get("paroles_a_verifier") and not _officielle(c.get("paroles_source")):
+            if not _officielle(c.get("paroles_source")):    # même sans mot douteux : l'écoute seule ne prouve pas le texte
                 rouges.append("paroles transcrites à l'écoute, sans texte de référence")
             if ctl is not None and acc is None:
                 rouges.append("synchronisation des paroles non mesurée")
@@ -245,9 +295,18 @@ def passer(cfg: dict, clips: list[dict], decisions: dict, camps: dict, tableau: 
     demande le remplacement des extraits en conflit (au plus `tentatives_correction` par lignée) si `correction` est allumé.
     Ne programme et ne publie rien : le planning et l'envoi gardent tous leurs contrôles."""
     choix = studio() if choix is None else choix
-    res = {"validees": [], "oranges": [], "rouges": [], "corrections": [], "interventions": []}
+    res = {"validees": [], "oranges": [], "rouges": [], "corrections": [], "interventions": [], "retirees": []}
     for c in clips:
         v = (tableau.get("videos") or {}).get(c.get("code")) or {}
+        d0 = decisions.get(c.get("id")) or {}
+        if automatique(d0) and not d0.get("buffer") and v.get("etat") in ("pret", "planifie", "examiner", "paroles", "qualite"):
+            # déjà validée automatiquement, pas encore partie : réévaluée à chaque passage (règle, fiche ou seuil changés)
+            motifs = refus_envoi(cfg, c, d0, v.get("compte"), "validation", camps.get(d0.get("campagne")) or {}, jour) \
+                if observe(cfg) else ["validation automatique coupée"]
+            if motifs:
+                retirer(d0, motifs, maintenant)
+                res["retirees"].append(c["code"])
+            continue
         if v.get("etat") not in ("examiner", "paroles"):
             continue
         d = decisions.setdefault(c["id"], {})
@@ -260,6 +319,9 @@ def passer(cfg: dict, clips: list[dict], decisions: dict, camps: dict, tableau: 
             d["controle_auto"] = {**note, "le": maintenant, "regles": REGLES}
         res["rouges" if n["niveau"] == "rouge" else "oranges" if n["niveau"] == "orange" else "validees"].append(c["code"])
         if n["niveau"] == "rouge":
+            if d.get("statut") not in ATTENTE:          # décision déjà prise (propriétaire, exception) : jamais de correction seule
+                res["interventions"].append({"code": c["code"], "motifs": n["motifs"]})
+                continue
             if conflit and v.get("conflit_extraits") and len(n["motifs"]) == 1 and autorise(cfg, compte, "correction", choix):
                 plans = sorted({int(p) for p in (v["conflit_extraits"].get("plans") or []) if str(p).isdigit()})
                 if plans and tentatives(c, clips) < int(r["tentatives_correction"]) and not d.get("a_refaire"):
@@ -281,17 +343,19 @@ def passer(cfg: dict, clips: list[dict], decisions: dict, camps: dict, tableau: 
                  validation_auto={"niveau": n["niveau"], "avertissements": n["avertissements"], "le": maintenant, "regles": REGLES})
         if c.get("paroles_a_verifier"):
             d["paroles_ok_auto"] = True
-    res["validees"] = [k for k in res["validees"] + res["oranges"]
-                       if automatique(decisions.get(next(c["id"] for c in clips if c.get("code") == k), {}))]
+    ids = {c.get("code"): c["id"] for c in clips}
+    res["validees"] = [k for k in res["validees"] + res["oranges"] if automatique(decisions.get(ids[k]) or {})]
     return res
 
 
-def interventions(clips: list[dict], decisions: dict) -> list[dict]:
-    """Une seule intervention par morceau et passage quand plusieurs vidéos partagent le même problème de paroles."""
+def interventions(clips: list[dict], decisions: dict, tableau: dict | None = None) -> list[dict]:
+    """Une seule intervention par morceau et passage quand plusieurs vidéos partagent le même problème de paroles.
+    Seulement les vidéos encore en attente dans le stock (ni refusées, ni validées à la main, ni terminées)."""
     groupes: dict = {}
+    vivants = (tableau or {}).get("videos")
     for c in clips:
         a = (decisions.get(c["id"]) or {}).get("controle_auto") or {}
-        if a.get("niveau") != "rouge":
+        if a.get("niveau") != "rouge" or vivants is not None and (vivants.get(c.get("code")) or {}).get("etat") not in ("examiner", "paroles"):
             continue
         paroles = [m for m in a.get("motifs") or [] if "parole" in m or "synchronisation" in m or "mot(s)" in m or "passage du morceau" in m]
         cle = (c.get("paroles_cle") or f"{c.get('artiste')}|{c.get('titre_son')}", round(float(c.get("debut") or 0)), round(float(c.get("fin") or 0))) \
