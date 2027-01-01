@@ -25,7 +25,7 @@ FINIES = ("TERMINEE",)
 
 
 def _fichier(emplacement: str) -> tuple[str, str]:
-    """('banque-mousk', 'x.mov') pour 'release:banque-mousk/x.mov'."""
+    """('banque-x', 'x.mov') pour 'release:banque-x/x.mov'."""
     tag, _, nom = str(emplacement).removeprefix("release:").partition("/")
     return tag, nom
 
