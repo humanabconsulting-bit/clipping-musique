@@ -321,11 +321,16 @@ def en_production(en_cours: dict, bilan: dict) -> tuple[dict, Counter]:
     """Vidéos encore attendues des montages lancés : ({compte: n}, {(morceau, compte): n})."""
     par_compte, par_son = Counter(), Counter()
     for cid, v in (en_cours or {}).items():
-        lot = list((v.get("pistes") or {"": v}).values())
-        reste = (bilan.get(cid) or {}).get("restant", sum(int(x.get("nb") or 0) for x in lot))
-        for x in lot:
-            n = min(reste, int(x.get("nb") or 0))
-            reste -= n
+        lot = v.get("pistes") or {"": v}
+        b = bilan.get(cid) or {}
+        reste = b.get("restant", sum(int(x.get("nb") or 0) for x in lot.values()))
+        par_piste = b.get("restant_pistes") or {}
+        for cle, x in lot.items():
+            if cle in par_piste:                        # 01/01 : ce qui manque à CETTE piste, pas le restant global
+                n = min(int(par_piste[cle]), int(x.get("nb") or 0))     # distribué dans l'ordre d'insertion
+            else:
+                n = min(reste, int(x.get("nb") or 0))
+                reste -= n
             par_compte[x.get("compte") or ""] += n
             par_son[((x.get("artiste"), albums.cle_titre(x.get("titre") or "", x.get("artiste") or "")), x.get("compte") or "")] += n
     return dict(par_compte), par_son

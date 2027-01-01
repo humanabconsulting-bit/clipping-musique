@@ -53,17 +53,19 @@ jobs:
           set -o pipefail            # 01/01 : sans cela, un plantage du programme passait pour un succès (tee)
           python -m musique.drive --ranger | tee sortie.txt
           grep -q "LIFESTYLE_DEPOSE" sortie.txt && echo "lifestyle=1" >> "$GITHUB_OUTPUT" || true
+      # 01/01 : les étapes suivantes n'ont aucun rapport avec l'import ; un plantage de l'étape Drive (qui reste rouge)
+      # ne doit plus les sauter (sauvegarde, recontrôle Buffer, vidéos à refaire, indexation).
       - name: "🔌 Buffer recontrôlé si le dernier contrôle est ancien (sans Claude)"
-        if: steps.ok.outputs.go == '1'
+        if: ${{ !cancelled() && steps.ok.outputs.go == '1' }}
         env:
           BUFFER_API_KEY_MUSIQUE: ${{ secrets.BUFFER_API_KEY_MUSIQUE }}
           BUFFER_API_KEY_BON1: ${{ secrets.BUFFER_API_KEY_BON1 }}
         run: python -m musique.publier comptes --si-ancien 50 || true
       - name: "✏️ Paroles corrigées dans Clipping Studio : vidéos à refaire (mêmes images)"
-        if: steps.ok.outputs.go == '1'
+        if: ${{ !cancelled() && steps.ok.outputs.go == '1' }}
         run: python -m musique.demandes_paroles
       - name: "📊 Sauvegarde"
-        if: steps.ok.outputs.go == '1'
+        if: ${{ !cancelled() && steps.ok.outputs.go == '1' }}
         run: |
           cd donnees
           git config user.name "clipping-musique-bot"
@@ -75,7 +77,7 @@ jobs:
           for i in 1 2 3 4; do git pull -q --rebase && git push -q && exit 0; sleep $((i * 5)); done
           exit 1
       - name: "🗂️ Indexer les banques d'artistes (dossier Drive Artistes)"
-        if: steps.ok.outputs.go == '1'
+        if: ${{ !cancelled() && steps.ok.outputs.go == '1' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -84,7 +86,7 @@ jobs:
             if [ -n "$b" ]; then gh workflow run banque.yml -R "$GITHUB_REPOSITORY" -f action=indexer -f banque="$b" > /dev/null; fi
           done < banques_a_indexer.txt
       - name: "🎬 Lancer les vidéos à refaire (paroles corrigées)"
-        if: steps.ok.outputs.go == '1'
+        if: ${{ !cancelled() && steps.ok.outputs.go == '1' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

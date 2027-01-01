@@ -34,7 +34,8 @@ import requests
 
 from .commun import DONNEES, TRAVAIL
 
-EXTENSIONS = (".mp4", ".mov", ".m4v", ".webm", ".mkv", ".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg",
+EXTENSIONS = (".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg",
+              ".opus", ".aiff", ".aif",      # 01/01 : mêmes formats que medias.EXT_VIDEO / EXT_AUDIO et l'import Drive
               ".txt", ".lrc")
 NAVIGATEUR = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
                             "Chrome/124.0 Safari/537.36"}

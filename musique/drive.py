@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -54,7 +55,6 @@ MIME_EXT = {"video/mp4": ".mp4", "video/quicktime": ".mov", "video/x-m4v": ".m4v
             "audio/flac": ".flac", "audio/x-flac": ".flac", "audio/mp4": ".m4a", "audio/x-m4a": ".m4a", "audio/m4a": ".m4a",
             "audio/aac": ".aac", "audio/ogg": ".ogg", "audio/opus": ".opus", "audio/aiff": ".aiff", "audio/x-aiff": ".aiff"}
 FAMILLES = ({".mp4", ".mov", ".m4v", ".m4a"}, {".mkv", ".webm"}, {".ogg", ".opus"}, {".aiff", ".aif"})
-IMAGES = {"mjpeg", "png", "bmp", "gif", "webp", "tiff", "jpeg2000", "jpegls", "svg", "ansi", "txt"}
 TAILLE_MAX = 1_900_000_000                  # limite d'un fichier de Release GitHub
 ESSAIS_MAX = 5                              # erreur passagère : 5 essais espacés, puis attente d'une action
 PERMANENTES = {"FORMAT_NON_RECONNU": "Le contenu n'est ni une vidéo ni un son lisible",
@@ -170,6 +170,8 @@ def nom_fichier(f: dict, ext_reelle: str = "") -> str:
         base = nom[: -len(ext)] if ext else nom
     if not base.strip(" ._-"):
         base = f"depot-{f['id'][:10]}"
+    while len(base.encode()) > 200:                 # un nom de fichier ne dépasse pas 255 octets (emoji, arabe…)
+        base = base[:-1]
     return f"{base.rstrip(' .')}{ext}"
 
 
@@ -177,7 +179,8 @@ def _sonder(chemin: Path) -> dict | None:
     """Ce que ffprobe lit vraiment dans le fichier ; None = illisible. Lève OSError si ffprobe est absent."""
     import subprocess
     r = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
-                        "format=format_name,duration:format_tags=major_brand:stream=codec_type,codec_name",
+                        "format=format_name,duration:format_tags=major_brand:stream=codec_type,codec_name"
+                        ":stream_disposition=attached_pic",
                         "-of", "json", str(chemin)], capture_output=True, text=True, timeout=120)
     if r.returncode != 0:
         return None
@@ -194,7 +197,8 @@ def extension_reelle(chemin: Path, mime: str = "", sonder=None) -> str | None:
         return None
     fmt = set(str((j.get("format") or {}).get("format_name") or "").split(","))
     flux = [x for x in (j.get("streams") or []) if isinstance(x, dict)]
-    video = [x for x in flux if x.get("codec_type") == "video" and x.get("codec_name") not in IMAGES]
+    # seule une pochette intégrée (attached_pic) est écartée : une vraie vidéo MJPEG reste une vidéo
+    video = [x for x in flux if x.get("codec_type") == "video" and not (x.get("disposition") or {}).get("attached_pic")]
     audio = [x for x in flux if x.get("codec_type") == "audio"]
     if not video and not audio or fmt & {"image2", "png_pipe", "jpeg_pipe", "gif", "webp_pipe", "bmp_pipe", "tty", "lrc", "srt"}:
         return None
@@ -235,6 +239,12 @@ def copie_locale(api: "Drive", f: dict, dossier: Path, sonder=None) -> Path:
                            f"{type(e).__name__}{' ' + str(code) if code else ''}") from None
     if not brut.exists() or brut.stat().st_size == 0:
         raise ErreurImport("FICHIER_VIDE", "0 octet reçu")
+    # copie coupée en route sans exception : passager, jamais « format non reconnu » ni envoi d'un fichier incomplet
+    if taille and brut.stat().st_size != taille:
+        raise ErreurImport("TELECHARGEMENT", f"copie incomplète ({brut.stat().st_size} octets sur {taille})")
+    md5 = str(f.get("md5Checksum") or "").lower()
+    if re.fullmatch(r"[0-9a-f]{32}", md5) and _md5(brut) != md5:
+        raise ErreurImport("TELECHARGEMENT", "copie différente de l'original (md5)")
     try:
         ext = extension_reelle(brut, f.get("mimeType") or "", sonder)
     except (OSError, subprocess_erreurs()) as e:
@@ -245,6 +255,15 @@ def copie_locale(api: "Drive", f: dict, dossier: Path, sonder=None) -> Path:
     if bon != brut:
         brut.rename(bon)
     return bon
+
+
+def _md5(chemin: Path) -> str:
+    import hashlib
+    h = hashlib.md5()
+    with open(chemin, "rb") as fh:
+        for bloc in iter(lambda: fh.read(1 << 20), b""):
+            h.update(bloc)
+    return h.hexdigest()
 
 
 def subprocess_erreurs():
@@ -415,17 +434,22 @@ def a_tenter(f: dict, etat: dict, maintenant: datetime) -> str:
     """« importer », ou la raison de ne PAS y toucher à ce passage : deja | ignore | action | attente.
     Une erreur permanente n'est plus jamais retentée tant que le fichier n'a pas changé et que le propriétaire
     n'a rien demandé ; une erreur passagère est retentée avec un délai qui double, cinq fois au plus."""
-    if etat.setdefault("importes", {}).get(f["id"]) == _empreinte(f):
+    if etat.setdefault("importes", {}).get(f["id"]) == _empreinte(f) and not _deplace(f, (etat.get("fichiers") or {}).get(f["id"])):
         return "deja"
     e = (etat.get("erreurs") or {}).get(f["id"])
-    if not e or e.get("empreinte") != _empreinte(f):
-        return "importer"                       # jamais vu, ou fichier remplacé dans Drive : on repart de zéro
+    if not e or e.get("empreinte") != _empreinte(f) or _deplace(f, e):
+        return "importer"                       # jamais vu, remplacé ou déplacé dans Drive : on repart de zéro
     if e.get("ignore"):
         return "ignore"
     if e.get("permanente") or int(e.get("tentatives") or 0) >= ESSAIS_MAX:
         return "action"
     t = _date(e.get("prochaine"))
     return "attente" if t and maintenant < t else "importer"
+
+
+def _deplace(f: dict, note: dict | None) -> bool:
+    """Le fichier (même identifiant) n'est plus dans le dossier où il a été noté : à traiter au nouvel endroit."""
+    return bool(note) and "dossier" in note and (note.get("dossier"), note.get("cible")) != (f.get("sous"), f.get("campagne"))
 
 
 def nouveaux(api: Drive, etat: dict, maintenant: datetime | None = None) -> list[dict]:
@@ -438,7 +462,7 @@ def noter_erreur(etat: dict, f: dict, cause: str, detail: str, maintenant: datet
     """Inscrit l'échec dans le registre PRIVÉ (data/drive.json) : fichier, cause réelle, dates, nombre d'essais."""
     erreurs = etat.setdefault("erreurs", {})
     e = erreurs.get(f["id"]) or {}
-    if e.get("empreinte") != _empreinte(f):
+    if e.get("empreinte") != _empreinte(f) or _deplace(f, e):
         e = {"premiere": _iso(maintenant), "tentatives": 0}
     n = int(e.get("tentatives") or 0) + 1
     permanente = cause in PERMANENTES
@@ -471,9 +495,10 @@ def appliquer_actions(etat: dict, actions: dict | None, maintenant: datetime) ->
     appliquée qu'une fois : « reessayer » remet le compteur à zéro, « ignorer » sort le fichier des erreurs."""
     n = 0
     faites = etat.setdefault("actions_faites", {})
-    for fid, a in ((actions or {}).get("actions") or {}).items():
-        if not isinstance(a, dict) or faites.get(fid) == a.get("le"):
-            continue
+    actions = actions.get("actions") if isinstance(actions, dict) else None     # fichier abîmé : ignoré, sans plantage
+    for fid, a in (actions if isinstance(actions, dict) else {}).items():
+        if not isinstance(a, dict) or (fid in faites and faites[fid] == a.get("le")):
+            continue                                # déjà appliquée (une action sans date « le » l'est une seule fois)
         e = (etat.get("erreurs") or {}).get(fid)
         if not e:
             faites[fid] = a.get("le")
@@ -516,6 +541,19 @@ def doublon_drive(f: dict, etat: dict) -> str | None:
     return None
 
 
+def _sans_collision(dest: Path, cle: str, tag: str, sha: str, connus: dict) -> Path:
+    """L'envoi remplace un fichier du même nom : si ce nom est déjà pris par un AUTRE contenu (ou si le nettoyage
+    du nom n'en laisse presque rien : arabe, emoji), la copie reçoit un suffixe tiré de son empreinte."""
+    from .deposer import nom_propre
+    nom = nom_propre(dest.name, cle, tag)
+    reste = Path(nom).stem
+    if cle and reste.startswith(cle.lower() + "_"):
+        reste = reste[len(cle) + 1:]
+    if nom in connus.values() or not reste.strip("-_") or reste == "fichier":
+        dest = dest.rename(dest.with_name(f"{dest.stem}-{sha[:8]}{dest.suffix}"))
+    return dest
+
+
 def _vers_banque(api, f, tag, cle, ranger, deja, sonder) -> tuple[str, dict]:
     """Copie locale au bon format → contrôle des doublons (empreinte) → envoi dans la banque."""
     import tempfile
@@ -527,10 +565,12 @@ def _vers_banque(api, f, tag, cle, ranger, deja, sonder) -> tuple[str, dict]:
             connus = deja(tag) if deja else {}
             if sha in connus:
                 return "DOUBLON", {"sha256": sha, "copie_de": connus[sha]}
+            dest = _sans_collision(dest, cle, tag, sha, connus)
             try:
                 lieu = ranger(dest, tag, cle)
             except Exception as e:  # noqa: BLE001
                 raise ErreurImport("ENVOI_REFUSE", str(e)) from None
+            connus[sha] = str(lieu).rsplit("/", 1)[-1]      # vu par les fichiers suivants du même passage
             return "", {"sha256": sha, "emplacement": lieu, "nom_copie": dest.name}
         return "", {"nom_copie": dest.name}
 
@@ -574,33 +614,48 @@ def _importer(api, f, campagnes, etat, reg, ranger, apres, maintenant, deja, son
         noter_import(etat, f, statut, maintenant, **plus)
         return statut
     c = campagnes.get(f["campagne"]) or {}
-    from .ressources import artiste_cle
     url = f"https://drive.google.com/file/d/{f['id']}"
     trk = ((lire(DATA / "agence.json", {}) or {}).get("tracklists") or {}).get(f["campagne"], {}).get("titres") or []
     titre = titre_depot(f["name"], c, trk) if f["sous"] == "Audio" else (
         strategie.titre_campagne(c)[1] or c.get("titre") or "")
     echec = {}
+    import tempfile
+    from . import medias
+    with tempfile.TemporaryDirectory(dir=os.environ.get("RUNNER_TEMP") or None, prefix="drive-") as tmp:
+        connue = medias.deja_la(reg, url=url)
+        pret = []
+        if connue and not _complete(connue, f, etat):
+            # fiche déjà au registre par son adresse, mais envoi raté, contrôle refusé ou fichier remplacé dans
+            # Drive : ce n'est PAS un doublon, on retélécharge et on reprend vraiment
+            copie = copie_locale(api, f, Path(tmp), sonder)
+            if medias.empreinte(copie) == connue.get("sha256"):
+                return _reprendre(f, connue, copie, etat, ranger, maintenant)
+            adresse = medias.normaliser_url(url)
+            connue["urls"] = [u for u in (connue.get("urls") or []) if u != adresse]    # autre contenu : nouvelle fiche
+            pret.append(copie)
 
-    def telecharger(_source, dossier):
-        try:
-            return [copie_locale(api, f, Path(dossier), sonder)]
-        except ErreurImport as e:
-            echec["e"] = e
-            raise
+        def telecharger(_source, dossier):
+            if pret:                                # déjà téléchargé ci-dessus : pas de second téléchargement
+                return [Path(shutil.move(str(pret.pop()), str(dossier)))]
+            try:
+                return [copie_locale(api, f, Path(dossier), sonder)]
+            except ErreurImport as e:
+                echec["e"] = e
+                raise
 
-    res = acquisition.acquerir(url, artiste=artiste_cle(c), titre=titre, type_media=SOUS[f["sous"]],
-                               campagne=f["campagne"], origine="drive-proprietaire",
-                               autorisation="déposé par le propriétaire dans son Google Drive", reg=reg,
-                               telecharger=telecharger, ranger=ranger, apres=apres)
+        res = _acquerir(acquisition, url, c, titre, f, reg, telecharger, ranger, apres)
     if echec:
         raise echec["e"]
     r0 = res[0] if res else {}
     statut = r0.get("statut") or "VIDE"
+    fiche = r0.get("fiche") or {}
     if statut == "DEJA_LA" or (statut == "QUALITE_VERIFIEE" and r0.get("nouveau") is False):
-        noter_import(etat, f, "DOUBLON", maintenant, media=(r0.get("fiche") or {}).get("id"))
+        if ranger and statut != "DEJA_LA" and not fiche.get("emplacements"):
+            # même contenu déjà au registre, mais jamais rangé : repris au prochain essai, pas « doublon »
+            raise ErreurImport("ENVOI_REFUSE", "fichier contrôlé mais pas encore rangé dans le stockage du programme")
+        noter_import(etat, f, "DOUBLON", maintenant, media=fiche.get("id"))
         return "DOUBLON"
     if statut == "QUALITE_VERIFIEE":
-        fiche = r0.get("fiche") or {}
         if ranger and fiche.get("a_deposer"):
             raise ErreurImport("ENVOI_REFUSE", "fichier contrôlé mais pas encore rangé dans le stockage du programme")
         noter_import(etat, f, statut, maintenant, media=fiche.get("id"))
@@ -612,21 +667,61 @@ def _importer(api, f, campagnes, etat, reg, ranger, apres, maintenant, deja, son
     raise ErreurImport("ERREUR_INTERNE", f"statut inattendu {statut} : " + acquisition.raison_sure(str(r0.get("message") or "")))
 
 
+def _complete(fiche: dict, f: dict, etat: dict) -> bool:
+    """La fiche trouvée par l'adresse Drive du fichier est-elle un import TERMINÉ du même contenu ?"""
+    e = (etat.get("erreurs") or {}).get(f["id"]) or {}
+    notee = e.get("empreinte") or (etat.get("importes") or {}).get(f["id"])
+    return bool(fiche.get("emplacements")) and fiche.get("statut") == "QUALITE_VERIFIEE" \
+        and (notee is None or notee == _empreinte(f))
+
+
+def _reprendre(f: dict, fiche: dict, copie: Path, etat: dict, ranger, maintenant: datetime) -> str:
+    """Même contenu qu'au passage précédent : on termine ce qui manquait (l'envoi), sans rien inscrire en double."""
+    from . import acquisition, medias
+    if fiche.get("statut") != "QUALITE_VERIFIEE":       # « réessayer » sur le même fichier : toujours refusé
+        raise ErreurImport("QUALITE_REFUSEE", f"même fichier, toujours {fiche.get('statut')}")
+    if ranger and not fiche.get("emplacements"):
+        tag = (fiche.get("a_deposer") or {}).get("release") or acquisition.release_cible(fiche.get("type"), fiche.get("artiste"))
+        try:
+            lieu = ranger(copie, tag, fiche.get("artiste"))
+            if not lieu:
+                raise ValueError("dépôt non confirmé")
+        except Exception as e:  # noqa: BLE001
+            raise ErreurImport("ENVOI_REFUSE", str(e)) from None
+        medias._ajouter_unique(fiche.setdefault("emplacements", []), lieu)
+        fiche.pop("a_deposer", None)
+    medias._ajouter_unique(fiche.setdefault("campagnes", []), f.get("campagne"))
+    noter_import(etat, f, "QUALITE_VERIFIEE", maintenant, media=fiche.get("id"))
+    return "QUALITE_VERIFIEE"
+
+
+def _acquerir(acquisition, url, c, titre, f, reg, telecharger, ranger, apres) -> list[dict]:
+    from .ressources import artiste_cle
+    return acquisition.acquerir(url, artiste=artiste_cle(c), titre=titre, type_media=SOUS[f["sous"]],
+                               campagne=f["campagne"], origine="drive-proprietaire",
+                               autorisation="déposé par le propriétaire dans son Google Drive", reg=reg,
+                               telecharger=telecharger, ranger=ranger, apres=apres)
+
+
 def bilan(etat: dict, fichiers: list[dict], stats: dict, maintenant: datetime, lecture_ok: bool = True,
           cause: str = "") -> dict:
     """État de la synchronisation : reussie | partielle | echouee (jamais « tout va bien » avec des imports en erreur)."""
     presents = {f["id"] for f in fichiers}
     if lecture_ok:                                  # un fichier retiré du Drive n'est plus une erreur à traiter
         for fid in [k for k in (etat.get("erreurs") or {}) if k not in presents]:
-            etat.setdefault("erreurs_closes", {})[fid] = {**etat["erreurs"].pop(fid), "retire_le": _iso(maintenant)}
+            e = etat["erreurs"].pop(fid)
+            if ((etat.get("campagnes") or {}).get(e.get("cible")) or {}).get("archive"):
+                motif = {"clos": "campagne archivée", "clos_le": _iso(maintenant)}   # le fichier est toujours dans Drive
+            else:
+                motif = {"clos": "fichier retiré du Drive", "clos_le": _iso(maintenant), "retire_le": _iso(maintenant)}
+            etat.setdefault("erreurs_closes", {})[fid] = {**e, **motif}
         clos = etat.get("erreurs_closes") or {}
-        for fid in sorted(clos, key=lambda k: clos[k].get("retire_le") or "")[:-50]:
+        for fid in sorted(clos, key=lambda k: clos[k].get("clos_le") or clos[k].get("retire_le") or "")[:-50]:
             clos.pop(fid)
     actives = [e for e in (etat.get("erreurs") or {}).values() if not e.get("ignore")]
     action = sum(1 for e in actives if e.get("permanente") or int(e.get("tentatives") or 0) >= ESSAIS_MAX)
     tentes = sum(stats.values())
-    rates = sum(v for k, v in stats.items() if k.startswith("ERREUR:"))
-    if not lecture_ok or (tentes and rates == tentes and not any(not k.startswith("ERREUR:") for k in stats)):
+    if not lecture_ok:                              # « échouée » = dossier illisible ; un fichier en échec = « partielle »
         niveau = "echouee"
     elif actives:
         niveau = "partielle"
@@ -697,7 +792,7 @@ def main(argv=None) -> int:
         marque.write_text("echouee\n")
         print("SYNCHRO_DRIVE echouee")
         return 0                                    # l'état est sauvegardé, puis la dernière étape fait échouer le passage
-    appliquer_actions(etat, lire(ACTIONS, {}) or {}, maintenant)
+    appliquer_actions(etat, lire(ACTIONS, {}), maintenant)
     reg = medias.charger()
     ranger = ressources.ranger_release if a.ranger else None
     cache = {}

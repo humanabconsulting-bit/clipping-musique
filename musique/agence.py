@@ -578,12 +578,13 @@ def interrompus(actifs: dict, statut_run, clips: list[dict] | None = None, echec
             rid = x.get("run_id")
             if not rid:
                 continue
-            try:
-                status, conclusion = statut_run(rid)
+            try:                                        # piste relancée : tous ses passages doivent être terminés
+                etats = [statut_run(r) for r in (x.get("run_ids") or [rid])]
             except Exception:  # noqa: BLE001 — GitHub injoignable : on garde l'ancien délai (3 h)
                 continue
-            if status != "completed":
+            if any(status != "completed" for status, _ in etats):
                 continue
+            conclusion = next((c for _, c in etats if c in FINS_RATEES), etats[-1][1])
             seul = {cid: {**v, "pistes": {piste: x}} if pistes else v}
             court = conclusion == "success" and production.bilan_lancements(seul, clips or []).get(cid, {}).get("restant", 0) > 0
             if conclusion in FINS_RATEES or court:
@@ -612,14 +613,26 @@ def noter_lancement(actifs, job, instant, run_id=None):
         entree["run_id"] = run_id
     if job.get("projet"):
         pistes = actifs.get(cid, {}).get("pistes", {}).copy()
-        pistes[strategie.norm(job["titre"]) + (f" {job['compte']}" if job.get("par_compte") else "")] = entree.copy()
+        cle = strategie.norm(job["titre"]) + (f" {job['compte']}" if job.get("par_compte") else "")
+        piste, ancien = entree.copy(), pistes.get(cle)
+        if ancien:
+            # 01/01 : même morceau relancé sur le même compte → on ADDITIONNE. Remplacer l'entrée faisait disparaître du
+            # calcul les vidéos encore en fabrication, qui étaient alors commandées une seconde fois.
+            piste = {**ancien, **entree, "nb": int(ancien.get("nb") or 0) + int(job["nb"]),
+                     "lance_le": min(ancien.get("lance_le") or entree["lance_le"], entree["lance_le"]),   # compte depuis le 1er lancement
+                     "relance_le": entree["lance_le"]}
+            for k, liste in (("run_id", "run_ids"), ("demande", "demandes")):
+                vus = list(ancien.get(liste) or ([ancien[k]] if ancien.get(k) else [])) + ([entree[k]] if entree.get(k) else [])
+                if vus:
+                    piste[liste] = list(dict.fromkeys(vus))
+        pistes[cle] = piste
         entree.update(pistes=pistes, nb=sum(x["nb"] for x in pistes.values()))
     actifs[cid] = entree
 
 
 def montages_actifs(etat, instant):
     def recent(x):
-        return instant - datetime.fromisoformat(x["lance_le"]) < timedelta(hours=3)
+        return instant - datetime.fromisoformat(x.get("relance_le") or x["lance_le"]) < timedelta(hours=3)   # dernier lancement
     actifs = {}
     for cid, v in etat.items():
         if not v.get("pistes"):

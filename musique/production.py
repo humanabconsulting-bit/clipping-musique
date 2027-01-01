@@ -370,4 +370,6 @@ def bilan_lancements(en_cours: dict, clips: list[dict]) -> dict:
             b["produit"] += len(faits)
             b["codes"] += faits
             b["restant"] = max(b["demande"] - b["produit"], 0)
+            if v.get("pistes"):                         # restant PAR PISTE (donc par compte) : lu par chef.en_production
+                b.setdefault("restant_pistes", {})[piste] = max(int(x.get("nb") or 0) - len(faits), 0)
     return out

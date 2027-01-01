@@ -174,8 +174,20 @@ def _service(etat, le=None, info="", erreur="", consequence="", fraicheur_h=6, *
     return {"etat": etat, "le": le, "info": info, "erreur": erreur, "consequence": consequence, "fraicheur_h": fraicheur_h, **plus}
 
 
+ILLISIBLE = "bilan Drive illisible"
+
+
 def synchro_drive(dr: dict) -> tuple[str, str]:
-    """(reussie | partielle | echouee | inconnue, phrase courte) d'après le bilan écrit par le passage Drive."""
+    """(reussie | partielle | echouee | inconnue, phrase courte) d'après le bilan écrit par le passage Drive.
+    Un bilan abîmé (bloc qui n'est pas un objet, nombre écrit en lettres) donne « inconnue », jamais une exception :
+    sinon plus AUCUN relevé n'était écrit, pour toutes les tâches."""
+    try:
+        return _synchro_drive(dr)
+    except (AttributeError, TypeError, ValueError):
+        return "inconnue", ILLISIBLE
+
+
+def _synchro_drive(dr: dict) -> tuple[str, str]:
     s = dr.get("synchro") or {}
     if not s:
         return ("reussie" if dr.get("dernier_passage") else "inconnue"), ""
@@ -190,6 +202,8 @@ def synchro_drive(dr: dict) -> tuple[str, str]:
 def service_drive(dr: dict) -> dict:
     """Drive n'est « ok » que si le dossier a été relu ET qu'aucun import ne reste en erreur (01/01)."""
     niveau, phrase = synchro_drive(dr)
+    if phrase == ILLISIBLE:
+        return _service("inconnu", None, "", phrase, fraicheur_h=6)
     total = f"{len(dr.get('importes') or {})} fichier(s) importé(s) au total"
     if niveau == "echouee":
         return _service("panne", (dr.get("synchro") or {}).get("le"), total, phrase, "Les nouveaux fichiers déposés ne sont pas importés", 6)
@@ -321,12 +335,17 @@ def effet(tache: str, cfg: dict, d: dict, now: datetime, debut: datetime) -> tup
     if tache == "drive":
         dr = d.get("drive") or {}
         niveau, phrase = synchro_drive(dr)
+        if phrase == ILLISIBLE:
+            return None, phrase
         if niveau == "echouee" and recent((dr.get("synchro") or {}).get("le")):
             return False, phrase
         if not recent(dr.get("dernier_passage")):
             return False, "dossier non relu"
-        if niveau == "partielle":                   # un « success » de GitHub avec des imports en erreur n'est pas une réussite
-            return False, "dossier relu, mais " + phrase
+        if niveau == "partielle":
+            # Le dossier A été relu : la lecture compte pour la fraîcheur (derniere_reussie). Les imports en erreur
+            # restent visibles ici et sont portés par le service drive = « attention » (service_drive), pas par un
+            # faux « passage raté » qui faisait passer Drive en « intervention » tant qu'une décision attendait.
+            return True, "dossier relu, mais " + phrase
         return True, "dossier relu"
     if tache == "chef":
         ok = recent((d.get("agence") or {}).get("maj"))
@@ -343,6 +362,9 @@ def noter(doc: dict, tache: str, *, cfg: dict, d: dict, now: datetime, debut: da
           declencheur: str) -> dict:
     """Ajoute un passage à l'état. Rejouer le même passage le remplace, il n'est jamais compté deux fois."""
     ok, texte = effet(tache, cfg, d, now, debut) if technique == "success" else (False, "")
+    if technique != "success" and tache == "drive":     # passage rouge : la cause écrite par le bilan Drive est gardée
+        vu, cause = effet(tache, cfg, d, now, debut)
+        texte = cause if vu is False else ""
     t = doc.setdefault("taches", {}).setdefault(tache, {})
     ligne = {"id": passage, "debut": debut.isoformat(timespec="seconds"), "fin": now.isoformat(timespec="seconds"),
              "duree_s": max(0, round((now - debut).total_seconds())), "technique": technique, "effet": ok,
@@ -352,6 +374,8 @@ def noter(doc: dict, tache: str, *, cfg: dict, d: dict, now: datetime, debut: da
         t["derniere_reussie"] = ligne["fin"]
     if technique != "success" or ok is False:
         t["derniere_erreur"] = {"le": ligne["fin"], "texte": texte or f"passage GitHub : {technique}"}
+    if technique != "success" and tache == "drive":     # … et l'état du service Drive (« panne ») arrive tout de suite
+        doc.setdefault("services", {})["drive"] = service_drive(d.get("drive") or {})
     if technique == "success":
         doc["services"] = services(cfg, d, now)
         doc["comptes"] = ((d.get("agence") or {}).get("exploitation") or {}).get("comptes") or {}
