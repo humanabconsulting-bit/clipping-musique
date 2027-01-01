@@ -94,3 +94,18 @@ validation ») ; ses décisions restent toujours prioritaires.
 - Réserve : `agence.chef.objectifs` (`couverture_heures` 168, `disponibles` 6, `preparation` 3) ; `fenetre_heures` 24.
 - `correction: false` : la correction automatique reste coupée (avec `agence.remontage_auto`) jusqu'à la décision du
   propriétaire après l'observation du chantier 3. Les soumissions 2424 ne sont PAS concernées (interrupteur à part).
+
+## Import Google Drive : erreurs, doublons, bilan (01/01/2027)
+- `musique/drive.py` : format réel par type Google + ffprobe ; l'extension est remise sur la COPIE temporaire (l'original Drive
+  n'est jamais modifié ni supprimé) ; doublons vérifiés avant l'envoi (md5 Drive, sha256 des Releases, registre) ; copie comparée
+  à la taille et au md5 de Drive.
+- Registre privé `data/drive.json` : `erreurs` (fichier, cause réelle, dates, tentatives, consigne), `fichiers`, `synchro`
+  (`reussie` / `partielle` / `echouee` : échouée seulement si le dossier n'a pas pu être lu), `volume` des dossiers surveillés.
+  Erreur permanente (format, taille, qualité, fichier vide) : jamais retentée seule. Erreur passagère : 5 essais espacés au plus.
+- Actions de Studio : `data/drive_actions.json` (`reessayer`, `ignorer`), appliquées une fois par demande.
+- Journaux publics : compteurs et codes de cause seulement. Un passage « vert » avec erreurs affiche un avertissement ;
+  Studio ne montre plus Google Drive « en ordre » tant qu'un import attend une décision.
+- Étapes d'une vidéo (`exploitation.etape`) : contrôle qualité, validée auto / personnellement, programmation prévue, envoyée à
+  Buffer, programmation confirmée (file Buffer relue), à confirmer sur TikTok, publication confirmée (lien TikTok), soumission
+  confirmée. Le statut « publie » des décisions est posé dès l'envoi à Buffer : il ne prouve PAS la publication.
+- GitHub ne garantit pas les horaires planifiés (constat du 01/01 : 3 à 4 passages par jour au lieu de 48 pour Drive).
