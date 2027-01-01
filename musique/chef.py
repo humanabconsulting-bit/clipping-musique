@@ -128,7 +128,9 @@ def besoins_comptes(cfg: dict, tableau: dict, plan: dict, en_production: dict, n
         auto = validation.autorise(cfg, nom, "validation")
         relire = sum(1 for v in tableau["videos"].values() if (v["etat"] == "paroles" and not v.get("double") or v.get("correction_prevue")
                                                                   or v.get("conflit_extraits"))
-                     and v["compte"] == nom and not (auto and v.get("niveau") == "rouge" and not v.get("correction_prevue")))
+                     and v["compte"] == nom and not (auto and v.get("niveau") == "rouge" and not v.get("correction_prevue")
+                                                     # extraits en conflit : couverts seulement si leur correction automatique est allumée
+                                                     and not (v.get("conflit_extraits") and validation.autorise(cfg, nom, "correction"))))
         rouges = sum(1 for x in lignes if x["etat"] == "examiner" and auto
                      and (tableau["videos"].get(x["code"]) or {}).get("niveau") == "rouge")
         couvert = validees + n["examiner"] - rouges + prod + relire
