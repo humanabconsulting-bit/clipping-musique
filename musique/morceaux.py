@@ -143,9 +143,11 @@ def noter_passage(f: dict, version: str, debut: float, fin: float, code: str, ra
     x = {"version": version, "debut": round(debut, 2), "fin": round(fin, 2), "code": code, "le": maintenant(),
          "methode": rapport.get("methode"), "source": rapport.get("source"), "ecart": rapport.get("ecart"),
          "accord": rapport.get("accord"), "etat": ctl.get("etat"), "anomalies": ctl.get("anomalies") or [], "entendus": entendus}
+    if rapport.get("refus"):                 # contrôle avant montage : passage calé mais refusé, aucune vidéo montée
+        x["refus"] = rapport["refus"]
     f["passages"] = [p for p in f["passages"] if not (p["version"] == version and abs(p["debut"] - x["debut"]) < 0.1
                                                       and abs(p["fin"] - x["fin"]) < 0.1)][-19:] + [x]
-    if code and ctl.get("etat") != "defectueux" and code not in f["videos"]:
+    if code and ctl.get("etat") != "defectueux" and not rapport.get("refus") and code not in f["videos"]:
         f["videos"].append(code)
 
 
@@ -162,8 +164,9 @@ def suspendu(f: dict | None, version: str, moteur: str = "") -> bool:
     return not any(t["recu_le"] > s["le"] for t in f["textes"])
 
 
-def suspendre(f: dict, version: str, motif: str, moteur: str = "") -> None:
-    f["suspension"] = {"le": maintenant(), "version": version, "motif": motif, "moteur": moteur}
+def suspendre(f: dict, version: str, motif: str, moteur: str = "", cause: str = "") -> None:
+    """`cause` (contrôle avant montage) : sans_texte, synchronisation, chant_sans_paroles, mots_caches — pour le chef et Studio."""
+    f["suspension"] = {"le": maintenant(), "version": version, "motif": motif, "moteur": moteur, **({"cause": cause} if cause else {})}
 
 
 def fusionner(base: dict, relevé: dict) -> None:
@@ -178,10 +181,10 @@ def fusionner(base: dict, relevé: dict) -> None:
         ajouter_texte(f, t["source"], t["lignes"], version=t.get("version"), **(t.get("infos") or {}))
     for p in relevé.get("passages") or []:
         noter_passage(f, nom, p["debut"], p["fin"], p.get("code", ""), p["rapport"])
-        if (p["rapport"].get("controle") or {}).get("etat") != "defectueux":
+        if (p["rapport"].get("controle") or {}).get("etat") != "defectueux" and not p["rapport"].get("refus"):
             f.pop("suspension", None)
     if relevé.get("suspendre"):
-        suspendre(f, nom, relevé["suspendre"], relevé.get("moteur", ""))
+        suspendre(f, nom, relevé["suspendre"], relevé.get("moteur", ""), relevé.get("cause", ""))
 
 
 # ---------------------------------------------------------------- amorçage et préparation
