@@ -109,3 +109,10 @@ validation ») ; ses décisions restent toujours prioritaires.
   Buffer, programmation confirmée (file Buffer relue), à confirmer sur TikTok, publication confirmée (lien TikTok), soumission
   confirmée. Le statut « publie » des décisions est posé dès l'envoi à Buffer : il ne prouve PAS la publication.
 - GitHub ne garantit pas les horaires planifiés (constat du 01/01 : 3 à 4 passages par jour au lieu de 48 pour Drive).
+
+## Première image non confirmée (décision du propriétaire, 01/01/2027)
+- `validation_auto.ouverture_artiste_seul` (coupé par défaut, réglage privé) : une vidéo dont la 1re image attend « confirmer que
+  c'est bien l'artiste » devient ORANGE (publiable) seulement si UNE seule personne s'y voit, si le fichier source est le clip
+  ou la banque du seul artiste (aucun invité connu sur ce fichier, aucune annotation par passage) et si un visage est retrouvé
+  au début du fichier exporté. Plusieurs visages, clip avec un invité, photo, doute ou lecture impossible = reste rouge.
+- Une validation automatique ne « confirme » jamais une source : seules les validations du propriétaire le font.

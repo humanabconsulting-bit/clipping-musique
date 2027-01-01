@@ -220,3 +220,31 @@ def test_debut_avec_artiste_prouve():
     pas_vu["controle_export"]["ouverture"] = {"visage_debut": False}
     assert niv(pas_vu)["niveau"] == "rouge"
     assert niv(sans, {"ouverture_ok": True})["niveau"] == "vert"      # confirmée par le propriétaire
+
+
+def test_ouverture_artiste_seul_acceptee_seulement_dans_le_cas_etroit(monkeypatch):
+    """01/01 : décision du propriétaire. Une seule personne, source du seul artiste, visage retrouvé sur l'export → orange."""
+    from musique import artistes_sources as src
+    profils = {"art_clip.mp4": {"artistes": {"art"}, "origine": "nom"}, "art_feat.mp4": {"artistes": {"art", "autre"}, "origine": "nom"},
+               "art_annote.mp4": {"artistes": {"art"}, "origine": "annotation", "passages": [{"debut": 0, "fin": 3}]}}
+    monkeypatch.setattr(src, "contexte", lambda *a, **k: (set(), {}, [], {}))
+    monkeypatch.setattr(src, "profil_fichier", lambda nom, *a: profils.get(nom, {"artistes": set(), "origine": "inconnu"}))
+    MOTIF = "confirmer que c'est bien l'artiste sur la première image"
+    OUI = {**CFG, "validation_auto": {"actif": True, "ouverture_artiste_seul": True}}
+
+    def cas(cfg=OUI, **ouv):
+        base = {"exigee": True, "a_verifier": True, "seul": True, "visage": 0.4, "rang": 1, "source": "art_clip.mp4", "motif": MOTIF}
+        return clip(ouverture={**base, **ouv})
+    n = niv(cas(), cfg=OUI)
+    assert n["niveau"] == "orange" and any("ouverture non confirmée" in a for a in n["avertissements"])
+    assert niv(cas(), cfg=ON)["niveau"] == "rouge"                                  # interrupteur coupé par défaut
+    for refus in ({"seul": False}, {"source": "art_feat.mp4"}, {"source": "art_annote.mp4"}, {"source": "autre_clip.mp4"},
+                  {"rang": 4}, {"net": False}, {"visage": 0}, {"source": ""},
+                  {"motif": "aucune image claire et inédite de l'artiste dans sa banque"}):
+        assert niv(cas(**refus), cfg=OUI)["niveau"] == "rouge", refus
+    pas_vu = cas()
+    pas_vu["controle_export"]["ouverture"] = {"visage_debut": False}                # preuve sur le fichier exporté toujours exigée
+    assert niv(pas_vu, cfg=OUI)["niveau"] == "rouge"
+    assert niv(cas(), {"statut": "rejete"}, cfg=OUI)["niveau"] == "rouge"           # un refus du propriétaire passe avant
+    monkeypatch.setattr(src, "profil_fichier", lambda *a: 1 / 0)                    # lecture impossible = refusé
+    assert niv(cas(), cfg=OUI)["niveau"] == "rouge"

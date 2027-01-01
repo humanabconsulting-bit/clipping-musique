@@ -21,6 +21,7 @@ DEFAUT = {"actif": False, "arret": False, "humaine_obligatoire": False,
           "production": True, "controle_qualite": True, "validation": True, "programmation": True, "publication": True,
           "correction": False, "tentatives_correction": 2, "niveaux_publiables": ["vert", "orange"],
           "ouverture_artiste": True,     # la vidéo doit commencer par l'artiste, preuve exigée sur le fichier exporté
+          "ouverture_artiste_seul": False,   # 01/01 : 1re image non confirmée acceptée si une seule personne, sur une source du seul artiste
           "accord_min": 0.70,            # part des mots entendus affichés au bon moment, mesurée au montage
           "paroles_visibles_min": 0.70,  # part des instants vérifiés sur le fichier exporté où les paroles se voient
           "chant_visible_min": 0.85}
@@ -149,6 +150,31 @@ def _officielle(source: str) -> bool:
     return str(source or "").startswith(OFFICIELLES)
 
 
+def source_du_seul_artiste(c: dict) -> bool:
+    """La 1re image vient d'un fichier de l'artiste (son clip officiel ou sa banque) où personne d'autre n'est connu :
+    ni invité dans le morceau de ce fichier, ni annotation passage par passage. Le moindre doute ou la moindre erreur = non."""
+    from . import artistes_sources as src
+    try:
+        ouv = c.get("ouverture") or {}
+        nom, cle = str(ouv.get("source") or "").split("#")[0], src.slug(c.get("artiste") or "")
+        if not nom or not cle or not src.slug(nom).startswith(cle) or ouv.get("rang") not in (1, 3):
+            return False
+        _, morceaux, clips, ann = src.contexte(c["artiste"], c.get("titre_son", ""))
+        prof = src.profil_fichier(nom, c["artiste"], clips, morceaux, ann)
+        return not (prof["artistes"] - {cle}) and not prof.get("passages")
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def ouverture_admise(c: dict, r: dict, preuve: bool) -> bool:
+    """Décision du propriétaire (01/01) : sans confirmation, la 1re image passe seulement si UNE seule personne s'y voit,
+    sur une source du seul artiste, et si un visage est retrouvé au début du fichier exporté."""
+    ouv = c.get("ouverture") or {}
+    return bool(r.get("ouverture_artiste_seul") is True and preuve and ouv.get("exigee") and ouv.get("seul") is True
+                and ouv.get("net") is not False and float(ouv.get("visage") or 0) > 0
+                and str(ouv.get("motif") or "").startswith("confirmer que c'est bien l'artiste") and source_du_seul_artiste(c))
+
+
 def niveau(c: dict, d: dict, cfg: dict, campagne: dict | None = None, compte: str | None = None, r: dict | None = None,
            conflit: dict | None = None, jour: str | None = None, double: bool = False) -> dict:
     """{niveau, motifs (rouges), avertissements (oranges), preuves}. Aucune écriture, aucune lecture réseau."""
@@ -221,7 +247,10 @@ def niveau(c: dict, d: dict, cfg: dict, campagne: dict | None = None, compte: st
     if r.get("ouverture_artiste", True) and not (ouv.get("exigee") and preuve) and not d.get("ouverture_ok") and not du_proprietaire:
         rouges.append("début avec l'artiste non prouvé sur le fichier exporté")
     if ouv.get("a_verifier") and not d.get("ouverture_ok") and not du_proprietaire:
-        rouges.append("ouverture : " + str(ouv.get("motif") or "artiste non confirmé")[:100])
+        if ouverture_admise(c, r, preuve):
+            oranges.append("ouverture non confirmée par toi : une seule personne, image du clip ou de la banque de l'artiste")
+        else:
+            rouges.append("ouverture : " + str(ouv.get("motif") or "artiste non confirmé")[:100])
     # ---- règles de publication (accord de l'artiste, nudité, silence, visuels, compte et écriture)
     fiche = artiste(cfg, c.get("artiste"))
     rouges += [m for m in controles.publiable(c, fiche, dict(d, paroles_ok=True, ouverture_ok=True))]

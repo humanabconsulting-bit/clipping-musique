@@ -200,7 +200,7 @@ def choisir(plans: list[dict], duree: float, chemin, analyses: dict | None = Non
         sur = bool(f["net"] and f["seul"] and (seul_artiste is None or seul_artiste(p, f["depart"])))
         return {"nom": p["nom"], "plan": dict(p, centre_visage=f["centre"]), "depart": round(f["depart"] - base, 2),
                 "duree": round(duree, 3), "origine": "artiste",
-                "ouverture": {"visage": f["taille"], "gros_plan": f["gros_plan"], "seul": f["seul"], "a_verifier": not sur,
+                "ouverture": {"visage": f["taille"], "gros_plan": f["gros_plan"], "seul": f["seul"], "net": bool(f["net"]), "a_verifier": not sur,
                               "rang": rang(p), "motif": "" if sur else "confirmer que c'est bien l'artiste sur la première image"}}
     return None
 
