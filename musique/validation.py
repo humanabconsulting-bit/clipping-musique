@@ -20,6 +20,7 @@ ETAPES = ("production", "controle_qualite", "validation", "programmation", "publ
 DEFAUT = {"actif": False, "arret": False, "humaine_obligatoire": False,
           "production": True, "controle_qualite": True, "validation": True, "programmation": True, "publication": True,
           "correction": False, "tentatives_correction": 2, "niveaux_publiables": ["vert", "orange"],
+          "ouverture_artiste": True,     # la vidéo doit commencer par l'artiste, preuve exigée sur le fichier exporté
           "accord_min": 0.70,            # part des mots entendus affichés au bon moment, mesurée au montage
           "paroles_visibles_min": 0.70,  # part des instants vérifiés sur le fichier exporté où les paroles se voient
           "chant_visible_min": 0.85}
@@ -214,6 +215,11 @@ def niveau(c: dict, d: dict, cfg: dict, campagne: dict | None = None, compte: st
         rouges.append("durée inconnue")
     ouv = c.get("ouverture") or {}
     du_proprietaire = d.get("statut") == "approuve" and d.get("approuve_par") not in ("exception", "auto")
+    # 01/01 (refus de M0233 par le propriétaire) : la vidéo doit COMMENCER par l'artiste. Sans preuve sur le fichier exporté
+    # (ouverture choisie au montage ET visage retrouvé sur les premières images), jamais de validation automatique.
+    preuve = isinstance(ex, dict) and ((ex.get("ouverture") or {}).get("visage_debut") is True)
+    if r.get("ouverture_artiste", True) and not (ouv.get("exigee") and preuve) and not d.get("ouverture_ok") and not du_proprietaire:
+        rouges.append("début avec l'artiste non prouvé sur le fichier exporté")
     if ouv.get("a_verifier") and not d.get("ouverture_ok") and not du_proprietaire:
         rouges.append("ouverture : " + str(ouv.get("motif") or "artiste non confirmé")[:100])
     # ---- règles de publication (accord de l'artiste, nudité, silence, visuels, compte et écriture)

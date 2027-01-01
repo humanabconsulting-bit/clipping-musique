@@ -18,7 +18,9 @@ def clip(code="M0900", **plus):
          "controle_paroles": {"etat": "ok", "anomalies": [], "mesures": {"accord": None}},
          "controle_export": {"ok": True, "motifs": [], "avertissements": [], "ecart_son": 0.0,
                              "paroles": {"regardes": 12, "visibles": 12, "premier_visible": True},
-                             "chant": {"regardes": 14, "visibles": 14, "manquants": []}},
+                             "chant": {"regardes": 14, "visibles": 14, "manquants": []},
+                             "ouverture": {"visage_debut": True, "vues": 6}},
+         "ouverture": {"exigee": True, "a_verifier": False, "source": "art_clip.mp4"},
          "video": {"type": "release", "tag": "clips", "nom": code + ".mp4"}}
     c.update(plus)
     return c
@@ -208,3 +210,13 @@ def test_ouverture_auto_jamais_confirmee():
     c = clip(ouverture={"source": "clip.mp4#3"}, plans=[{"debut_source": 41.0, "duree": 1.5}])
     assert ouverture.confirmees([c], {"M0900": {"statut": "approuve", "approuve_par": "auto"}}) == {}
     assert ouverture.confirmees([c], {"M0900": {"statut": "approuve", "approuve_par": "proprietaire"}}) == {"clip.mp4": [(41.0, 42.5)]}
+
+
+def test_debut_avec_artiste_prouve():
+    sans = clip()                                   # cas M0233 : aucune trace de l'ouverture → jamais validée seule
+    del sans["ouverture"]
+    assert "début avec l'artiste non prouvé sur le fichier exporté" in niv(sans)["motifs"]
+    pas_vu = clip()
+    pas_vu["controle_export"]["ouverture"] = {"visage_debut": False}
+    assert niv(pas_vu)["niveau"] == "rouge"
+    assert niv(sans, {"ouverture_ok": True})["niveau"] == "vert"      # confirmée par le propriétaire
