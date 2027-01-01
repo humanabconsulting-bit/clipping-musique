@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from musique import acquisition, agence, bibliotheque, commun, conservation, deposer, drive, medias, ressources
+from musique import acquisition, agence, bibliotheque_ressources as bibliotheque, commun, conservation, deposer, drive, medias, ressources
 
 RACINE = Path(__file__).resolve().parent.parent
 NOW = datetime(2031, 3, 10, 12, tzinfo=timezone.utc)

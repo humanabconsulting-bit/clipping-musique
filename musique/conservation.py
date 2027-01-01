@@ -171,7 +171,7 @@ def ressources_finies(medias: dict, campagnes: dict, x: dict, etats=("supprimabl
     prolongations) : une campagne en cours, suspendue, inaccessible ou inconnue n'est jamais « terminée ».
     Jamais proposés : une ressource permanente, protégée, à vérifier, ou un fichier seulement RATTACHÉ (référence vers le
     fichier d'une autre fiche ou d'une banque). `etats=("a_venir",)` donne la liste du préavis."""
-    from . import bibliotheque as b                       # import tardif : bibliotheque importe ce module
+    from . import bibliotheque_ressources as b                     # import tardif : bibliotheque importe ce module
     bx = b.contexte(x["now"], medias, list(x["clips"].values()), x["decisions"], campagnes, x.get("cfg") or {},
                     [a for lot in x["ou"].values() for a in lot], x.get("choix") or {}, x.get("en_cours") or {})
     out = []
