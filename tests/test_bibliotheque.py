@@ -101,3 +101,9 @@ def test_inventaire_banques_doublons_et_suggestions():
     assert ids["banque-a/bq.mov"]["classe"] == "permanente" and ids["banque-a/bq.mov"]["resolution"] == "1080p"
     assert r["artistes"]["a"]["objectif"] == [3, 5] and [p["id"] for p in r["prochaines"]] == ["r1"]
     assert [f["id"] for f in b.suggestions(r["ressources"], "a")] == ["r2", "r1"]
+
+
+def test_un_seul_artiste_malgre_les_ecritures_differentes():
+    m = {**media("r"), "artiste": "mous-k"}
+    f = etat(m, cfg={"artistes": [{"cle": "mousk", "nom": "Mous-K"}]})
+    assert f["artistes"] == ["mousk"]

@@ -30,6 +30,11 @@ def _fichier(emplacement: str) -> tuple[str, str]:
     return tag, nom
 
 
+def _simple(nom) -> str:
+    """« Mous-K », « mous-k » et « mousk » désignent le même artiste : une seule clé (celle des réglages)."""
+    return "".join(ch for ch in str(nom or "").casefold() if ch.isalnum())
+
+
 def fin_campagne(c: dict):
     """Fin OFFICIELLE : le jour où le site l'a déclarée terminée, sinon sa date de fin passée. Inconnue = None."""
     if not isinstance(c, dict) or c.get("statut") not in FINIES:
@@ -128,7 +133,8 @@ def fiche(m: dict, x: dict) -> dict:
         etat = "retenue"
     else:
         etat = "supprimable" if expire <= now else "a_venir"
-    artistes = sorted({m.get("artiste"), *((choix.get("permanents") or {}).get(m.get("id")) or {}).get("artistes", [])} - {None, ""})
+    artistes = sorted({x["cles"].get(_simple(m.get("artiste")), m.get("artiste")),
+                       *((choix.get("permanents") or {}).get(m.get("id")) or {}).get("artistes", [])} - {None, ""})
     return {"id": m.get("id"), "artistes": artistes, "type": m.get("type"), "titre": m.get("titre"), "nom": m.get("nom_fichier"),
             "origines": m.get("origines") or [], "autorisation": m.get("autorisation"), "resolution": m.get("resolution"),
             "duree": m.get("duree"), "octets": max((l["octets"] or 0 for l in lieux), default=0), "sha256": m.get("sha256"),
@@ -144,7 +150,9 @@ def contexte(now, medias, clips, decisions, campagnes, cfg, assets, choix=None, 
     for a in assets:
         ou.setdefault(a["nom"], []).append(a)
     return {"now": now, "clips": [c for c in clips if c.get("code")], "decisions": decisions, "campagnes": campagnes,
-            "refs": references(clips, decisions, cfg), "ou": ou, "choix": choix or {}, "en_cours": en_cours or {}}
+            "refs": references(clips, decisions, cfg), "ou": ou, "choix": choix or {}, "en_cours": en_cours or {},
+            "cles": {_simple(k): a["cle"] for a in (cfg.get("artistes") or []) if isinstance(a, dict) and a.get("cle")
+                     for k in (a["cle"], a.get("nom"))}}
 
 
 def hors_registre(medias: dict, x: dict, banque: dict | None = None) -> list[dict]:
