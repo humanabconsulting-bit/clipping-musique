@@ -412,6 +412,11 @@ def trouver_artiste(c: dict, artistes: dict) -> dict | None:
         noms = {norm(a.get("nom", "")), norm(a.get("cle", "")), norm(a.get("nom", "")).replace(" ", "")}
         if principal in noms or principal.replace(" ", "") in noms or norm(a.get("nom", "")) == principal:
             return a
+    from . import fiches_artistes              # 3.2 : autre écriture du même artiste (tiret, accent, « feat. ») ou alias de sa fiche
+    vus = {simplifier(principal), simplifier(fiches_artistes.analyser(c)["principal"])} - {""}
+    for a in artistes.values():
+        if vus & {simplifier(x) for x in (a.get("nom"), a.get("cle"), *(a.get("alias") or []))}:
+            return a
     return None
 
 
@@ -422,6 +427,8 @@ def artiste_auto(c: dict, accord: dict) -> dict | None:
         return None
     brut = (c.get("artiste_ou_streamer") or c.get("titre", "").split(" - ")[0]).strip()
     nom = re.split(r" (?:ft|feat|featuring|x|et) | & ", brut, flags=re.I)[0].strip()
+    from . import fiches_artistes              # 3.2 : même lecture du titre que les fiches (« A feat. B », « A, B »)
+    nom = fiches_artistes.analyser(c)["principal"] or nom
     cle = re.sub(r"[^a-z0-9]", "", norm(nom))
     if not cle or len(cle) > 30:
         return None
@@ -1425,7 +1432,12 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
     actif = vrai(a["actif"]) and ecrire
     artistes = {x["cle"]: x for x in cfg.get("artistes", [])} if isinstance(cfg.get("artistes"), list) \
         else (cfg.get("artistes") or {})
-    from . import albums, chef, registre
+    from . import albums, chef, fiches_artistes, registre
+    try:                                   # 3.2 : alias connus des fiches artistes (lecture seule ; absent = rien ne change)
+        fiches = fiches_artistes.lire_registre()
+        artistes = fiches_artistes.pour_agence(artistes, fiches)
+    except Exception:  # noqa: BLE001 — fiches illisibles : on continue comme avant
+        fiches = None
     res = {"participer": [], "a_examiner": [], "produire": [], "arreter": [], "montages": [], "approuvees": [],
            "comptes": [], "erreurs": []}
     evals = {}
@@ -1434,8 +1446,8 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
         try:
             if c.get("statut") not in ("TERMINEE", "IGNOREE") and not trouver_artiste(c, artistes):
                 nouv = artiste_auto(c, cfg.get("accords_artistes"))
-                if nouv and nouv["cle"] not in artistes:
-                    artistes[nouv["cle"]] = nouv
+                if nouv and nouv["cle"] not in artistes and (fiches is None or fiches_artistes.creation_permise(c, artistes, fiches)):
+                    artistes[nouv["cle"]] = nouv          # écriture proche d'une fiche ou principal pas clair : question, pas de doublon
                     res["artistes_ajoutes"].append(nouv)
         except Exception:  # noqa: BLE001 — fiche illisible : traitée (à examiner) juste après
             pass
@@ -1924,6 +1936,11 @@ def main(argv=None) -> int:
             from .commun import CONFIG
             cfg["artistes"] += res["artistes_ajoutes"]
             ecrire(CONFIG, cfg)
+        try:                                   # 3.2 : fiches artistes (provisoire → active), seul data/artistes.json est écrit
+            from . import fiches_artistes
+            fiches_artistes.synchroniser(cfg, camp_fichier["campagnes"])
+        except Exception as e:  # noqa: BLE001
+            print("fiches artistes non mises à jour :", type(e).__name__)
         ecrire(DATA / "performances.json", perf)
         if EMPREINTES:
             ecrire(DATA / "empreintes_sources.json", {**(lire(DATA / "empreintes_sources.json", {}) or {}), **EMPREINTES})
