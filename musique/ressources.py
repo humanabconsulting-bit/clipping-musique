@@ -250,6 +250,10 @@ def main(argv: list[str] | None = None) -> int:
     if not a.reel:
         print("Simulation : rien téléchargé, rien écrit.")
         return 0
+    from . import suspensions
+    if "ressources" in suspensions.charger(donnees() / "data"):
+        print("Récupération des ressources suspendue dans Clipping Studio : rien n'est récupéré")
+        return 0
     for f in traiter(entrees, reg, suivi, a.max, ranger=ranger_release if a.ranger else None):
         for x in f["resultats"]:
             rangé = " · rangé" if x.get("fiche") and not x["fiche"].get("a_deposer") and x.get("nouveau") else ""
