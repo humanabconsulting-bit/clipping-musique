@@ -50,6 +50,7 @@ jobs:
         id: drive
         if: steps.ok.outputs.go == '1'
         run: |
+          set -o pipefail            # 01/01 : sans cela, un plantage du programme passait pour un succès (tee)
           python -m musique.drive --ranger | tee sortie.txt
           grep -q "LIFESTYLE_DEPOSE" sortie.txt && echo "lifestyle=1" >> "$GITHUB_OUTPUT" || true
       - name: "🔌 Buffer recontrôlé si le dernier contrôle est ancien (sans Claude)"
@@ -98,6 +99,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run banque.yml -R "$GITHUB_REPOSITORY" -f action=indexer -f banque=banque-generale
+      - name: "🚦 Bilan : réussie, partielle ou échouée"
+        if: always() && steps.ok.outputs.go == '1'
+        run: |
+          # Un passage n'est vert que si la synchronisation est réussie ; « partielle » reste visible (avertissement).
+          etat="$(cat synchro_drive.txt 2>/dev/null || echo inconnue)"
+          resume="$(grep -m1 '^SYNCHRO_DRIVE' sortie.txt 2>/dev/null || true)"
+          case "$etat" in
+            reussie) echo "Synchronisation Drive réussie" ;;
+            partielle) echo "::warning title=Synchronisation Drive partielle::${resume:-des imports restent en erreur}" ;;
+            echouee) echo "::error title=Synchronisation Drive échouée::${resume:-lecture du dossier impossible}"; exit 1 ;;
+            *) if grep -q "désactivé\|suspendue\|pas encore connecté" sortie.txt 2>/dev/null; then echo "Dépôt Drive à l'arrêt : rien à faire";
+               else echo "::error title=Synchronisation Drive sans bilan::le programme s'est arrêté avant la fin"; exit 1; fi ;;
+          esac
       - uses: ./.github/actions/relever
         if: always() && steps.ok.outputs.go == '1'
         with:

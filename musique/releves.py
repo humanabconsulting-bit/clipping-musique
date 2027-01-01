@@ -174,6 +174,32 @@ def _service(etat, le=None, info="", erreur="", consequence="", fraicheur_h=6, *
     return {"etat": etat, "le": le, "info": info, "erreur": erreur, "consequence": consequence, "fraicheur_h": fraicheur_h, **plus}
 
 
+def synchro_drive(dr: dict) -> tuple[str, str]:
+    """(reussie | partielle | echouee | inconnue, phrase courte) d'après le bilan écrit par le passage Drive."""
+    s = dr.get("synchro") or {}
+    if not s:
+        return ("reussie" if dr.get("dernier_passage") else "inconnue"), ""
+    if s.get("etat") == "echouee":
+        return "echouee", "synchronisation échouée" + (f" : {s.get('cause')}" if s.get("cause") else " : aucun fichier importé")
+    n, act = int(s.get("erreurs") or 0), int(s.get("action_requise") or 0)
+    if s.get("etat") == "partielle" or n:
+        return "partielle", f"{n} import(s) en erreur" + (f", dont {act} à traiter dans Studio" if act else ", nouvel essai automatique")
+    return "reussie", ""
+
+
+def service_drive(dr: dict) -> dict:
+    """Drive n'est « ok » que si le dossier a été relu ET qu'aucun import ne reste en erreur (01/01)."""
+    niveau, phrase = synchro_drive(dr)
+    total = f"{len(dr.get('importes') or {})} fichier(s) importé(s) au total"
+    if niveau == "echouee":
+        return _service("panne", (dr.get("synchro") or {}).get("le"), total, phrase, "Les nouveaux fichiers déposés ne sont pas importés", 6)
+    if niveau == "partielle":
+        return _service("attention", dr.get("dernier_passage"), f"{total}, {phrase}", phrase,
+                        "Ces fichiers ne sont pas disponibles pour les montages", 6,
+                        erreurs=(dr.get("synchro") or {}).get("erreurs"), action_requise=(dr.get("synchro") or {}).get("action_requise"))
+    return _service("ok" if dr.get("dernier_passage") else "inconnu", dr.get("dernier_passage"), total, fraicheur_h=6)
+
+
 def retards_publication(cfg: dict, clips: list[dict], decisions: dict, now: datetime) -> list[str]:
     """Vidéos validées, avec un créneau dans la fenêtre d'envoi, et toujours absentes de Buffer."""
     codes = {c["id"]: c.get("code") for c in clips if c.get("id")}
@@ -236,9 +262,7 @@ def services(cfg: dict, d: dict, now: datetime) -> dict:
                                   f"{len(par)} morceau(x), {valides} avec passage validé, {relire} vidéo(s) à relire")
     else:
         out["paroles"] = _service("panne", now.isoformat(timespec="seconds"), "", "bibliothèque illisible", "Nouveaux montages sans paroles vérifiées")
-    dr = d.get("drive") or {}
-    out["drive"] = _service("ok" if dr.get("dernier_passage") else "inconnu", dr.get("dernier_passage"),
-                            f"{len(dr.get('importes') or {})} fichier(s) importé(s) au total", fraicheur_h=6)
+    out["drive"] = service_drive(d.get("drive") or {})
     ret = retards_publication(cfg, clips, decisions, now)
     verif = sorted(c.get("code") for c in clips if (decisions.get(c.get("id")) or {}).get("envoi_a_verifier"))
     if verif:
@@ -295,8 +319,15 @@ def effet(tache: str, cfg: dict, d: dict, now: datetime, debut: datetime) -> tup
         lus = sum(1 for x in v.values() if recent(x.get("le")))
         return bool(v) and lus == len(v), f"{lus} compte(s) relu(s) sur {len(v)}"
     if tache == "drive":
-        return recent((d.get("drive") or {}).get("dernier_passage")), "dossier relu" if recent(
-            (d.get("drive") or {}).get("dernier_passage")) else "dossier non relu"
+        dr = d.get("drive") or {}
+        niveau, phrase = synchro_drive(dr)
+        if niveau == "echouee" and recent((dr.get("synchro") or {}).get("le")):
+            return False, phrase
+        if not recent(dr.get("dernier_passage")):
+            return False, "dossier non relu"
+        if niveau == "partielle":                   # un « success » de GitHub avec des imports en erreur n'est pas une réussite
+            return False, "dossier relu, mais " + phrase
+        return True, "dossier relu"
     if tache == "chef":
         ok = recent((d.get("agence") or {}).get("maj"))
         return ok, "planning recalculé" if ok else "planning non recalculé"

@@ -147,10 +147,14 @@ def ranger_release(fichier: Path, release: str, artiste: str) -> str:
         release = "entrees"
     import contextlib
     import io
-    with contextlib.redirect_stdout(io.StringIO()):   # deposer() affiche les noms de fichiers : pas dans le journal public
+    tampon = io.StringIO()
+    with contextlib.redirect_stdout(tampon):   # deposer() affiche les noms de fichiers : pas dans le journal public
         noms = deposer.deposer([fichier], release, artiste)
     if not noms:
-        raise RuntimeError("envoi refusé")
+        # 01/01 : la cause réelle (type non pris en charge, refus de GitHub…) part dans l'exception, que l'appelant
+        # range dans le dépôt privé ; elle n'est jamais affichée ici.
+        cause = " ".join(tampon.getvalue().split())[-200:]
+        raise RuntimeError("envoi refusé" + (f" : {cause}" if cause else ""))
     return f"release:{release}/{noms[0]}"
 
 
