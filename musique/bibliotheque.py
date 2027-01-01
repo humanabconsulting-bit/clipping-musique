@@ -3,9 +3,9 @@
 Il complète le registre existant (data/medias.json) sans le doubler : chaque fiche du registre reçoit, au calcul, sa
 classe (permanente / éphémère), sa date d'expiration, ses dépendances, son utilisation et ses protections.
 Les CHOIX du propriétaire (écrits par Studio) sont dans data/bibliotheque.json :
-{"revision": 1, "permanents": {"MD00029": {"le": …, "artistes": ["mousk", "lagui"]}}, "proteges": {"MD00030": {…}},
+{"revision": 1, "permanents": {"MD00029": {"le": …, "artistes": ["artiste-a", "artiste-b"]}}, "proteges": {"MD00030": {…}},
  "prolongations": {"MD00031": "2027-02-01"}, "passages": {"MD00040": [{"debut": 12.0, "fin": 31.5, "note": "…"}]},
- "quotas": {"mousk": 5}}
+ "quotas": {"artiste-a": 5}}
 Dans le doute (campagne suspendue, date ou copie inconnue), une ressource est GARDÉE.
 """
 from __future__ import annotations
@@ -31,7 +31,7 @@ def _fichier(emplacement: str) -> tuple[str, str]:
 
 
 def _simple(nom) -> str:
-    """« Mous-K », « mous-k » et « mousk » désignent le même artiste : une seule clé (celle des réglages)."""
+    """« Nom-X », « nom-x » et « nomx » désignent le même artiste : une seule clé (celle des réglages)."""
     return "".join(ch for ch in str(nom or "").casefold() if ch.isalnum())
 
 

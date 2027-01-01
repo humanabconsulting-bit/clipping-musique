@@ -104,6 +104,6 @@ def test_inventaire_banques_doublons_et_suggestions():
 
 
 def test_un_seul_artiste_malgre_les_ecritures_differentes():
-    m = {**media("r"), "artiste": "mous-k"}
-    f = etat(m, cfg={"artistes": [{"cle": "mousk", "nom": "Mous-K"}]})
-    assert f["artistes"] == ["mousk"]
+    m = {**media("r"), "artiste": "nom-x"}
+    f = etat(m, cfg={"artistes": [{"cle": "nomx", "nom": "Nom-X"}]})
+    assert f["artistes"] == ["nomx"]
