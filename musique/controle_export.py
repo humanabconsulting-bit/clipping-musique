@@ -33,6 +33,19 @@ def part_lettres(img, identite: str) -> float:
     return float(m.mean())
 
 
+def lettres_blanches(img) -> bool:
+    """Écriture orange A6 : les mots courants sont BLANCS, seuls les mots forts sont orange. Un mot blanc au milieu de l'image
+    = une ligne étroite où blanc et fond alternent plusieurs fois (un ciel ou un phare fait une seule tache)."""
+    import numpy as np
+    m = (img.min(axis=2) > 205)[150:225, 110:430]          # milieu de l'image, à la hauteur de l'écriture
+    passages = (np.abs(np.diff(m.astype(int), axis=1)).sum(axis=1) >= 8) & (m.mean(axis=1) < 0.6)
+    return int(passages.sum()) >= 5
+
+
+def mot_visible(img, identite: str) -> bool:
+    return part_lettres(img, identite) >= 0.0012 or identite in ("neon_rouge", "orange_kinetic") and lettres_blanches(img)
+
+
 def instants(mots: list, duree: float, combien: int = 12) -> list[float]:
     """Instants à regarder : les 3 premiers mots, puis des mots répartis sur toute la vidéo."""
     t = [float(m[0]) for m in mots if 0 <= float(m[0]) < duree - 0.3]
@@ -46,8 +59,7 @@ def paroles_visibles(video: Path, mots: list, duree: float, identite: str) -> di
     ts = instants(mots, duree)
     vus = []
     for t in ts:
-        parts = [part_lettres(i, identite) for d in (0.12, 0.2) if (i := _image(video, t + d)) is not None]
-        vus.append(bool(parts and max(parts) >= 0.0012))
+        vus.append(any(mot_visible(i, identite) for d in (0.12, 0.2) if (i := _image(video, t + d)) is not None))
     return {"regardes": len(ts), "visibles": sum(vus), "premier_visible": bool(vus and any(vus[:3])),
             "manquants": [round(t, 1) for t, v in zip(ts, vus) if not v]}
 
@@ -59,7 +71,7 @@ def paroles_sur_chant(video: Path, entendus: list, duree: float, identite: str, 
     if len(t) < 8:
         return {"regardes": 0, "visibles": 0, "manquants": []}
     ts = [t[round(k * (len(t) - 1) / (combien - 1))] for k in range(combien)]
-    vus = [any(part_lettres(i, identite) >= 0.0012 for d in (0.15, 0.5) if (i := _image(video, x + d)) is not None) for x in ts]
+    vus = [any(mot_visible(i, identite) for d in (0.15, 0.5) if (i := _image(video, x + d)) is not None) for x in ts]
     return {"regardes": len(ts), "visibles": sum(vus), "manquants": [round(x, 1) for x, v in zip(ts, vus) if not v]}
 
 

@@ -378,6 +378,17 @@ class Envois(unittest.TestCase):
 
 
 class Conflits(unittest.TestCase):
+    def test_remplacant_permis(self):
+        """01/01 (M0234, M0235) : pas de série sans image de l'artiste ; ouverture jamais reprise d'une vidéo du même morceau."""
+        B = {"banque-generale": {n: {"duree": 9, "largeur": 1080, "hauteur": 1920, **x} for n, x in
+                                 {"snow-fall-3.mp4": {"serie": "Snowfall"}, "villa.mp4": {}, "yacht.mp4": {}}.items()}}
+        f = {"code": "M2", "artiste": "a", "morceau": "t", "compte": "@a", "extraits": [], "statut": "attente"}
+        g = {**f, "code": "M1", "extraits": [{"i": 0, "source": registre.source("villa.mp4", {}), "a": 0, "b": 1}]}
+        plans = [{"nom": "snow-fall-1.mp4", "depart": 0, "duree": 2, "origine": "generale"}] * 2
+        B["banque-generale"]["snow-fall-1.mp4"] = {"duree": 2, "largeur": 1080, "hauteur": 1920, "serie": "Snowfall"}
+        r = registre.remplacements(plans, [1, 2], f, {"M1": g, "M2": f}, B, {})
+        self.assertEqual([x["nom"] for x in r], ["yacht.mp4", "villa.mp4"])
+
     def test_sans_outils_de_montage(self):
         """Panne du 31/12 : le serveur du chef et de la publication n'a ni numpy ni OpenCV. Même calcul sans eux."""
         code = """import sys

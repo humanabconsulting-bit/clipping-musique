@@ -228,12 +228,19 @@ def remplacements(plans: list[dict], numeros: list[int], f: dict, registre: dict
               for n, x in (fs or {}).items() if isinstance(x, dict) and x.get("duree")}
     libres = [x for x in fiches.values() if not regles or palier(x, regles) != "refuse"]
     pris = fenetres_prises(libres, memes, empreintes)
+    # 01/01 : sans image de l'artiste, aucune série n'est permise (compositions du propriétaire, univers.py) ;
+    # et la 1re image (miniature TikTok) ne vient jamais d'un fichier qui ouvre déjà une vidéo du même morceau
+    from .univers import categorie
+    avec_artiste = any(categorie({**(fiches.get(p.get("nom")) or {}), **p}) == "artiste" for i, p in enumerate(plans, 1) if i not in numeros)
+    ouvertures = {x["source"] for g in memes for x in g.get("extraits") or [] if x["i"] == 0}
     out, faits = [], set()
     for n in numeros:
         p = plans[n - 1]
         vieux, besoin, choix = fiches.get(p.get("nom")) or {}, float(p["duree"]), []
         for x in libres:
-            if x["nom"] in faits or x.get("serie") and x.get("serie") != vieux.get("serie"):
+            if x["nom"] in faits or x.get("serie") and (x.get("serie") != vieux.get("serie") or not avec_artiste):
+                continue
+            if n == 1 and source(x["nom"], empreintes) in ouvertures:
                 continue
             t, fin = 0.0, float(x["duree"]) - besoin - 0.05
             while t <= fin and any(commun(t, t + besoin, a, b) > 0 for a, b in pris.get(x["nom"], [])):
