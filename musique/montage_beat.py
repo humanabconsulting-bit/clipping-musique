@@ -78,11 +78,13 @@ def coupes(analyse: dict, debut: float, fin: float, pas_max: int = 2) -> list[tu
 
 def rendre_segment(source: Path, depart: float, nb_images: int, sortie: Path, zoom: bool, sens: int,
                    centre: float | None = None, largeur: int = LARGEUR, hauteur: int = HAUTEUR,
-                   filtre: str = "", masques: list | None = None, cadre: dict | None = None) -> Path:
+                   filtre: str = "", masques: list | None = None, cadre: dict | None = None, suivi: dict | None = None) -> Path:
     """Un plan recadré plein écran 1080×1920, sans son, exactement `nb_images` images.
     `masques` : zones [x, y, l, h] de la SOURCE à effacer avant recadrage (logo d'un créateur qui l'a demandé).
     `centre` : position habituelle du visage (0–1) → le recadrage 9:16 se centre dessus (reacts, anciens clips).
-    `cadre` : {x, y, l, h} en parts de la SOURCE, cadrage 9:16 resserré qui écarte un texte incrusté (musique/ecritures.py)."""
+    `cadre` : {x, y, l, h} en parts de la SOURCE, cadrage 9:16 resserré qui écarte un texte incrusté (musique/ecritures.py).
+    `suivi` : réglage `cadrage_intelligent` ACTIF préparé par run.py → la fenêtre suit le sujet (musique/cadrage_intelligent.py).
+    Absent (défaut), source déjà verticale, `cadre` imposé ou suivi impossible : recadrage habituel, inchangé."""
     if cadre:
         centre = None                   # le cadre choisi est déjà au bon format : plus de recentrage
     x = f"min(max(iw*{centre:.3f}-{largeur // 2},0),iw-{largeur})" if centre is not None else f"(iw-{largeur})/2"
@@ -98,6 +100,17 @@ def rendre_segment(source: Path, depart: float, nb_images: int, sortie: Path, zo
     fill = (f"{avant}scale={largeur}:{hauteur}:force_original_aspect_ratio=increase:flags=lanczos,"
             f"crop={largeur}:{hauteur}:'{x}':'(ih-{hauteur})/2'{apres},setsar=1,fps={IPS}"
             + (f",{filtre}" if filtre else ""))   # 28/12 : réglage propre au plan (ex. artiste éclairci)
+    if suivi and not cadre:
+        try:
+            from . import cadrage_intelligent
+            info = infos_video(source)
+            plan = cadrage_intelligent.pour_segment(source, depart, nb_images / IPS, suivi, centre, largeur / hauteur,
+                                                    info["largeur"], info["hauteur"])
+            if plan:
+                return cadrage_intelligent.rendre(source, depart, nb_images, sortie, plan, largeur, hauteur, avant, apres, filtre)
+        except Exception as e:  # noqa: BLE001 - le suivi ne doit jamais faire échouer un montage : recadrage habituel
+            if isinstance(suivi.get("journal"), list):
+                suivi["journal"].append({"source": Path(source).name, "depart": round(depart, 3), "erreur": f"{type(e).__name__}: {str(e)[:120]}"})
     if zoom and not petite:                     # pas de zoom sur une source en définition réduite
         z = f"1+0.06*on/{max(nb_images, 1)}" if sens > 0 else f"1.06-0.06*on/{max(nb_images, 1)}"
         fill += (f",zoompan=z='{z}':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={largeur}x{hauteur}:fps={IPS}")
@@ -135,7 +148,7 @@ def images_sur_le_beat(choix: list[dict], chemins: list[Path], segs: list[tuple[
         extra = t if (t and n < len(groupes) - 1) else 0
         morceaux.append(rendre_segment(src, c["depart"] + (c["plan"].get("debut") or 0.0), nb + extra, dossier / f"seg{k:03d}.mp4", zoom,
                                        1 if k % 2 == 0 else -1, c["plan"].get("centre_visage"), largeur, hauteur,
-                                       c.get("filtre", ""), c.get("masques"), c.get("cadre")))
+                                       c.get("filtre", ""), c.get("masques"), c.get("cadre"), c.get("suivi")))
         longueurs.append(nb)
     images = dossier / "images.mp4"
     if not t or len(morceaux) == 1:
