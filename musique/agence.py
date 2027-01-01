@@ -1121,7 +1121,8 @@ def retirer_suspendus(jobs, evals, base, moteur) -> list[dict]:
 def suspendus_studio(base: dict, moteur: str) -> list[dict]:
     """Morceaux en attente des paroles du propriétaire, pour « Mes interventions » de Studio."""
     from . import morceaux
-    return [{"id": k, "artiste": f.get("artiste", ""), "titre": f.get("titre", ""), "motif": f["suspension"]["motif"], "le": f["suspension"]["le"]}
+    return [{"id": k, "artiste": f.get("artiste", ""), "titre": f.get("titre", ""), "motif": f["suspension"]["motif"], "le": f["suspension"]["le"],
+             **({"cause": f["suspension"]["cause"]} if f["suspension"].get("cause") else {})}
             for k, f in sorted((base.get("morceaux") or {}).items())
             if f.get("suspension") and morceaux.suspendu(f, f["suspension"].get("version", ""), moteur)][:30]
 

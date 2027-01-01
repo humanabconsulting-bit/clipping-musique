@@ -199,8 +199,11 @@ class ParolesDefectueuses(RuntimeError):
 
 
 def _caler_et_controler(lignes: list[dict], entendus: list[dict], duree: float, debut: float, voix: list | None,
-                        log=print) -> tuple[list[dict], dict]:
-    """Calage puis contrôle ; un calage défectueux est refait autrement (texte seul) avant d'être refusé."""
+                        log=print, vise: float | None = None, mesure=None) -> tuple[list[dict], dict]:
+    """Calage puis contrôle ; un calage défectueux est refait autrement (texte seul) avant d'être refusé.
+    `vise` (contrôle avant montage) : part des mots entendus au bon moment exigée par la validation. Un calage correct mais
+    SOUS ce seuil est lui aussi refait autrement (recalage automatique), et le meilleur des deux est gardé. `mesure(mots)`
+    donne cette part sur ce qui sera réellement AFFICHÉ (`accord_prevu`). Sans `vise` : comportement d'avant, inchangé."""
     entendus = calage.recoller(entendus, {calage.norm(m) for x in lignes for m in x["texte"].split()})
     essais = [lignes]
     if any(x["debut"] is not None for x in lignes):
@@ -211,12 +214,14 @@ def _caler_et_controler(lignes: list[dict], entendus: list[dict], duree: float, 
         mots = calage.completer(mots, entendus)
         ctl = calage.controler(mots, duree, entendus, voix)
         info = dict(info, controle=ctl, recale=bool(k))
-        rang = ({"ok": 2, "avertissement": 1}.get(ctl["etat"], 0), info["accord"])
+        if vise is not None:
+            info["accord_prevu"] = round(mesure(mots), 2) if mesure else round(info["accord"], 2)
+        rang = ({"ok": 2, "avertissement": 1}.get(ctl["etat"], 0), info["accord"] if vise is None else info["accord_prevu"])
         if meilleur is None or rang > meilleur[0]:
             meilleur = (rang, mots, info)
-        if ctl["etat"] != "defectueux" and info["accord"] >= calage.ACCORD_MIN:
+        if ctl["etat"] != "defectueux" and info["accord"] >= calage.ACCORD_MIN and (vise is None or info["accord_prevu"] >= vise):
             break
-        log(f"   calage {info['methode']} : {ctl['etat']}, {int(info['accord'] * 100)} % au bon moment"
+        log(f"   calage {info['methode']} : {ctl['etat']}, {int(info.get('accord_prevu', info['accord']) * 100)} % au bon moment"
             + (" → nouvel essai sans horaires" if k + 1 < len(essais) else ""), "alerte")
     return meilleur[1], meilleur[2]
 
@@ -265,7 +270,8 @@ def completer_ecoute(mots: list[dict], mixe: Path, voix: Path, presence: list, d
 def paroles_passage(audio_passage: Path, dossier: Path, cfg: dict, fichier_paroles: Path | None,
                     debut_dans_morceau: float, langue: str | None = None, log=print,
                     fiche: dict | None = None, titre: str = "", rapide: bool = False,
-                    rapport: dict | None = None, lignes_connues: list[tuple] | None = None, duree_morceau: float | None = None) -> tuple[list[dict], str, str]:
+                    rapport: dict | None = None, lignes_connues: list[tuple] | None = None, duree_morceau: float | None = None,
+                    accord_vise: float | None = None) -> tuple[list[dict], str, str]:
     """Mots horodatés (relatifs au passage), langue, source utilisée.
 
     Ordre : 1) paroles fournies ; 2) paroles trouvées en ligne (son déjà sorti) ; 3) reconnaissance automatique
@@ -274,6 +280,10 @@ def paroles_passage(audio_passage: Path, dossier: Path, cfg: dict, fichier_parol
     31/12 (chantier 4) : calage et contrôle par `calage.py`. `lignes_connues` = [(origine, lignes)] de la bibliothèque du
     morceau, essayées l'une après l'autre avant Internet. `rapport` reçoit la méthode, le contrôle et les mots entendus.
     Lève ParolesDefectueuses si aucun calage ne tient : le montage coûteux n'est pas lancé.
+    01/01 (contrôle avant montage) : `accord_vise` = seuil de synchronisation de la validation. Chaque source est alors
+    recalée autrement si elle reste sous ce seuil, et la source SUIVANTE est essayée avant de se contenter d'un calage
+    insuffisant. Un texte donné par le propriétaire (`fichier_paroles`) n'est jamais remplacé par une source moins sûre.
+    Le seuil n'est jamais abaissé : sous le seuil partout, la meilleure source est rendue et le contrôle avant montage décide.
     """
     fiche = fiche or {}
     rapport = rapport if rapport is not None else {}
@@ -290,11 +300,14 @@ def paroles_passage(audio_passage: Path, dossier: Path, cfg: dict, fichier_parol
             mots, langue_det = montage.transcrire(audio_passage, cfg.get("modele_whisper_paroles", "large-v3-turbo"),
                                                   langue or fiche.get("langue") or cfg.get("langue"), consigne,
                                                   int(cfg.get("faisceau_whisper", 5)))
-            alignes, info = _caler_et_controler(lire_paroles(f), mots, duree, debut_dans_morceau, None, log)
+            corrections = {**cfg.get("corrections", {}), **fiche.get("corrections", {})}
+            mesure = (lambda m: calage.accord(affiches(filtrer_confiance(corriger(m, corrections), "paroles_en_ligne_rapide", cfg,
+                                                                         lambda *_: None)), mots)) if accord_vise is not None else None
+            alignes, info = _caler_et_controler(lire_paroles(f), mots, duree, debut_dans_morceau, None, log, accord_vise, mesure)
             accord = info["accord"]
-            if alignes and accord >= calage.ACCORD_MIN and info["controle"]["etat"] != "defectueux":
+            if alignes and accord >= calage.ACCORD_MIN and info["controle"]["etat"] != "defectueux" \
+                    and (accord_vise is None or info["accord_prevu"] >= accord_vise):
                 log(f"   mode rapide (sans séparer la voix) : {int(accord * 100)} % des mots entendus au bon moment")
-                corrections = {**cfg.get("corrections", {}), **fiche.get("corrections", {})}
                 rapport.update(info, entendus=mots, source=_provenance(f))
                 return filtrer_confiance(corriger(alignes, corrections), "paroles_en_ligne_rapide", cfg, log), \
                     langue_det, "paroles_en_ligne_rapide"
@@ -328,20 +341,35 @@ def paroles_passage(audio_passage: Path, dossier: Path, cfg: dict, fichier_parol
             f = chercher_en_ligne(fiche.get("nom", ""), titre, dossier, log, duree_morceau)
             if f:
                 yield "paroles_en_ligne", f
-    vues = []
+    vues, reserve = [], None
+
+    def retenir(alignes, info, f, lignes, nom_source):
+        log(f"   paroles calées ({info['methode']}) : {int(info['accord'] * 100)} % des mots entendus affichés au bon moment")
+        rapport.update(info, source=_provenance(f), lignes=lignes)
+        return filtrer_confiance(corriger(alignes, corrections), nom_source, cfg, log), langue_det, nom_source
+
     for nom_source, f in sources():
         lignes = lire_paroles(f) if isinstance(f, Path) else f
         if lignes in vues:                                       # même texte déjà refusé : inutile de recommencer
             continue
         vues.append(lignes)
-        alignes, info = _caler_et_controler(lignes, mots, duree, debut_dans_morceau, presence, log)
+        # ce qui sera AFFICHÉ avec cette source (corrections du propriétaire, mots douteux cachés), comparé à l'écoute
+        mesure = (lambda m, n=nom_source: calage.accord(affiches(filtrer_confiance(corriger(m, corrections), n, cfg, lambda *_: None)), mots)) \
+            if accord_vise is not None else None
+        alignes, info = _caler_et_controler(lignes, mots, duree, debut_dans_morceau, presence, log, accord_vise, mesure)
         accord = info["accord"]
         if alignes and accord >= calage.ACCORD_MIN and info["controle"]["etat"] != "defectueux":
-            log(f"   paroles calées ({info['methode']}) : {int(accord * 100)} % des mots entendus affichés au bon moment")
-            rapport.update(info, source=_provenance(f), lignes=lignes)
-            return filtrer_confiance(corriger(alignes, corrections), nom_source, cfg, log), langue_det, nom_source
+            if accord_vise is not None and info["accord_prevu"] < accord_vise and nom_source != "fichier_paroles":
+                if reserve is None or info["accord_prevu"] > reserve[1]["accord_prevu"]:
+                    reserve = (alignes, info, f, lignes, nom_source)
+                log(f"   paroles {nom_source} : {int(info['accord_prevu'] * 100)} % au bon moment après recalage, "
+                    f"{int(accord_vise * 100)} % exigés → source suivante", "alerte")
+                continue
+            return retenir(alignes, info, f, lignes, nom_source)
         log(f"   paroles {nom_source} écartées pour ce passage ({int(accord * 100)} % au bon moment) : "
             + (" ; ".join(x["detail"] for x in info["controle"]["anomalies"]) or "texte différent"), "alerte")
+    if reserve:                       # aucune source n'atteint le seuil : la meilleure est rendue, le seuil reste exigé ensuite
+        return retenir(*reserve)
     # 3) reconnaissance automatique : on cache les mots trop incertains plutôt que d'afficher une faute
     # les corrections du propriétaire passent AVANT de cacher les mots douteux (sinon une phrase à corriger
     # dont un mot est caché n'est plus reconnue) ; un mot corrigé est sûr
@@ -381,7 +409,7 @@ def niveau(w: dict, origine: str, cfg: dict) -> str:
     - reconnaissance automatique : selon la probabilité donnée par Whisper (seuils réglables)."""
     if w.get("corrige") or (origine in SOURCES_SURES and not w.get("reconnu")):
         return "elevee"
-    if origine.startswith(("paroles_en_ligne", "bibliotheque")) and not w.get("reconnu"):
+    if origine.startswith(("paroles_en_ligne", "bibliotheque", "paroles_2424")) and not w.get("reconnu"):
         return "elevee" if w.get("entendu", True) else "moyenne"
     if not any(ch.isalnum() for ch in w.get("mot", "")):
         return "incomprehensible"

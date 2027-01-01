@@ -915,7 +915,32 @@ def _relever(c: dict, etat: dict, rapport: dict, signature: dict | None, echec: 
         r["suspendre"] = echec
 
 
-def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
+def _refus_avant_montage(c: dict, etat: dict, params: dict, cfg: dict, prevision: dict, essais: list, log) -> bool:
+    """Contrôle avant montage refusé pour ce passage. Note le refus dans le relevé du morceau, puis : autre passage
+    (True : `c` est déplacé, le calage est à refaire) ou attente de paroles (False : rien n'est monté ; le morceau est
+    suspendu avec sa cause, sauf si une autre vidéo du même passage de montage vient de réussir ou s'il s'agit d'une reprise)."""
+    from . import avant_montage
+    e = avant_montage.essai(c, prevision)
+    essais.append(e)
+    etat.setdefault("paroles_refusees", []).append(e)
+    log(f"   contrôle avant montage : {' ; '.join(prevision['motifs'][:3])}", "alerte")
+    releve = next((x for x in etat.get("morceaux") or [] if x["code"] == c["code"]), None)
+    if releve and releve["passages"]:
+        releve["passages"][-1]["rapport"]["refus"] = e
+    pre = avant_montage.reglage(cfg)
+    limite = dict(pre, passages_max=1) if etat.get("paroles_en_attente") else pre     # morceau déjà en attente : pas d'autre recherche
+    deja = [(x["debut"], x["fin"]) for x in etat["paroles_refusees"]]
+    if avant_montage.suite(prevision, essais, limite, True) == "autre_passage" and _autre_passage(c, etat, params, cfg, deja, log):
+        return True
+    motif = avant_montage.motif_attente(essais)
+    reussi = any(x.get("source") == c.get("source") and x.get("texte") in ("tout", "paroles") and not x.get("essai") for x in etat["prets"])
+    if releve and not reussi and not params.get("refaire"):
+        releve["suspendre"], releve["cause"] = motif, e["cause"]
+        etat["paroles_en_attente"] = {"cause": e["cause"], "du_morceau": prevision["du_morceau"], "motif": motif}
+    return False
+
+
+def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log, essais: list | None = None) -> Path:
     fiche = artiste(cfg, c["artiste"])
     source = Path(c["source_fichier"])
     analyse = lire(TRAVAIL / "analyse.json", {})
@@ -928,6 +953,12 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
     mots = []
     if c["texte"] in ("tout", "paroles"):
         f_paroles = None
+        # 01/01 : contrôle AVANT montage (coupé par défaut). Seuils = ceux de la validation du compte de destination.
+        from . import avant_montage, validation
+        a_prevoir = avant_montage.reglage(cfg)["actif"] and not (c.get("demo") or params.get("essai") or params.get("identite"))
+        seuils = validation.reglage(cfg, params.get("compte") or None) if a_prevoir else None
+        essais = list(essais or [])
+        ecoute_auto = False                   # paroles trouvées et calées par le moteur (pas un texte validé mot à mot)
         # paroles déjà notées pour ce son (réglage `paroles_par_son` : fichier du son → fichier de paroles)
         if not params.get("paroles"):
             connu = (cfg.get("paroles_par_son") or {}).get(Path(c.get("source", "")).name)
@@ -971,7 +1002,7 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
             origine, langue = "fichier_mot_a_mot", "fr"
             log(f"   paroles mot à mot prises telles quelles ({len(mots)} mots)")
         else:
-            rapport, refuses = {}, []
+            rapport, refuses, ecoute_auto = {}, [(e["debut"], e["fin"]) for e in etat.get("paroles_refusees") or []], True
             from . import morceaux
             try:
                 signature = morceaux.signature(source)
@@ -979,11 +1010,12 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
                 signature = None
             while True:
                 try:
+                    connues = None if f_paroles else _paroles_connues(c, a_recaler)
                     mots, langue, origine = paroles.paroles_passage(
                         audio_p, d, cfg, f_paroles, c["debut"], log=log, fiche=fiche, titre=c.get("titre_son", ""),
                         rapide=bool(params.get("rapide")), rapport=rapport,
-                        lignes_connues=None if f_paroles else _paroles_connues(c, a_recaler),
-                        duree_morceau=(signature or {}).get("duree"))
+                        lignes_connues=connues,
+                        duree_morceau=(signature or {}).get("duree"), accord_vise=seuils["accord_min"] if seuils else None)
                     _relever(c, etat, rapport, signature)
                     break
                 except paroles.ParolesDefectueuses as e:
@@ -1030,6 +1062,15 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
             c["controle_paroles"]["niveau"] = {"defectueux": "rouge", "avertissement": "orange"}.get(ctl["etat"], "orange" if bil["a_verifier"] else "vert")
             if ctl["etat"] == "defectueux":
                 raise RuntimeError("paroles défectueuses avant montage : " + " ; ".join(x["detail"] for x in ctl["anomalies"]))
+            if a_prevoir and ecoute_auto:
+                # mêmes définitions que la validation : une vidéo promise au rouge pour ses paroles n'est pas montée
+                prev = avant_montage.prevoir(dict(c, duree=duree), seuils, mots, ecoute.get("entendus"),
+                                             texte_connu=bool(f_paroles or connues))
+                c["prevision_paroles"] = {k: prev[k] for k in ("ok", "motifs", "avertissements", "cause", "mesures")}
+                if not prev["ok"]:
+                    if _refus_avant_montage(c, etat, params, cfg, prev, essais, log):
+                        return monter_un(c, params, cfg, etat, log, essais)      # autre passage : écoute et calage refaits
+                    raise RuntimeError("paroles non conformes avant montage, vidéo non montée — " + avant_montage.motif_attente(essais))
     # en mise en page react, le haut est le visage du streamer : pas d'accroche sauf si demandée exprès
     style = (cfg.get("styles_paroles") or {}).get(c["mode"], "neon" if c["mode"] in ("lifestyle", "base") else "karaoke")
     # react (visage du streamer en haut) et style néon (comme l'exemple) : pas d'accroche sauf demandée exprès
@@ -1249,6 +1290,10 @@ def etape_montage() -> None:
             break
         try:
             log(f"[{i + 1}/{len(etat['candidats'])}] {c['artiste_nom']} — {mmss(c['debut'])} → {mmss(c['fin'])}")
+            attente = etat.get("paroles_en_attente") or {}
+            if attente.get("du_morceau") and c.get("texte") in ("tout", "paroles") and not c.get("demo"):
+                # le défaut tient au morceau entier (ex. aucun texte de référence) : inutile de réécouter chaque variante
+                raise RuntimeError("paroles non conformes avant montage, vidéo non montée — " + attente["motif"])
             fini = monter_un(c, params, cfg, etat, log)
             pb = controles.son_et_duree(fini, min(dmin, c["duree"]) if c.get("type") in ("impose", "tiktok") else dmin)
             if pb:

@@ -25,7 +25,8 @@ DEFAUT = {"actif": False, "arret": False, "humaine_obligatoire": False,
           "accord_min": 0.70,            # part des mots entendus affichés au bon moment, mesurée au montage
           "paroles_visibles_min": 0.70,  # part des instants vérifiés sur le fichier exporté où les paroles se voient
           "chant_visible_min": 0.85}
-OFFICIELLES = ("paroles_verifiees", "bibliotheque", "paroles_en_ligne", "fichier")   # texte de référence, pas une écoute seule
+# texte de référence, pas une écoute seule ; « paroles_2424 » = document reçu avec la campagne (morceaux.NOMS)
+OFFICIELLES = ("paroles_verifiees", "bibliotheque", "paroles_en_ligne", "fichier", "paroles_2424")
 ATTENTE = (None, "", "attente", "en_attente")
 
 
@@ -175,6 +176,51 @@ def ouverture_admise(c: dict, r: dict, preuve: bool) -> bool:
                 and str(ouv.get("motif") or "").startswith("confirmer que c'est bien l'artiste") and source_du_seul_artiste(c))
 
 
+def accord_mesure(c: dict) -> float | None:
+    """Part des mots entendus affichés au bon moment, telle que mesurée au montage (None = pas de mesure)."""
+    ctl = c.get("controle_paroles") if isinstance(c.get("controle_paroles"), dict) else None
+    return ((ctl or {}).get("mesures") or {}).get("accord")
+
+
+def motifs_paroles(c: dict, d: dict, r: dict) -> tuple[list[str], list[str]]:
+    """(rouges, oranges) des PAROLES d'une vidéo : texte de référence, mots cachés, synchronisation mesurée, passage.
+    Fonction pure, partagée par `niveau` (vidéo montée) et par le contrôle avant montage (vidéo pas encore rendue) :
+    les deux appliquent exactement les mêmes définitions et les mêmes seuils (`accord_min`)."""
+    rouges, oranges = [], []
+    defaut = calage.defaut_livre(c)
+    ctl = c.get("controle_paroles") if isinstance(c.get("controle_paroles"), dict) else None
+    niv = c.get("paroles_niveaux") or {}
+    caches = int(niv.get("faible") or 0) + int(niv.get("incomprehensible") or 0)
+    acc = accord_mesure(c)
+    legeres = [a for a in (ctl or {}).get("anomalies") or [] if a.get("gravite") != "grave"]
+    if defaut:
+        rouges.append("paroles mal synchronisées : " + defaut[:120])
+    if c.get("revision_paroles_requise") and not d.get("paroles_ok"):
+        rouges.append("paroles corrigées depuis le montage : nouvelle version requise")
+    if c.get("passage_doute") and not d.get("paroles_ok"):
+        rouges.append("passage du morceau incertain")
+    if not d.get("paroles_ok") and (c.get("paroles_mots") or c.get("paroles") or c.get("texte") in ("paroles", "tout")):
+        verifiees = c.get("paroles_source") == "paroles_verifiees" and not c.get("paroles_a_verifier")
+        if verifiees:                       # texte validé par le propriétaire pour ce passage : seul le rendu compte
+            oranges += [str(a.get("detail"))[:100] for a in legeres if a.get("genre") != "chant_inconnu"]
+        else:
+            if ctl is None:
+                rouges.append("contrôle des paroles indisponible")
+            if caches:
+                rouges.append(f"{caches} mot(s) trop incertain(s), cachés à l'écran")
+            if not _officielle(c.get("paroles_source")):    # même sans mot douteux : l'écoute seule ne prouve pas le texte
+                rouges.append("paroles transcrites à l'écoute, sans texte de référence")
+            if ctl is not None and acc is None:
+                rouges.append("synchronisation des paroles non mesurée")
+            elif acc is not None and acc < r["accord_min"]:
+                rouges.append(f"synchronisation incertaine ({int(acc * 100)} % des mots au bon moment, {int(r['accord_min'] * 100)} % exigés)")
+            if c.get("paroles_a_verifier"):
+                oranges.append(f"{int(niv.get('moyenne') or 0)} mot(s) à confiance moyenne sur {sum(int(v or 0) for v in niv.values())}"
+                               + (f", {int(acc * 100)} % des mots au bon moment" if acc is not None else ""))
+            oranges += [str(a.get("detail"))[:100] for a in legeres]
+    return rouges, oranges
+
+
 def niveau(c: dict, d: dict, cfg: dict, campagne: dict | None = None, compte: str | None = None, r: dict | None = None,
            conflit: dict | None = None, jour: str | None = None, double: bool = False) -> dict:
     """{niveau, motifs (rouges), avertissements (oranges), preuves}. Aucune écriture, aucune lecture réseau."""
@@ -270,38 +316,11 @@ def niveau(c: dict, d: dict, cfg: dict, campagne: dict | None = None, compte: st
             rouges.append("campagne terminée, suspendue ou sans budget")
         elif exploitation.brief_refuse(c, campagne):
             rouges.append("incompatible avec le brief de la campagne")
-    # ---- paroles
-    defaut = calage.defaut_livre(c)
-    ctl = c.get("controle_paroles") if isinstance(c.get("controle_paroles"), dict) else None
-    niv = c.get("paroles_niveaux") or {}
-    caches = int(niv.get("faible") or 0) + int(niv.get("incomprehensible") or 0)
-    acc = ((ctl or {}).get("mesures") or {}).get("accord")
-    legeres = [a for a in (ctl or {}).get("anomalies") or [] if a.get("gravite") != "grave"]
-    if defaut:
-        rouges.append("paroles mal synchronisées : " + defaut[:120])
-    if c.get("revision_paroles_requise") and not d.get("paroles_ok"):
-        rouges.append("paroles corrigées depuis le montage : nouvelle version requise")
-    if c.get("passage_doute") and not d.get("paroles_ok"):
-        rouges.append("passage du morceau incertain")
-    if not d.get("paroles_ok") and (c.get("paroles_mots") or c.get("paroles") or c.get("texte") in ("paroles", "tout")):
-        verifiees = c.get("paroles_source") == "paroles_verifiees" and not c.get("paroles_a_verifier")
-        if verifiees:                       # texte validé par le propriétaire pour ce passage : seul le rendu compte
-            oranges += [str(a.get("detail"))[:100] for a in legeres if a.get("genre") != "chant_inconnu"]
-        else:
-            if ctl is None:
-                rouges.append("contrôle des paroles indisponible")
-            if caches:
-                rouges.append(f"{caches} mot(s) trop incertain(s), cachés à l'écran")
-            if not _officielle(c.get("paroles_source")):    # même sans mot douteux : l'écoute seule ne prouve pas le texte
-                rouges.append("paroles transcrites à l'écoute, sans texte de référence")
-            if ctl is not None and acc is None:
-                rouges.append("synchronisation des paroles non mesurée")
-            elif acc is not None and acc < r["accord_min"]:
-                rouges.append(f"synchronisation incertaine ({int(acc * 100)} % des mots au bon moment, {int(r['accord_min'] * 100)} % exigés)")
-            if c.get("paroles_a_verifier"):
-                oranges.append(f"{int(niv.get('moyenne') or 0)} mot(s) à confiance moyenne sur {sum(int(v or 0) for v in niv.values())}"
-                               + (f", {int(acc * 100)} % des mots au bon moment" if acc is not None else ""))
-            oranges += [str(a.get("detail"))[:100] for a in legeres]
+    # ---- paroles (mêmes définitions que le contrôle AVANT montage : avant_montage.prevoir)
+    rp, op = motifs_paroles(c, d, r)
+    rouges += rp
+    oranges += op
+    acc = accord_mesure(c)
     rouges, oranges = list(dict.fromkeys(rouges)), list(dict.fromkeys(oranges))
     return {"niveau": "rouge" if rouges else "orange" if oranges else "vert", "motifs": rouges, "avertissements": oranges,
             "preuves": {"export": bool(isinstance(ex, dict) and ex.get("ok") is True), "paroles_source": c.get("paroles_source"),
