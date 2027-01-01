@@ -80,3 +80,17 @@ Détail et historique de chaque décision : `HISTORIQUE.md` (à lire seulement s
 - Récupération des sources (`musique/sources.py`) : banque → ressources → liens directs → YouTube Data API / MusicBrainz
   (recherche seulement) → demande à l'artiste. Drive : `musique/drive.py` (rien supprimé, archivage par déplacement).
 - Tests 2424 : `node --test --test-concurrency=1 outils/2424/tests/*.test.js`. Tests Python : `python3 -m pytest -q tests`.
+
+## Validation automatique (activée par le propriétaire le 01/01/2027 à 18 h 24)
+La validation personnelle du propriétaire est devenue FACULTATIVE (elle remplace l'ancienne règle « rien ne part sans
+validation ») ; ses décisions restent toujours prioritaires.
+- Code : `musique/validation.py`. Chaque vidéo reçoit un niveau : **vert** (tout conforme), **orange** (petite incertitude,
+  publiable avec avertissement), **rouge** (défaut bloquant ou contrôle obligatoire absent : jamais publiée seule).
+- Interrupteur : `validation_auto.actif` dans `config/reglages.json` (dépôt privé). Le couper arrête tout ; les vidéos déjà
+  dans Buffer y restent. Studio (`data/validation_auto.json`) peut seulement COUPER (général ou par compte), jamais allumer.
+- Une validation automatique (`approuve_par: "auto"`) est recontrôlée à chaque passage et juste avant l'envoi, et retirée si
+  elle ne tient plus. Une validation, un refus ou un blocage du propriétaire n'est jamais remplacé ni réactivé.
+- Le début avec l'artiste doit être PROUVÉ sur le fichier exporté (refus de M0233 le 01/01).
+- Réserve : `agence.chef.objectifs` (`couverture_heures` 168, `disponibles` 6, `preparation` 3) ; `fenetre_heures` 24.
+- `correction: false` : la correction automatique reste coupée (avec `agence.remontage_auto`) jusqu'à la décision du
+  propriétaire après l'observation du chantier 3. Les soumissions 2424 ne sont PAS concernées (interrupteur à part).
