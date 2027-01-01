@@ -149,3 +149,35 @@ def test_mac_par_tags_et_isrc(tmp_path: Path):
     assert {x["chemin"].split("/")[-1]: x["preuve"] for x in res} == {"piste01.m4a": "tags", "ArtisteA - Colombe.mp3": "nom"}
     res = r.depuis_mac([tmp_path], "artistea", "ArtisteA", "Colombe", sonde, isrc="FR-ZZZ-26-00001", lire_tags=lire)
     assert [(x["chemin"].split("/")[-1], x["preuve"], x["score"] >= 100) for x in res] == [("piste01.m4a", "ISRC", True)]
+
+
+def test_wetransfer_adresse_de_marque_et_adresse_dans_la_page():
+    from musique import deposer
+    assert deposer.wetransfer_ids("https://wetransfer.com/downloads/abc123/def456") == ("wetransfer.com", ["abc123", "def456"])
+    assert deposer.wetransfer_ids("https://marque.wetransfer.com/downloads/abc123/dest9/def456?t_exp=1") == ("marque.wetransfer.com", ["abc123", "dest9", "def456"])
+    assert deposer.wetransfer_ids("https://we.tl/t-xyz", 'x "https:\\/\\/marque.wetransfer.com\\/downloads\\/abc123\\/def456" y') == ("marque.wetransfer.com", ["abc123", "def456"])
+    assert deposer.wetransfer_ids("https://we.tl/t-xyz", "rien") is None
+    assert deposer.wetransfer_ids("https://exemple.com/downloads/a/b") is None
+
+
+def test_wetransfer_hote_de_marque_puis_hote_principal(monkeypatch, tmp_path):
+    from musique import deposer
+    appels = []
+
+    class Rep:
+        def __init__(self, url="", code=200, j=None, texte=""):
+            self.url, self.status_code, self._j, self.text, self.history, self.ok = url, code, j, texte, [1], code < 400
+        def json(self):
+            return self._j or {}
+
+    class S:
+        headers = {}
+        def get(self, url, **k):
+            return Rep("https://marque.wetransfer.com/downloads/abc123/def456")
+        def post(self, url, **k):
+            appels.append(url.split("/")[2])
+            return Rep(code=403) if "marque" in url else Rep(j={"direct_link": "https://d/f"})
+    monkeypatch.setattr(deposer.requests, "Session", S)
+    monkeypatch.setattr(deposer, "_telecharger", lambda lien, d, s: tmp_path / "ok.zip")
+    assert deposer.wetransfer("https://we.tl/t-x", tmp_path).name == "ok.zip"
+    assert appels == ["marque.wetransfer.com", "wetransfer.com"]

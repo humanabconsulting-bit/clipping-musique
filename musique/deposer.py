@@ -69,33 +69,60 @@ def _telecharger(url: str, dest: Path, session: requests.Session | None = None) 
     return dest
 
 
+def wetransfer_ids(adresse: str, page: str = "") -> tuple[str, list[str]] | None:
+    """(hôte, [transfert, (destinataire,) hachage]) d'une adresse WeTransfer finale, y compris les adresses « de marque »
+    (<nom>.wetransfer.com/downloads/…) ; à défaut, la première adresse de téléchargement citée dans la page."""
+    for u in [adresse] + re.findall(r'https?:(?:\\?/){2}[a-z0-9.-]*wetransfer\.com(?:\\?/)downloads(?:\\?/)[A-Za-z0-9/\\]+', page or ""):
+        pu = urlparse(u.replace("\\/", "/"))
+        parties = [x for x in pu.path.split("/") if x]
+        if "downloads" in parties and (pu.hostname or "").endswith("wetransfer.com"):
+            ids = parties[parties.index("downloads") + 1:]
+            if len(ids) >= 2:
+                return pu.hostname, ids[:3]
+    return None
+
+
 def wetransfer(url: str, dossier: Path) -> Path:
-    """Lien WeTransfer → fichier téléchargé (souvent un .zip)."""
+    """Lien WeTransfer → fichier téléchargé (souvent un .zip). 01/01/2027 : les liens courts mènent de plus en plus à une
+    adresse de marque (<nom>.wetransfer.com) ; l'appel de téléchargement se fait alors sur CET hôte, puis sur wetransfer.com.
+    Les erreurs disent ce qui s'est passé (code, hôte, redirections) sans jamais afficher le lien (journaux publics)."""
     s = requests.Session()
     s.headers.update(NAVIGATEUR)
     page = s.get(url, timeout=60, allow_redirects=True)
     finale = page.url
-    parties = [x for x in urlparse(finale).path.split("/") if x]
-    if "downloads" not in parties:
-        raise RuntimeError("lien WeTransfer non reconnu")  # le lien n'est jamais affiché (journaux publics)
-    ids = parties[parties.index("downloads") + 1:]
-    if len(ids) < 2:
-        raise RuntimeError("lien WeTransfer incomplet")
+    trouve = wetransfer_ids(finale, page.text)
+    if not trouve:
+        hote = urlparse(finale).hostname or "?"
+        raise RuntimeError(f"lien WeTransfer non reconnu (réponse {page.status_code}, hôte {hote.split('.')[-2] if '.' in hote else hote}, "
+                           f"{len(page.history)} redirection(s))")
+    hote, ids = trouve
     transfert, hachage = ids[0], ids[-1]
     corps = {"security_hash": hachage, "intent": "entire_transfer"}
     if len(ids) == 3:
         corps["recipient_id"] = ids[1]
-    entetes = {"x-requested-with": "XMLHttpRequest", "Content-Type": "application/json", "Origin": "https://wetransfer.com",
-               "Referer": finale}
     m = re.search(r'name="csrf-token" content="([^"]+)"', page.text)
-    if m:
-        entetes["x-csrf-token"] = m.group(1)
-    r = s.post(f"https://wetransfer.com/api/v4/transfers/{transfert}/download", json=corps, headers=entetes, timeout=60)
-    lien = (r.json() if r.ok else {}).get("direct_link")
-    if not lien:
-        raise RuntimeError(f"WeTransfer a refusé le téléchargement ({r.status_code}). Le lien a peut-être expiré "
-                           "(7 jours). Sinon : Google Drive en « Tous les utilisateurs disposant du lien ».")
-    return _telecharger(lien, dossier, s)
+    codes = []
+    for h in dict.fromkeys([hote, "wetransfer.com"]):
+        entetes = {"x-requested-with": "XMLHttpRequest", "Content-Type": "application/json", "Origin": f"https://{h}",
+                   "Referer": finale}
+        if m:
+            entetes["x-csrf-token"] = m.group(1)
+        try:
+            r = s.post(f"https://{h}/api/v4/transfers/{transfert}/download", json=corps, headers=entetes, timeout=60)
+        except requests.RequestException as e:
+            codes.append(type(e).__name__)
+            continue
+        codes.append(str(r.status_code))
+        try:
+            lien = (r.json() if r.ok else {}).get("direct_link")
+        except ValueError:
+            lien = None
+        if lien:
+            return _telecharger(lien, dossier, s)
+    if codes and all(c in ("404", "410") for c in codes):
+        raise RuntimeError(f"WeTransfer : lien expiré ou supprimé ({'/'.join(codes)})")
+    raise RuntimeError(f"WeTransfer a refusé le téléchargement ({'/'.join(codes)}). Le lien a peut-être expiré "
+                       "(7 jours). Sinon : Google Drive en « Tous les utilisateurs disposant du lien ».")
 
 
 def tiktok_son(url: str, dossier: Path) -> Path:

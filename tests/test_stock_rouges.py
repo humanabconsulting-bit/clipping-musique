@@ -55,3 +55,18 @@ def test_plafond_du_compte():
     r = monde([(A, "Morceau", OUV), (A, "Autre", SYNC)], attente_max_par_compte=2)
     assert r["besoins"][A]["plafond_attente"] and r["besoins"][A]["a_produire"] == 0
     assert r["besoins"][B]["a_produire"] > 0 and any(a["type"] == "attente" for a in r["alertes"])
+
+
+def test_pas_de_plafond_par_defaut_un_compte_ne_s_arrete_pas_pour_des_videos_en_attente():
+    r = monde([(A, "Morceau", OUV)] * 2 + [(A, "Autre", SYNC)] * 12)
+    assert not r["besoins"][A].get("plafond_attente") and r["besoins"][A]["a_produire"] > 0
+
+
+def test_artiste_en_attente_quand_plusieurs_morceaux_echouent_pour_la_meme_raison():
+    r = monde([(A, "Morceau", OUV), (A, "Morceau", OUV), (A, "Autre", OUV), (A, "Autre", OUV)])
+    assert [(a["compte"], a["cause"]) for a in r["stock"]["artistes"]] == [(A, "ouverture")]
+    assert not [j for j in r["jobs"] if j["compte"] == A]              # même artiste pour les deux morceaux : rien pour ce compte
+    assert [j for j in r["jobs"] if j["compte"] == B]                  # l'autre compte continue
+    assert any(a["type"] == "artiste_suspendu" for a in r["alertes"])
+    r = monde([(A, "Morceau", OUV), (A, "Morceau", OUV), (A, "Autre", SYNC), (A, "Autre", SYNC)])
+    assert r["stock"]["artistes"] == []                                 # raisons différentes : morceaux seulement

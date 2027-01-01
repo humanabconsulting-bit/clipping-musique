@@ -116,3 +116,15 @@ validation ») ; ses décisions restent toujours prioritaires.
   ou la banque du seul artiste (aucun invité connu sur ce fichier, aucune annotation par passage) et si un visage est retrouvé
   au début du fichier exporté. Plusieurs visages, clip avec un invité, photo, doute ou lecture impossible = reste rouge.
 - Une validation automatique ne « confirme » jamais une source : seules les validations du propriétaire le font.
+
+## Vidéos rouges et production (décisions du propriétaire, 01/01/2027 au soir)
+- Une vidéo rouge ne compte jamais dans la réserve. Le chef d'agence classe le stock de chaque compte : publiables, programmées,
+  publiées, en fabrication, corrigeables (correction automatique allumée), en attente du propriétaire, inutilisables (`chef.sante`).
+- Un morceau dont 2 vidéos échouent pour la même raison sur un compte (ou 3 toutes raisons confondues) est mis en attente sur CE
+  compte seulement ; les autres morceaux et l'autre compte continuent. Il reprend seul dès que ses vidéos bloquées sont réglées
+  (validées, refusées, corrigées), ou par `agence.chef.stock.reprises`.
+- 2 morceaux d'un même artiste suspendus pour la même raison sur un compte (ex. plus d'ouverture propre) : l'artiste y est mis
+  en attente pour cette raison ; les autres artistes et l'autre compte continuent.
+- Des vidéos qui attendent le propriétaire n'arrêtent JAMAIS un compte entier (pas de plafond par défaut, `attente_max_par_compte: 0`).
+- Réglages : `agence.chef.stock` (`rouges_meme_cause`, `rouges_max_par_piste`, `morceaux_meme_cause_artiste`,
+  `attente_max_par_compte`, `reprises`).

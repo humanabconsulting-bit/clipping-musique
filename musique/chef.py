@@ -30,7 +30,10 @@ DEFAUT = {
     # mis en attente (les autres morceaux continuent) ; il reprend seul quand ses vidéos bloquées sont réglées.
     "stock": {"rouges_meme_cause": 2,      # vidéos rouges d'un même morceau et d'un même compte, pour la même raison → suspendu
               "rouges_max_par_piste": 3,   # … ou toutes raisons confondues
-              "attente_max_par_compte": 12,   # vidéos en attente de toi sur un compte : au-delà, plus de commande pour ce compte
+              "morceaux_meme_cause_artiste": 2,   # morceaux d'un artiste suspendus pour la même raison sur un compte → l'artiste
+                                                  # y est mis en attente pour cette raison (ex. plus d'ouverture propre)
+              "attente_max_par_compte": 0,   # 0 = pas de plafond (décision du 01/01 au soir : des vidéos qui attendent le
+                                             # propriétaire n'arrêtent jamais un compte entier) ; > 0 = plafond voulu
               "reprises": []},             # « artiste/morceau » ou « artiste/morceau@compte » : un nouvel essai autorisé
 }
 NEUTRE = 0.5
@@ -172,7 +175,13 @@ def sante(cfg: dict, tableau: dict, clips: list[dict], decisions: dict, reg: dic
         repris = {f"{artiste}/{morceau}".lower(), f"{artiste}/{morceau}@{nom}".lower()} & libres
         p["suspendue"] = not repris and (n >= st["rouges_meme_cause"] or len(p["codes"]) >= st["rouges_max_par_piste"])
         p["cause"] = cause if n >= st["rouges_meme_cause"] else "plusieurs raisons"
-    return {"comptes": {n: dict(k) for n, k in comptes.items()}, "pistes": pistes}
+    artistes = {}
+    par_artiste = Counter((artiste, nom, p["cause"]) for ((artiste, _), nom), p in pistes.items()
+                          if p["suspendue"] and p["cause"] != "plusieurs raisons")
+    for (artiste, nom, cause), n in par_artiste.items():
+        if n >= st["morceaux_meme_cause_artiste"] and f"{artiste}@{nom}".lower() not in libres and artiste.lower() not in libres:
+            artistes[(artiste, nom)] = {"cause": cause, "morceaux": n}
+    return {"comptes": {n: dict(k) for n, k in comptes.items()}, "pistes": pistes, "artistes": artistes}
 
 
 def besoins_comptes(cfg: dict, tableau: dict, plan: dict, en_production: dict, now: datetime, etat_stock: dict | None = None) -> dict:
@@ -209,7 +218,8 @@ def besoins_comptes(cfg: dict, tableau: dict, plan: dict, en_production: dict, n
                            and not v.get("double") and not v.get("conflit_extraits") and k not in places
                            and not (auto and v.get("niveau") == "rouge"))
         attente = ((etat_stock or {}).get("comptes") or {}).get(nom, {}).get("attente_humaine", 0)
-        plein = etat_stock is not None and attente >= regles(cfg)["stock"]["attente_max_par_compte"]
+        plafond = int(regles(cfg)["stock"]["attente_max_par_compte"] or 0)
+        plein = etat_stock is not None and plafond > 0 and attente >= plafond
         if plein:
             ouvert_prod = False
         else:
@@ -359,7 +369,7 @@ def repartir(besoins: dict, lot: list[dict], camps: dict, scores: dict, stock: C
         ok = camps[p["campagne"]].get("comptes_compatibles")
         n = jobs.get((id(p), nom), {}).get("nb", 0)
         return places[id(p)] > faits[id(p)] and (not ok or nom in ok) and n < r["videos_max_par_montage"] \
-            and (cle(p), nom) not in (suspendues or ()) \
+            and (cle(p), nom) not in (suspendues or ()) and (p.get("artiste"), nom) not in (suspendues or ()) \
             and (n or len(jobs) < r["montages_max_par_cycle"])
 
     def valeur(p, nom):
@@ -446,7 +456,7 @@ def passage(cfg: dict, camps: dict, evals: dict, clips: list[dict], decisions: d
     complet = planning(cfg, tableau, clips, decisions, camps, reg, now, r["objectifs"]["couverture_heures"], True, notes, True)
     etat_stock = sante(cfg, tableau, clips, decisions, reg, prod)
     besoins = besoins_comptes(cfg, tableau, complet, prod, now, etat_stock)
-    suspendues = {k for k, p in etat_stock["pistes"].items() if p["suspendue"]}
+    suspendues = {k for k, p in etat_stock["pistes"].items() if p["suspendue"]} | set(etat_stock["artistes"])
     stock = Counter(prod_son)
     par_code = {c["code"]: c for c in clips if c.get("code")}
     for code, v in tableau["videos"].items():
@@ -459,6 +469,9 @@ def passage(cfg: dict, camps: dict, evals: dict, clips: list[dict], decisions: d
             alertes.append({"type": "morceau_suspendu", "compte": nom, "artiste": artiste, "morceau": morceau, "cause": p["cause"],
                             "codes": sorted(p["codes"]),
                             "texte": f"{nom} : {morceau} en attente, {len(p['codes'])} vidéo(s) bloquée(s) ({p['cause']})"})
+    for (artiste, nom), a in sorted(etat_stock["artistes"].items()):
+        alertes.append({"type": "artiste_suspendu", "compte": nom, "artiste": artiste, "cause": a["cause"],
+                        "texte": f"{nom} : {artiste} en attente ({a['morceaux']} morceaux bloqués : {a['cause']})"})
     for nom, b in besoins.items():
         if b.get("plafond_attente"):
             alertes.append({"type": "attente", "compte": nom, "nombre": b["attente_humaine"],
@@ -481,7 +494,8 @@ def passage(cfg: dict, camps: dict, evals: dict, clips: list[dict], decisions: d
     for code, x in complet["collisions"].items():
         alertes.append({"type": "collision", "code": code, "texte": f"{code} : trop proche de {x[0]['avec']}, qui sort le même jour ({x[0]['compte']})"})
     return {"maj": now.isoformat(timespec="seconds"), "besoins": besoins, "classement": dict(sorted(scores.items(), key=lambda x: -x[1]["note"])),
-            "jobs": jobs, "refus": refus, "stock": {"comptes": etat_stock["comptes"], "suspendues": [
+            "jobs": jobs, "refus": refus, "stock": {"comptes": etat_stock["comptes"], "artistes": [
+                {"artiste": a, "compte": n, **v} for (a, n), v in sorted(etat_stock["artistes"].items())], "suspendues": [
                 {"artiste": a, "morceau": m, "compte": n, "cause": p["cause"], "codes": sorted(p["codes"])}
                 for ((a, m), n), p in sorted(etat_stock["pistes"].items(), key=lambda x: str(x[0])) if p["suspendue"]]},
             "planning": valide, "planning_avec_examen": complet, "alertes": alertes}
