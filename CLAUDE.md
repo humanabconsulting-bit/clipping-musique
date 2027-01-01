@@ -141,3 +141,15 @@ validation ») ; ses décisions restent toujours prioritaires.
   publication sans soumission confirmée, montage en cours, passage à conserver pas encore extrait, fichier absent ou empreinte non prouvée.
 - Vue privée pour Studio : `python -m musique.bibliotheque --ecrire` → `data/bibliotheque_vue.json` (branchée sur aucun workflow
   tant que le propriétaire n'a pas validé la mise en service). Journaux : compteurs seulement.
+- Conditions STRICTES (01/01 au soir, `validation.ouverture_refus`), toutes exigées : une seule personne ; visage ≥ 0,20 de la
+  hauteur au montage (`ouverture_visage_min`) ; `net` vrai dans la fiche (fiche ancienne sans `net` = non prouvé) ; visage ≥ 0,12
+  sur la PREMIÈRE image du fichier exporté (`ouverture_visage_export_min`) ; miniature non remplacée après le montage ; passage
+  jamais corrigé par le propriétaire. Ces seuils ont un plancher : on peut les durcir dans les réglages, jamais les baisser.
+- Identité : « confirmee » (validée par le propriétaire, ou annotation) n'est jamais confondue avec « probable » (acceptée par la
+  règle) : écrit dans `niveau()["ouverture"]`, `controle_auto.ouverture` et `validation_auto.ouverture` de la décision.
+- Bibliothèque durable `data/ouvertures_validees.json` (dépôt PRIVÉ, `musique/ouvertures_validees.py`) : passages validés
+  personnellement par le propriétaire et passages qu'il a corrigés (« ce n'est pas l'artiste »), jamais retirés, jamais
+  alimentés par une validation automatique. Mise à jour : `python -m musique.ouvertures_validees`.
+- Au montage, une ouverture propre est cherchée dans TOUTE la matière de l'artiste avant d'en rendre une incertaine ; s'il n'en
+  reste aucune, la fiche porte `ouverture.epuisee` (jamais de correction automatique en boucle). `ouvertures_validees.restantes(clé)`
+  donne le nombre maximum d'ouvertures propres encore libres (None = inconnu).

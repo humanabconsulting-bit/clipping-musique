@@ -648,7 +648,7 @@ def _choix_football(c: dict, params: dict, cfg: dict, source: Path, segs_beat: l
 
 def _ouvrir_sur_artiste(c: dict, choix: list[dict], params: dict, cfg: dict, qmin: int, faits: list, log) -> list[dict]:
     """31/12 (chantier 4) : le 1er plan montre l'artiste, clairement. Le reste du montage n'est pas touché."""
-    from . import artistes_sources, ouverture
+    from . import artistes_sources, ouverture, ouvertures_validees, validation
     if c.get("demo") or not choix or choix[0]["origine"] == "football" or cfg.get("ouverture_artiste", True) is not True:
         return choix
     memes = variantes.meme_son(faits, c["artiste"], c.get("titre_son", ""), c["code"])
@@ -663,6 +663,7 @@ def _ouvrir_sur_artiste(c: dict, choix: list[dict], params: dict, cfg: dict, qmi
             vue = ouverture.fenetres(ouverture.analyser(Path(visuels.chemin_plan(p0))), min(d, 1.5), max(0.0, t0 - 0.3), t0 + min(d, 1.5) + 0.3)
             if any(f["net"] for f in vue):
                 c["ouverture"] = {"exigee": True, "a_verifier": not vue[0]["seul"], "source": choix[0]["nom"], "visage": vue[0]["taille"],
+                                  "seul": vue[0]["seul"], "net": bool(vue[0]["net"]), "identite": "fournie" if vue[0]["seul"] else "a_confirmer",
                                   "motif": "" if vue[0]["seul"] else "confirmer que c'est bien l'artiste sur la première image"}
                 return choix
         except Exception as e:  # noqa: BLE001
@@ -684,7 +685,17 @@ def _ouvrir_sur_artiste(c: dict, choix: list[dict], params: dict, cfg: dict, qmi
     plans = [p for p in plans if not artistes_sources.exclu(artistes_sources.profil_fichier(
         p["nom"].split("#")[0], c["artiste"], clips, morceaux_, ann), permis)]
 
-    sures = ouverture.confirmees(clips, lire(DATA / "decisions.json", {}) or {})
+    decisions = lire(DATA / "decisions.json", {}) or {}
+    sures = ouverture.confirmees(clips, decisions)
+    # 01/01 : bibliothèque durable des passages validés / corrigés par le propriétaire (mise à jour ici en mémoire seulement :
+    # le fichier est écrit par `python -m musique.ouvertures_validees`, au passage du chef d'agence)
+    biblio = ouvertures_validees.lire_biblio()
+    ouvertures_validees.mettre_a_jour(biblio, clips, decisions, datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    for nom_, lot_ in ouvertures_validees.confirmes(biblio, c["artiste"]).items():
+        sures.setdefault(nom_, []).extend(lot_)
+    corriges = ouvertures_validees.exclus(biblio, c["artiste"])
+    for nom_ in list(sures):        # une correction passe avant une validation du même passage
+        sures[nom_] = [(a, b) for a, b in sures[nom_] if not any(a < y and x < b for x, y in corriges.get(nom_, []))]
     officielles = ouverture.officielles(lire(DATA / "medias.json", {}))
     plans = [dict(p, officiel=p["nom"].split("#")[0] in officielles) for p in plans]
 
@@ -707,17 +718,19 @@ def _ouvrir_sur_artiste(c: dict, choix: list[dict], params: dict, cfg: dict, qmi
         if not vue:
             raise RuntimeError(f"ouverture demandée : aucun visage assez visible à {t} s dans {nom}")
         c["ouverture"] = {"exigee": True, "a_verifier": not vue["net"], "source": p["nom"], "visage": vue["taille"], "gros_plan": vue["gros_plan"],
-                          "seul": vue["seul"], "choisie": True, "motif": "" if vue["net"] else "vérifier que le visage est assez visible sur la première image"}
+                          "seul": vue["seul"], "net": bool(vue["net"]), "choisie": True, "identite": "choisie", "motif": "" if vue["net"] else "vérifier que le visage est assez visible sur la première image"}
         log(f"   ouverture choisie : {nom} à {t} s (visage {vue['taille']})")
         return [{"nom": p["nom"], "plan": dict(p, centre_visage=vue["centre"]), "depart": round(t - float(p.get("debut") or 0), 2),
                  "duree": round(d, 3), "origine": "artiste"}] + choix[1:]
     neuf = ouverture.choisir(plans, d, visuels.chemin_plan, analyses, variantes.ouvertures(memes),
                              [(x.get("empreinte") or {}).get("debut") for x in tous], variantes.empreinte_source,
-                             seul, pris=dedans, log=log)
+                             seul, pris=dedans, log=log, exclus=corriges,
+                             visage_min=validation.reglage(cfg, c.get("compte_cible"))["ouverture_visage_min"])
     ecrire(memoire, analyses)
     ecrire(TRAVAIL / memoire.name, analyses)         # la sauvegarde repart des données à jour : copie gardée à part
     if not neuf:
-        c["ouverture"] = {"exigee": True, "a_verifier": True, "motif": "aucune image claire et inédite de l'artiste dans sa banque"}
+        c["ouverture"] = {"exigee": True, "a_verifier": True, "epuisee": True, "identite": "a_confirmer",
+                          "motif": "aucune image claire et inédite de l'artiste dans sa banque"}
         log("   ouverture : aucune image claire de l'artiste → à vérifier dans Studio", "alerte")
         return choix
     c["ouverture"] = dict(neuf.pop("ouverture"), exigee=True, source=neuf["nom"])
@@ -1315,6 +1328,10 @@ def etape_montage() -> None:
                 # miniature en double : on remplace SEULEMENT l'ouverture (≈ 0,5 s), le reste du montage est gardé
                 fini = _corriger_ouverture(c, fini, deja_faits, log) or fini
                 c.update(fichier=fini.name, chemin=str(fini), taille_mo=round(fini.stat().st_size / 1e6, 2))
+                if c.get("ouverture_corrigee") and (c.get("ouverture") or {}).get("exigee"):
+                    # 01/01 : la première image n'est plus celle qui a été mesurée → jamais acceptée sans le propriétaire
+                    c["ouverture"].update(a_verifier=True, identite="a_confirmer",
+                                          motif="miniature remplacée après le montage : confirmer la première image")
             rendu = c.pop("_rendu", None) or {}
             if not c.get("demo") and c["mode"] != "react":
                 # contrôle du fichier RÉELLEMENT exporté, après un éventuel changement de miniature
@@ -1327,7 +1344,8 @@ def etape_montage() -> None:
                     for m in x["motifs"] + x["avertissements"]:
                         log(f"   contrôle du fichier exporté : {m}", "alerte")
                     if "artiste non confirmé sur les premières images" in x["avertissements"]:
-                        c["ouverture"].update(a_verifier=True, motif="artiste non confirmé sur les premières images de l'export")
+                        c["ouverture"].update(a_verifier=True, identite="a_confirmer",
+                                              motif="artiste non confirmé sur les premières images de l'export")
                 except Exception as e:  # noqa: BLE001
                     c["controle_export"] = {"ok": None, "motifs": [], "avertissements": [f"contrôle impossible ({type(e).__name__})"]}
             emp, autres = _registre(etat, c)      # contrôle APRÈS montage : ce qui reste commun impose un autre jour

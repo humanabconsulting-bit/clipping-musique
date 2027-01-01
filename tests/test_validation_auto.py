@@ -223,28 +223,93 @@ def test_debut_avec_artiste_prouve():
 
 
 def test_ouverture_artiste_seul_acceptee_seulement_dans_le_cas_etroit(monkeypatch):
-    """01/01 : décision du propriétaire. Une seule personne, source du seul artiste, visage retrouvé sur l'export → orange."""
-    from musique import artistes_sources as src
+    """01/01 : décision du propriétaire. Conditions STRICTES, toutes exigées → orange « probable » ; sinon rouge."""
+    from musique import artistes_sources as src, ouvertures_validees as ov
     profils = {"art_clip.mp4": {"artistes": {"art"}, "origine": "nom"}, "art_feat.mp4": {"artistes": {"art", "autre"}, "origine": "nom"},
                "art_annote.mp4": {"artistes": {"art"}, "origine": "annotation", "passages": [{"debut": 0, "fin": 3}]}}
     monkeypatch.setattr(src, "contexte", lambda *a, **k: (set(), {}, [], {}))
     monkeypatch.setattr(src, "profil_fichier", lambda nom, *a: profils.get(nom, {"artistes": set(), "origine": "inconnu"}))
+    biblio = ov.vide()
+    monkeypatch.setattr(ov, "lire_biblio", lambda *a: biblio)
     MOTIF = "confirmer que c'est bien l'artiste sur la première image"
     OUI = {**CFG, "validation_auto": {"actif": True, "ouverture_artiste_seul": True}}
 
-    def cas(cfg=OUI, **ouv):
-        base = {"exigee": True, "a_verifier": True, "seul": True, "visage": 0.4, "rang": 1, "source": "art_clip.mp4", "motif": MOTIF}
-        return clip(ouverture={**base, **ouv})
+    def cas(export=None, **ouv):
+        base = {"exigee": True, "a_verifier": True, "seul": True, "net": True, "visage": 0.4, "rang": 1, "source": "art_clip.mp4", "motif": MOTIF}
+        c = clip(ouverture={**base, **ouv}, plans=[{"nom": "art_clip.mp4", "debut_source": 12.0, "duree": 1.0}])
+        c["controle_export"]["ouverture"] = {"visage_debut": True, "tailles": [0.3, 0.3, 0.3, 0.3, 0.3, 0.3], "vues": 6, **(export or {})}
+        return c
     n = niv(cas(), cfg=OUI)
-    assert n["niveau"] == "orange" and any("ouverture non confirmée" in a for a in n["avertissements"])
+    assert n["niveau"] == "orange" and any("ouverture PROBABLE" in a for a in n["avertissements"])
+    assert n["ouverture"] == n["preuves"]["ouverture"] == "probable"                # jamais « confirmée »
     assert niv(cas(), cfg=ON)["niveau"] == "rouge"                                  # interrupteur coupé par défaut
     for refus in ({"seul": False}, {"source": "art_feat.mp4"}, {"source": "art_annote.mp4"}, {"source": "autre_clip.mp4"},
-                  {"rang": 4}, {"net": False}, {"visage": 0}, {"source": ""},
+                  {"rang": 4}, {"net": False}, {"visage": 0}, {"source": ""}, {"visage": 0.19}, {"visage": "x"}, {"epuisee": True},
+                  {"net": None},                                                    # fiche ancienne : netteté non prouvée
                   {"motif": "aucune image claire et inédite de l'artiste dans sa banque"}):
-        assert niv(cas(**refus), cfg=OUI)["niveau"] == "rouge", refus
-    pas_vu = cas()
-    pas_vu["controle_export"]["ouverture"] = {"visage_debut": False}                # preuve sur le fichier exporté toujours exigée
-    assert niv(pas_vu, cfg=OUI)["niveau"] == "rouge"
+        r = niv(cas(**refus), cfg=OUI)
+        assert r["niveau"] == "rouge" and r["ouverture"] == "a_confirmer", refus
+    for export in ({"visage_debut": False}, {"tailles": [0.11, 0.4, 0.4]}, {"tailles": []}, {"tailles": None},
+                   {"premiere": {"taille": 0.3, "visages": 2, "de_face": True}}):  # la PREMIÈRE image du fichier exporté
+        assert niv(cas(export), cfg=OUI)["niveau"] == "rouge", export
+    assert niv(cas({"premiere": {"taille": 0.3, "visages": 1, "de_face": True}}), cfg=OUI)["niveau"] == "orange"
+    # fiche ancienne sans `net` : admise seulement si la première image exportée a été mesurée de face
+    assert niv(cas({"premiere": {"taille": 0.3, "visages": 1, "de_face": True}}, net=None), cfg=OUI)["niveau"] == "orange"
+    assert niv(cas({"premiere": {"taille": 0.3, "visages": 1, "de_face": None}}, net=None), cfg=OUI)["niveau"] == "rouge"
+    assert any("fiche ancienne" in m for m in niv(cas(net=None), cfg=OUI)["motifs"])
+    remplacee = cas()
+    remplacee["ouverture_corrigee"] = {"depuis_plan": 3, "secondes": 0.5}           # miniature changée après les mesures
+    assert niv(remplacee, cfg=OUI)["niveau"] == "rouge"
+    sure = cas(a_verifier=False, motif="")
+    assert niv(sure, cfg=OUI)["ouverture"] == "confirmee"
+    sure["ouverture_corrigee"] = {"depuis_plan": 3, "secondes": 0.5}
+    assert niv(sure, cfg=OUI)["niveau"] == "rouge" and niv(sure, {"ouverture_ok": True}, cfg=OUI)["niveau"] == "vert"
     assert niv(cas(), {"statut": "rejete"}, cfg=OUI)["niveau"] == "rouge"           # un refus du propriétaire passe avant
+    assert niv(cas(), {"ouverture_ok": True}, cfg=OUI)["ouverture"] == "confirmee"
+    # passage corrigé par le propriétaire dans une autre vidéo (« ce n'est pas l'artiste ») : plus jamais accepté seul
+    biblio["artistes"]["art"] = {"passages": [{"source": "art_clip.mp4", "debut": 11.0, "fin": 12.5, "etat": "exclu", "code": "M0001"}]}
+    assert niv(cas(), cfg=OUI)["niveau"] == "rouge"
+    biblio["artistes"].clear()
+    monkeypatch.setattr(ov, "lire_biblio", lambda *a: 1 / 0)                        # bibliothèque illisible = refusé
+    assert niv(cas(), cfg=OUI)["niveau"] == "rouge"
+    monkeypatch.setattr(ov, "lire_biblio", lambda *a: biblio)
     monkeypatch.setattr(src, "profil_fichier", lambda *a: 1 / 0)                    # lecture impossible = refusé
     assert niv(cas(), cfg=OUI)["niveau"] == "rouge"
+
+
+def test_seuils_de_l_ouverture_jamais_abaisses():
+    r = lambda **k: validation.reglage({"validation_auto": {"actif": True, **k}}, None, {})  # noqa: E731
+    assert r()["ouverture_visage_min"] == 0.20 and r()["ouverture_visage_export_min"] == 0.12
+    assert r(ouverture_visage_min=0.05, ouverture_visage_export_min=0.01)["ouverture_visage_min"] == 0.20
+    assert r(ouverture_visage_export_min=0.01)["ouverture_visage_export_min"] == 0.12
+    assert r(ouverture_visage_min=0.3)["ouverture_visage_min"] == 0.3               # durcir reste permis
+    assert r(ouverture_visage_min="grand")["arret"] is True                         # réglage abîmé = arrêté
+
+
+def test_ouverture_probable_ecrite_dans_la_decision(monkeypatch):
+    from musique import artistes_sources as src, ouverture, ouvertures_validees as ov
+    monkeypatch.setattr(src, "contexte", lambda *a, **k: (set(), {}, [], {}))
+    monkeypatch.setattr(src, "profil_fichier", lambda nom, *a: {"artistes": {"art"}, "origine": "nom"})
+    monkeypatch.setattr(ov, "lire_biblio", lambda *a: ov.vide())
+    cfg = {**CFG, "validation_auto": {"actif": True, "ouverture_artiste_seul": True}}
+    c = clip("M0950", ouverture={"exigee": True, "a_verifier": True, "seul": True, "net": True, "visage": 0.4, "rang": 3,
+                                 "source": "art_x.mp4", "motif": "confirmer que c'est bien l'artiste sur la première image"},
+             plans=[{"nom": "art_x.mp4", "debut_source": 3.0, "duree": 1.0}])
+    c["controle_export"]["ouverture"] = {"visage_debut": True, "tailles": [0.3] * 6, "vues": 6}
+    dec = {"M0950": {"campagne": "k1"}}
+    r = validation.passer(cfg, [c], dec, CAMP, {"videos": {"M0950": {"etat": "examiner", "compte": "@a"}}}, "t1", {}, "2027-01-02")
+    assert r["validees"] == ["M0950"] and dec["M0950"]["validation_auto"]["ouverture"] == "probable"
+    assert dec["M0950"]["controle_auto"]["ouverture"] == "probable"
+    # une ouverture seulement probable ne devient jamais un passage confirmé de la bibliothèque
+    biblio = ov.vide()
+    assert ov.mettre_a_jour(biblio, [c], dec, "t2") == [] and ouverture.confirmees([c], dec) == {}
+    # matière épuisée : jamais de demande automatique « changer la première image » (elle redonnerait la même vidéo rouge)
+    sans = clip("M0951", ouverture={"exigee": True, "a_verifier": True, "epuisee": True, "seul": False, "net": True, "visage": 0.3,
+                                    "rang": 3, "source": "art_y.mp4", "motif": "plus aucune ouverture propre et inédite"})
+    avec = clip("M0952", ouverture={**sans["ouverture"], "epuisee": False})
+    corr = {**cfg, "validation_auto": {**cfg["validation_auto"], "correction": True}}
+    dec = {k: {"campagne": "k1"} for k in ("M0951", "M0952")}
+    tab = {"videos": {k: {"etat": "examiner", "compte": "@a"} for k in ("M0951", "M0952")}}
+    r = validation.passer(corr, [sans, avec], dec, CAMP, tab, "t1", {}, "2027-01-02")
+    assert r["corrections"] == ["M0952"] and "a_refaire" not in dec["M0951"]
+    assert [i["code"] for i in r["interventions"]] == ["M0951"]
