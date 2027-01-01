@@ -44,8 +44,8 @@ def classe(m: dict, choix: dict) -> tuple[str, str]:
     if mid in (choix.get("permanents") or {}):
         return "permanente", "choisie par le propriétaire"
     lieux = [_fichier(e)[0] for e in m.get("emplacements") or []]
-    if any(t.startswith(PERMANENTS) and not t.startswith("banque-") or t == "banque-generale" for t in lieux):
-        return "permanente", "bibliothèque permanente (lifestyle, football, séries, références, musiques)"
+    if any(t.startswith(PERMANENTS) for t in lieux) and not m.get("campagnes"):
+        return "permanente", "bibliothèque permanente (banque d'artiste, lifestyle, football, séries, références, musiques)"
     if any(str(o).casefold().split("/")[0].removeprefix("drive:") in DOSSIERS_PERMANENTS for o in m.get("origines") or []):
         return "permanente", "déposée dans un dossier permanent de Google Drive"
     if m.get("type") in EPHEMERES and m.get("campagnes"):
@@ -147,8 +147,27 @@ def contexte(now, medias, clips, decisions, campagnes, cfg, assets, choix=None, 
             "refs": references(clips, decisions, cfg), "ou": ou, "choix": choix or {}, "en_cours": en_cours or {}}
 
 
-def inventaire(medias: dict, x: dict) -> dict:
-    fiches = [fiche(m, x) for m in (medias.get("medias") or {}).values() if isinstance(m, dict)]
+def hors_registre(medias: dict, x: dict, banque: dict | None = None) -> list[dict]:
+    """Fichiers des bibliothèques permanentes (banques d'artistes, lifestyle, football, séries, musiques) que le registre
+    des campagnes ne connaît pas : ils entrent dans la même vue, sans second registre (identifiant = leur emplacement)."""
+    connus = {_fichier(e) for m in (medias.get("medias") or {}).values() if isinstance(m, dict) for e in m.get("emplacements") or []}
+    out = []
+    for nom, lot in x["ou"].items():
+        for a in lot:
+            if not a["tag"].startswith(PERMANENTS) or (a["tag"], nom) in connus:
+                continue
+            info = ((banque or {}).get(a["tag"]) or {}).get(nom) or {}
+            cle = info.get("artiste") or (a["tag"].split("-", 1)[1] if a["tag"].startswith("banque-") and a["tag"] != "banque-generale" else "")
+            sorte = info.get("type") or a["tag"].split("-", 1)[-1]
+            out.append({"id": f"{a['tag']}/{nom}", "artiste": cle, "type": sorte, "titre": "", "nom_fichier": nom,
+                        "origines": ["banque"], "autorisation": "banque du propriétaire", "sha256": str(a.get("digest") or "").removeprefix("sha256:"),
+                        "resolution": f"{min(info['largeur'], info['hauteur'])}p" if info.get("largeur") and info.get("hauteur") else None,
+                        "duree": info.get("duree"), "emplacements": [f"release:{a['tag']}/{nom}"], "campagnes": []})
+    return out
+
+
+def inventaire(medias: dict, x: dict, banque: dict | None = None) -> dict:
+    fiches = [fiche(m, x) for m in [*(medias.get("medias") or {}).values(), *hors_registre(medias, x, banque)] if isinstance(m, dict)]
     par = {}
     for f in fiches:
         for a in f["artistes"] or ["?"]:
@@ -184,12 +203,16 @@ def main(argv=None) -> int:
     from .conservation import lister_assets
     p = argparse.ArgumentParser(description="Simulation de la bibliothèque (aucune suppression, rien d'écrit)")
     p.add_argument("--campagne", default="")
+    p.add_argument("--ecrire", action="store_true", help="écrit la vue privée data/bibliotheque_vue.json (lue par Studio)")
     a = p.parse_args(argv)
     now = datetime.now(timezone.utc)
     x = contexte(now, lire(DATA / "medias.json", {}), lire(DATA / "clips.json", []), lire(DATA / "decisions.json", {}),
                  (lire(DATA / "campagnes.json", {}) or {}).get("campagnes") or {}, reglages(), lister_assets(),
                  lire(DATA / "bibliotheque.json", {}), (lire(DATA / "agence.json", {}) or {}).get("en_cours"))
-    r = inventaire(lire(DATA / "medias.json", {}), x)
+    r = inventaire(lire(DATA / "medias.json", {}), x, lire(DATA / "banque.json", {}))
+    if a.ecrire:
+        from .commun import ecrire
+        ecrire(DATA / "bibliotheque_vue.json", r)
     if a.campagne:
         r["ressources"] = [f for f in r["ressources"] if a.campagne in f["campagnes"]]
     print("BIBLIOTHEQUE", json.dumps({k: len([f for f in r["ressources"] if f["etat"] == k]) for k in
