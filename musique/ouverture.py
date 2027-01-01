@@ -191,13 +191,17 @@ def rang(plan: dict) -> int:
 
 def choisir(plans: list[dict], duree: float, chemin, analyses: dict | None = None, interdits: dict | None = None,
             empreintes_interdites: list[str] | None = None, empreinte=None, seul_artiste=None, maximum: int = 40,
-            pris: dict | None = None, log=print, exclus: dict | None = None, visage_min: float = TRES_GROS) -> dict | None:
+            pris: dict | None = None, log=print, exclus: dict | None = None, visage_min: float = TRES_GROS,
+            verifier=None) -> dict | None:
     """Meilleure ouverture parmi les vidéos de l'artiste. `chemin(plan)` donne le fichier (téléchargé à la demande) ;
     `interdits` : sources déjà vues en ouverture pour ce son ; `empreinte(fichier, t)` + `empreintes_interdites` : la
     1re image reste différente de toutes les autres variantes, même prise ailleurs dans une source déjà utilisée.
     `exclus` {fichier: [(début, fin)]} : passages refusés par le propriétaire (« ce n'est pas l'artiste »), jamais repris.
     Une ouverture PROPRE (une seule personne, de face, visage ≥ `visage_min`) est cherchée partout avant d'en rendre une
-    incertaine : d'abord comme avant (peu de fichiers lus), puis dans les sources déjà ouvertes, puis dans toute la matière."""
+    incertaine : d'abord comme avant (peu de fichiers lus), puis dans les sources déjà ouvertes, puis dans toute la matière.
+    `verifier(plan, fenetre)` (facultatif, musique/visage_verifie.py) → {verdict, motifs} : vérification fine du visage, faite
+    seulement sur les candidats qui allaient être retenus ; « rejete » n'est jamais pris (objet pris pour un visage, visage
+    caché par une main), « incertain » n'est jamais une ouverture propre. Absent : comportement d'avant, inchangé."""
     from .variantes import SEUIL_DEBUT, chevauche, distance
     analyses = analyses if analyses is not None else {}
     lot = [p for p in plans if p.get("origine") == "artiste" and float(p.get("duree") or 0) >= duree]
@@ -250,8 +254,29 @@ def choisir(plans: list[dict], duree: float, chemin, analyses: dict | None = Non
                 refusees[cle] = any(distance(h, x) <= SEUIL_DEBUT + 2 for x in empreintes_interdites if x)
         return not refusees[cle]
 
+    verdicts: dict = {}
+
+    def verdict(c) -> dict | None:
+        if verifier is None:
+            return None
+        cle = (c[2], c[4]["depart"])
+        if cle not in verdicts:
+            try:
+                verdicts[cle] = verifier(c[3], c[4]) or None
+            except Exception as e:  # noqa: BLE001 - vérification impossible : jamais « valide »
+                verdicts[cle] = {"verdict": "incertain", "motifs": [f"vérification fine impossible ({type(e).__name__})"]}
+        return verdicts[cle]
+
     def premiere(propre: bool):
-        return next((c for c in sorted(candidats, key=lambda c: c[:3]) if (c[0] <= 2) == propre and inedite(c)), None)
+        for c in sorted(candidats, key=lambda c: c[:3]):
+            if propre and c[0] > 2 or not inedite(c):
+                continue
+            v = verdict(c)
+            if v and v.get("verdict") == "rejete":
+                continue
+            if (c[0] <= 2 and not (v and v.get("verdict") == "incertain")) == propre:
+                return c
+        return None
 
     choix, etapes = None, ((neufs, 0, False), (anciens, 1, False), (neufs, 0, True), (anciens, 1, True))
     for source, groupe, partout in etapes:       # une source déjà ouverte n'est relue que si les neuves n'ont rien de propre ET d'inédit
@@ -266,11 +291,17 @@ def choisir(plans: list[dict], duree: float, chemin, analyses: dict | None = Non
     _, _, _, p, f, base = choix
     confirmee = bool(f["net"] and f["seul"] and seul_artiste is not None and seul_artiste(p, f["depart"]))
     sur = bool(f["net"] and f["seul"] and (seul_artiste is None or seul_artiste(p, f["depart"])))
-    motif = "" if sur else "plus aucune ouverture propre et inédite de l'artiste : confirmer la première image" if epuisee \
+    fin = verdict(choix)
+    if fin and fin.get("verdict") != "valide":
+        sur = False
+    motif = "" if sur else "visage à confirmer : " + " ; ".join(fin.get("motifs") or ["vérification fine"]) if fin and fin.get("verdict") != "valide" else "plus aucune ouverture propre et inédite de l'artiste : confirmer la première image" if epuisee \
         else "confirmer que c'est bien l'artiste sur la première image"
     fiche = {"visage": f["taille"], "gros_plan": f["gros_plan"], "seul": f["seul"], "net": bool(f["net"]), "a_verifier": not sur,
              "rang": rang(p), "motif": motif, "identite": "confirmee" if confirmee else "a_confirmer",
              "propres_vues": len({(c[2], c[4]["depart"]) for c in candidats if c[0] <= 2})}
+    if fin:
+        fiche["verification"] = {k: fin.get(k) for k in ("verdict", "motifs", "couvert", "mesures") if k in fin}
+        fiche["visages_rejetes"] = sum(1 for v in verdicts.values() if v and v.get("verdict") == "rejete")
     if epuisee:
         fiche["epuisee"] = True
         log(f"   ouverture : aucune image propre et inédite de l'artiste parmi {len(vus)} scène(s) → la moins incertaine, à confirmer", "alerte")

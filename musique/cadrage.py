@@ -59,6 +59,7 @@ class _Detecteur:
         h, w = img_bgr.shape[:2]
         res = []
         self.faces = {}          # visage → de face ? (0 = profil, ≥ 0,28 = les deux yeux bien visibles)
+        self.scores, self.reperes = {}, {}      # visage → confiance du détecteur précis ; → 6 repères (yeux, nez, bouche, oreilles) en px
         if self.mp:
             mp, det = self.mp
             # le modèle « courte distance » voit mieux les visages sur une image réduite et carrée-ish
@@ -68,6 +69,8 @@ class _Detecteur:
                 b = d.bounding_box
                 res.append((b.origin_x + b.width / 2, b.origin_y + b.height / 2, b.width, b.height))
                 k = d.keypoints or []
+                self.scores[res[-1]] = round(float(d.categories[0].score), 3) if d.categories else None
+                self.reperes[res[-1]] = [(round(q.x * w, 1), round(q.y * h, 1)) for q in k]
                 if len(k) >= 3 and b.width:
                     ecart, milieu = abs(k[0].x - k[1].x) * w, (k[0].x + k[1].x) / 2 * w
                     tourne = abs(k[2].x * w - milieu) / max(ecart, 1)        # nez loin du milieu des yeux = tête tournée
