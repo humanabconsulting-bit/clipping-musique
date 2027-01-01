@@ -76,6 +76,18 @@ def preparer(c: dict, d: dict, bibliotheque: dict) -> dict:
                     "titre": c.get("titre_son", ""), "nb": 1, "options": opts}}
 
 
+def options_exactes(c: dict, d: dict, bibliotheque: dict) -> str:
+    """01/01 — « Remplacer les extraits 1, 3 » demandé dans Studio : les options exactes du montage, pour que la tâche qui
+    fabrique la nouvelle version ne change QUE ces extraits. Vide si la demande n'est pas de ce type ou n'est pas prête."""
+    try:
+        if not lire_demande((d.get("a_refaire") or {}).get("consignes"))["plans"]:
+            return ""
+        r = preparer(c, d, bibliotheque)
+    except (KeyError, TypeError, ValueError):
+        return ""
+    return r["job"]["options"] if r.get("etat") == "pret" else ""
+
+
 def traiter(clips: list[dict], decisions: dict, bibliotheque: dict, *, actif: bool, maintenant: str, lancer=None,
             intentions: dict | None = None, sauver=None, maximum: int = 4) -> list[dict]:
     """Un passage. Ce qui est lancé l'est UNE fois : intention durable avant le lancement, relue au passage suivant."""

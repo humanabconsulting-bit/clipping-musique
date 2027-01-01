@@ -1833,8 +1833,12 @@ def main(argv=None) -> int:
         ecrire(DATA / "agence.json", etat)
         ecrire(DECISIONS, decisions)
         print(f"{n} décision(s) du Studio appliquée(s)")
+        from . import remontage
+        par_code, biblio = {c.get("code"): c for c in clips}, lire(DATA / "paroles_verifiees.json", {}) or {}
         for x in a_refaire(clips, decisions):
-            print(f"A_REFAIRE {x['code']} | {x['consignes']}")
+            c = par_code[x["code"]]
+            o = remontage.options_exactes(c, decisions.get(c["id"]) or {}, biblio)
+            print(f"A_REFAIRE {x['code']} | {x['consignes']}" + (f" | options exactes du montage (--visuels banque) : {o}" if o else ""))
         return 0
     if a.commande == "refaite":
         # python -m musique.agence refaite M0108=M0118 : la nouvelle version est faite

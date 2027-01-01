@@ -444,6 +444,14 @@ assert r[0]['nom']=='y.mp4', r"""
         self.assertEqual((registre.conflits(["M1", "M2"], r), registre.plans_communs(r["M2"], r["M1"]), neuf[3]), ({}, [], m2["plans"][3]))
 
     def test_consigne_studio(self):
+        c = {"code": "M0009", "id": "x", "source": "sons/a.mp3", "compte_cible": "@a", "debut": 7.5, "fin": 40, "artiste": "a",
+             "plans": [{}] * 8}
+        d = {"a_refaire": {"consignes": "Remplacer les extraits 1, 3, 7", "demande_le": "2027-01-01T10:00:00Z"}}
+        o = remontage.options_exactes(c, d, {})
+        self.assertTrue(o.startswith("--refaire M0009 --remplacer-plans 1,3,7 --debut 7.5 --fin 40 --compte @a --demande remontage-M0009-"))
+        self.assertEqual(remontage.options_exactes(c, {"a_refaire": {"consignes": "Corriger les paroles"}}, {}), "")
+        self.assertEqual(remontage.options_exactes(c, {"a_refaire": {"consignes": "Remplacer les extraits 1, 9"}}, {}), "")
+        self.assertEqual(remontage.options_exactes(c, {"a_refaire": {"consignes": "Remplacer les extraits 1 · plus sombre"}}, {}), "")
         q = remontage.lire_demande("Remplacer les extraits 1, 3, 7")
         self.assertEqual((q["plans"], q["libre"]), ([1, 3, 7], ""))
         self.assertTrue(remontage.lire_demande("Remplacer les extraits du début")["libre"])
