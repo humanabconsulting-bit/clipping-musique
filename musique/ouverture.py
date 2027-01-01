@@ -6,6 +6,10 @@ passage de clip vide. Football : l'intro TIMAR validée n'est pas concernée.
 
 Le visage est DÉTECTÉ (présence, taille, durée), jamais « reconnu » : c'est la source qui dit de qui il s'agit (banque de
 l'artiste, annotations de Studio). Plusieurs visages, ou source partagée avec un autre artiste → « à vérifier dans Studio ».
+
+01/01 (décision du propriétaire) : l'identité est « confirmee » (passage validé par lui, ou annotation) ou seulement
+« a_confirmer » ; la provenance et un visage ne prouvent rien. En cas de doute, une AUTRE ouverture est cherchée dans toute la
+matière de l'artiste avant de lui demander ; s'il n'en reste aucune propre et inédite, la fiche le dit (`epuisee`).
 """
 from __future__ import annotations
 
@@ -122,6 +126,39 @@ def a_cet_instant(a: dict, t: float) -> dict | None:
             "net": taille >= NET and max(x[5] or 0 for x in vus) >= FACE_MIN}
 
 
+def remesurer(a: dict, t: float, duree: float) -> dict | None:
+    """Mesures d'une ouverture DÉJÀ choisie, relues dans l'analyse gardée de sa source (mêmes règles qu'au montage) : sert aux
+    fiches anciennes, écrites avant que `net` soit noté. None : ce début n'est pas (ou plus) une ouverture acceptable."""
+    if not a or a.get("version") != VERSION:
+        return None
+    proches = [f for f in fenetres(a, duree, max(0.0, t - 0.15), None) if abs(f["depart"] - t) <= 0.15]
+    if not proches:
+        return None
+    f = min(proches, key=lambda f: abs(f["depart"] - t))
+    return {"visage": f["taille"], "gros_plan": f["gros_plan"], "seul": f["seul"], "net": bool(f["net"]), "de_face": f["de_face"]}
+
+
+def completer(c: dict, analyses: dict) -> bool:
+    """Fiche ANCIENNE (écrite avant que `net` soit noté) : `net` relu dans l'analyse gardée de la source, seulement si cette
+    relecture retrouve la même ouverture (même personne seule ou non, même taille de visage à 0,02 près). Modifie `c`, rend
+    True si la fiche a été complétée. Jamais quand la miniature a été remplacée après le montage. N'est appelée par aucun
+    passage automatique : à lancer une fois sur les fiches anciennes, après accord."""
+    o = c.get("ouverture") or {}
+    p = (c.get("plans") or [{}])[0] or {}
+    source = str(o.get("source") or "").split("#")[0]
+    if not source or o.get("net") is not None or c.get("ouverture_corrigee") or str(p.get("nom") or "").split("#")[0] != source:
+        return False
+    try:
+        m = remesurer((analyses or {}).get(source) or {}, float(p.get("debut_source") if p.get("debut_source") is not None else p.get("depart") or 0),
+                      float(p.get("duree") or 1.5))
+        if not m or m["seul"] != bool(o.get("seul")) or abs(m["visage"] - float(o.get("visage") or 0)) > 0.02:
+            return False
+    except (TypeError, ValueError, KeyError):
+        return False
+    o.update(net=m["net"], net_relu=VERSION)
+    return True
+
+
 def officielles(medias: dict) -> set[str]:
     """Clips et teasers officiels reçus avec une campagne : regardés en premier. D'autres personnes y apparaissent (vu le 31/12 :
     M0216 s'ouvrait sur une figurante) → une image de ces fichiers n'est « sûre » qu'une fois confirmée par le propriétaire."""
@@ -154,27 +191,35 @@ def rang(plan: dict) -> int:
 
 def choisir(plans: list[dict], duree: float, chemin, analyses: dict | None = None, interdits: dict | None = None,
             empreintes_interdites: list[str] | None = None, empreinte=None, seul_artiste=None, maximum: int = 40,
-            pris: dict | None = None, log=print) -> dict | None:
+            pris: dict | None = None, log=print, exclus: dict | None = None, visage_min: float = TRES_GROS) -> dict | None:
     """Meilleure ouverture parmi les vidéos de l'artiste. `chemin(plan)` donne le fichier (téléchargé à la demande) ;
     `interdits` : sources déjà vues en ouverture pour ce son ; `empreinte(fichier, t)` + `empreintes_interdites` : la
-    1re image reste différente de toutes les autres variantes, même prise ailleurs dans une source déjà utilisée."""
+    1re image reste différente de toutes les autres variantes, même prise ailleurs dans une source déjà utilisée.
+    `exclus` {fichier: [(début, fin)]} : passages refusés par le propriétaire (« ce n'est pas l'artiste »), jamais repris.
+    Une ouverture PROPRE (une seule personne, de face, visage ≥ `visage_min`) est cherchée partout avant d'en rendre une
+    incertaine : d'abord comme avant (peu de fichiers lus), puis dans les sources déjà ouvertes, puis dans toute la matière."""
     from .variantes import SEUIL_DEBUT, chevauche, distance
     analyses = analyses if analyses is not None else {}
     lot = [p for p in plans if p.get("origine") == "artiste" and float(p.get("duree") or 0) >= duree]
     neufs = [p for p in lot if p["nom"] not in (interdits or {})]
-    candidats = []
-    for source in (neufs, [p for p in lot if p not in neufs]):       # une source déjà ouverte : en dernier recours
+    anciens = [p for p in lot if p not in neufs]          # une source déjà ouverte : en dernier recours
+    candidats, vus, lus, refusees = [], set(), {}, {}
+
+    def balayer(source: list[dict], groupe: int, partout: bool) -> None:
         # on ne télécharge pas toute la banque : les plus nettes et les plus variées d'abord
         ordre = sorted(source, key=lambda p: (rang(p), p["nom"] not in analyses, -min(p.get("largeur") or 0, p.get("hauteur") or 0), p["nom"]))
-        lus: set[str] = set()
+        fichiers = lus.setdefault(groupe, set())
         for p in ordre:
+            if p["nom"] in vus:
+                continue
             cle = p["nom"].split("#")[0]
             # (chaque vidéo n'est lue qu'une fois, son analyse est gardée) — assez de choix : inutile de télécharger d'autres FICHIERS ; mais toutes les scènes d'un fichier déjà lu sont comparées
-            if cle not in lus:
-                if len(lus) >= maximum or any(c[0] <= 0 for c in candidats) or \
-                        len({c[2] for c in candidats if c[0] <= 2}) >= 6 and cle not in analyses:
+            if cle not in fichiers:
+                if len(fichiers) >= maximum or not partout and (
+                        any(c[0] <= 0 for c in candidats) or len({c[2] for c in candidats if c[0] <= 2}) >= 6 and cle not in analyses):
                     continue
-                lus.add(cle)
+                fichiers.add(cle)
+            vus.add(p["nom"])
             try:
                 if (analyses.get(cle) or {}).get("version") != VERSION:
                     analyses[cle] = analyser(Path(chemin(p)))
@@ -182,27 +227,55 @@ def choisir(plans: list[dict], duree: float, chemin, analyses: dict | None = Non
                 log(f"   ouverture : {cle} illisible ({type(e).__name__})", "alerte")
                 continue
             base = float(p.get("debut") or 0)
-            for f in fenetres(analyses[cle], duree, base, base + float(p["duree"]))[:12]:
-                if chevauche((pris or {}).get(p["nom"], []), f["depart"] - base, duree):
-                    continue
-                r = rang(p)
+            for k, f in enumerate(fenetres(analyses[cle], duree, base, base + float(p["duree"]))):
                 # plusieurs visages : on ne sait pas lequel est l'artiste → après toute image où une seule personne est nette
                 confirme = f["net"] and f["seul"] and seul_artiste is not None and seul_artiste(p, f["depart"])
-                candidats.append((-1 if confirme else 4 if not f["de_face"] else 3 if not f["seul"] or not f["net"] else 0 if f["gros_plan"] and r == 1 else 1 if r == 1 else 2,
-                                  -f["note"], p["nom"], p, f, base))
-        if any(c[0] <= 2 for c in candidats):
+                if k >= 12 and not confirme:          # les 12 meilleures de la scène, plus tout passage confirmé par le propriétaire
+                    continue
+                if chevauche((pris or {}).get(p["nom"], []), f["depart"] - base, duree):
+                    continue
+                if chevauche((exclus or {}).get(cle, []), f["depart"], duree):       # correction du propriétaire : jamais reprise
+                    continue
+                r = rang(p)
+                classe = -1 if confirme else 4 if not f["de_face"] else 3 if not f["seul"] or not f["net"] \
+                    else 2.5 if f["taille"] < visage_min else 0 if f["gros_plan"] and r == 1 else 1 if r == 1 else 2
+                candidats.append((classe, -f["note"], p["nom"], p, f, base))
+
+    def inedite(c) -> bool:
+        cle = (c[2], c[4]["depart"])
+        if cle not in refusees:
+            refusees[cle] = False
+            if empreinte and empreintes_interdites:
+                h = empreinte(chemin(c[3]), c[4]["depart"], c[4]["centre"])
+                refusees[cle] = any(distance(h, x) <= SEUIL_DEBUT + 2 for x in empreintes_interdites if x)
+        return not refusees[cle]
+
+    def premiere(propre: bool):
+        return next((c for c in sorted(candidats, key=lambda c: c[:3]) if (c[0] <= 2) == propre and inedite(c)), None)
+
+    choix, etapes = None, ((neufs, 0, False), (anciens, 1, False), (neufs, 0, True), (anciens, 1, True))
+    for source, groupe, partout in etapes:       # une source déjà ouverte n'est relue que si les neuves n'ont rien de propre ET d'inédit
+        balayer(source, groupe, partout)
+        choix = premiere(True)
+        if choix:
             break
-    for _, _, _, p, f, base in sorted(candidats, key=lambda c: c[:3]):
-        if empreinte and empreintes_interdites:
-            h = empreinte(chemin(p), f["depart"], f["centre"])
-            if any(distance(h, x) <= SEUIL_DEBUT + 2 for x in empreintes_interdites if x):
-                continue
-        sur = bool(f["net"] and f["seul"] and (seul_artiste is None or seul_artiste(p, f["depart"])))
-        return {"nom": p["nom"], "plan": dict(p, centre_visage=f["centre"]), "depart": round(f["depart"] - base, 2),
-                "duree": round(duree, 3), "origine": "artiste",
-                "ouverture": {"visage": f["taille"], "gros_plan": f["gros_plan"], "seul": f["seul"], "net": bool(f["net"]), "a_verifier": not sur,
-                              "rang": rang(p), "motif": "" if sur else "confirmer que c'est bien l'artiste sur la première image"}}
-    return None
+    epuisee = choix is None
+    choix = choix or premiere(False)
+    if not choix:
+        return None
+    _, _, _, p, f, base = choix
+    confirmee = bool(f["net"] and f["seul"] and seul_artiste is not None and seul_artiste(p, f["depart"]))
+    sur = bool(f["net"] and f["seul"] and (seul_artiste is None or seul_artiste(p, f["depart"])))
+    motif = "" if sur else "plus aucune ouverture propre et inédite de l'artiste : confirmer la première image" if epuisee \
+        else "confirmer que c'est bien l'artiste sur la première image"
+    fiche = {"visage": f["taille"], "gros_plan": f["gros_plan"], "seul": f["seul"], "net": bool(f["net"]), "a_verifier": not sur,
+             "rang": rang(p), "motif": motif, "identite": "confirmee" if confirmee else "a_confirmer",
+             "propres_vues": len({(c[2], c[4]["depart"]) for c in candidats if c[0] <= 2})}
+    if epuisee:
+        fiche["epuisee"] = True
+        log(f"   ouverture : aucune image propre et inédite de l'artiste parmi {len(vus)} scène(s) → la moins incertaine, à confirmer", "alerte")
+    return {"nom": p["nom"], "plan": dict(p, centre_visage=f["centre"]), "depart": round(f["depart"] - base, 2),
+            "duree": round(duree, 3), "origine": "artiste", "ouverture": fiche}
 
 
 def controler_export(video: Path, detecteur=None, duree: float = 1.5) -> dict:
@@ -212,7 +285,7 @@ def controler_export(video: Path, detecteur=None, duree: float = 1.5) -> dict:
     det = detecteur or cadrage._Detecteur()
     cap = cv2.VideoCapture(str(video))
     H, W = cap.get(cv2.CAP_PROP_FRAME_HEIGHT), cap.get(cv2.CAP_PROP_FRAME_WIDTH)
-    tailles = []
+    tailles, premiere = [], None
     for k in range(6):
         cap.set(cv2.CAP_PROP_POS_MSEC, 1000 * duree * k / 5)
         ok, img = cap.read()
@@ -221,8 +294,14 @@ def controler_export(video: Path, detecteur=None, duree: float = 1.5) -> dict:
         # l'effet sombre baisse le contraste : l'image est éclaircie pour la mesure seulement
         e = 640 / max(H, 1)
         p = cv2.convertScaleAbs(cv2.resize(img, (int(W * e), 640)), alpha=1.8, beta=25)
-        vs = det.visages(p)
+        vs = sorted(det.visages(p), key=lambda v: -v[2] * v[3])
         tailles.append(round(max((v[3] for v in vs), default=0) / 640, 3))
+        if k == 0:
+            # la PREMIÈRE image elle-même (miniature) : combien de personnes, visage de face ? None = non mesuré
+            face = det.faces.get(vs[0]) if vs and hasattr(det, "faces") else None
+            premiere = {"taille": tailles[0], "visages": sum(1 for v in vs if v[3] >= 0.5 * vs[0][3]) if vs else 0,
+                        "de_face": None if face is None else bool(face >= FACE_MIN)}
     cap.release()
     vus = sum(1 for t in tailles if t >= PETIT)
-    return {"visage_debut": bool(tailles and tailles[0] >= PETIT or vus >= 3), "tailles": tailles, "vues": len(tailles)}
+    return {"visage_debut": bool(tailles and tailles[0] >= PETIT or vus >= 3), "tailles": tailles, "vues": len(tailles),
+            "premiere": premiere}

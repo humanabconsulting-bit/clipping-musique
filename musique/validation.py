@@ -15,13 +15,16 @@ from __future__ import annotations
 from . import calage, controles
 from .commun import DATA, artiste, lire
 
-REGLES = 1
+REGLES = 2       # 2 : conditions strictes de l'ouverture acceptée sans confirmation (01/01 au soir)
 ETAPES = ("production", "controle_qualite", "validation", "programmation", "publication", "correction")
 DEFAUT = {"actif": False, "arret": False, "humaine_obligatoire": False,
           "production": True, "controle_qualite": True, "validation": True, "programmation": True, "publication": True,
           "correction": False, "tentatives_correction": 2, "niveaux_publiables": ["vert", "orange"],
           "ouverture_artiste": True,     # la vidéo doit commencer par l'artiste, preuve exigée sur le fichier exporté
           "ouverture_artiste_seul": False,   # 01/01 : 1re image non confirmée acceptée si une seule personne, sur une source du seul artiste
+          # conditions strictes de cette acceptation (01/01 au soir) — planchers : on peut durcir, jamais assouplir
+          "ouverture_visage_min": 0.20,         # hauteur du visage / hauteur de l'image, mesurée au montage (= ouverture.TRES_GROS)
+          "ouverture_visage_export_min": 0.12,  # idem sur la PREMIÈRE image du fichier exporté (= ouverture.SEUL_MIN)
           "accord_min": 0.70,            # part des mots entendus affichés au bon moment, mesurée au montage
           "paroles_visibles_min": 0.70,  # part des instants vérifiés sur le fichier exporté où les paroles se voient
           "chant_visible_min": 0.85}
@@ -56,7 +59,9 @@ def reglage(cfg: dict, compte: str | None = None, choix: dict | None = None) -> 
                 out[k] = v
             else:
                 abime = True
-    for k, bas, haut in (("accord_min", 0.5, 1.0), ("paroles_visibles_min", 0.5, 1.0), ("chant_visible_min", 0.5, 1.0)):
+    for k, bas, haut in (("accord_min", 0.5, 1.0), ("paroles_visibles_min", 0.5, 1.0), ("chant_visible_min", 0.5, 1.0),
+                         ("ouverture_visage_min", DEFAUT["ouverture_visage_min"], 0.6),
+                         ("ouverture_visage_export_min", DEFAUT["ouverture_visage_export_min"], 0.6)):
         out[k] = min(haut, max(bas, float(out[k])))   # un seuil ne peut pas être abaissé sous le plancher
     out["tentatives_correction"] = min(5, max(0, out["tentatives_correction"]))
     out["niveaux_publiables"] = out["niveaux_publiables"] if isinstance(out["niveaux_publiables"], list) else []
@@ -166,13 +171,82 @@ def source_du_seul_artiste(c: dict) -> bool:
         return False
 
 
-def ouverture_admise(c: dict, r: dict, preuve: bool) -> bool:
-    """Décision du propriétaire (01/01) : sans confirmation, la 1re image passe seulement si UNE seule personne s'y voit,
-    sur une source du seul artiste, et si un visage est retrouvé au début du fichier exporté."""
+def ouverture_refus(c: dict, r: dict, preuve: bool | None = None) -> list[str]:
+    """Décision du propriétaire (01/01) : sans sa confirmation, la 1re image ne passe que sous des conditions STRICTES, toutes
+    exigées. Rend ce qui manque ([] = admise, comme ouverture PROBABLE — jamais « confirmée »). Le moindre doute = refus.
+      1. interrupteur `ouverture_artiste_seul` allumé ;
+      2. ouverture choisie au montage, sur le clip officiel ou la banque du SEUL artiste (aucun invité connu sur le fichier) ;
+      3. une seule personne ;
+      4. visage assez grand : ≥ `ouverture_visage_min` de la hauteur de l'image ;
+      5. visage net et de face PROUVÉ : `net` vrai dans la fiche ; une fiche ancienne sans `net` n'est pas une preuve, sauf si
+         la première image du fichier exporté a été mesurée de face (le contrôle d'export ne mesure ni le flou ni autre chose) ;
+      6. première image du fichier exporté vérifiée : visage ≥ `ouverture_visage_export_min` sur l'image 0 elle-même, une seule
+         personne quand c'est mesuré, et miniature non remplacée après le montage ;
+      7. passage jamais corrigé par le propriétaire (« ce n'est pas l'artiste »)."""
+    from . import ouverture as ouv_
     ouv = c.get("ouverture") or {}
-    return bool(r.get("ouverture_artiste_seul") is True and preuve and ouv.get("exigee") and ouv.get("seul") is True
-                and ouv.get("net") is not False and float(ouv.get("visage") or 0) > 0
-                and str(ouv.get("motif") or "").startswith("confirmer que c'est bien l'artiste") and source_du_seul_artiste(c))
+    ex = c.get("controle_export") if isinstance(c.get("controle_export"), dict) else {}
+    vue = ex.get("ouverture") if isinstance(ex.get("ouverture"), dict) else {}
+    une = vue.get("premiere") if isinstance(vue.get("premiere"), dict) else {}
+    preuve = vue.get("visage_debut") is True if preuve is None else preuve
+    non = []
+    if r.get("ouverture_artiste_seul") is not True:
+        return ["acceptation sans confirmation coupée"]
+    if not ouv.get("exigee") or ouv.get("epuisee") or not str(ouv.get("motif") or "").startswith("confirmer que c'est bien l'artiste"):
+        non.append("aucune ouverture propre choisie au montage")
+    if ouv.get("seul") is not True:
+        non.append("plusieurs personnes")
+    try:
+        visage = float(ouv.get("visage") or 0)
+    except (TypeError, ValueError):
+        visage = 0.0
+    if visage < float(r.get("ouverture_visage_min") or DEFAUT["ouverture_visage_min"]):
+        non.append(f"visage trop petit ({visage:.2f} de la hauteur, {float(r.get('ouverture_visage_min') or DEFAUT['ouverture_visage_min']):.2f} exigé)")
+    if ouv.get("net") is not True and not (ouv.get("net") is None and une.get("de_face") is True
+                                           and float(une.get("taille") or 0) >= ouv_.NET):
+        non.append("visage flou ou de profil" if ouv.get("net") is False else "netteté du visage non prouvée (fiche ancienne)")
+    tailles = vue.get("tailles") if isinstance(vue.get("tailles"), list) else []
+    try:
+        premiere = float(tailles[0]) if tailles else 0.0
+    except (TypeError, ValueError):
+        premiere = 0.0
+    if not preuve or premiere < float(r.get("ouverture_visage_export_min") or DEFAUT["ouverture_visage_export_min"]):
+        non.append(f"visage non retrouvé sur la première image du fichier exporté ({premiere:.2f})")
+    if une.get("visages") is not None and une.get("visages") != 1:
+        non.append("plusieurs personnes sur la première image du fichier exporté")
+    if c.get("ouverture_corrigee"):
+        non.append("miniature remplacée après le montage : les mesures ne décrivent plus la première image")
+    if not non and not source_du_seul_artiste(c):
+        non.append("source partagée avec un autre artiste, ou qui n'est ni son clip ni sa banque")
+    if not non:
+        try:
+            from . import ouvertures_validees as ov
+            x = ov.passage(c)
+            if not x or ov.etat_passage(ov.lire_biblio(), c.get("artiste"), x[0], x[1]) == "exclu":
+                non.append("passage déjà corrigé par toi, ou introuvable dans la fiche")
+        except Exception:  # noqa: BLE001 - bibliothèque illisible : jamais une acceptation
+            non.append("bibliothèque des ouvertures illisible")
+    return non
+
+
+def ouverture_admise(c: dict, r: dict, preuve: bool | None = None) -> bool:
+    return not ouverture_refus(c, r, preuve)
+
+
+def identite_ouverture(c: dict, d: dict, r: dict, preuve: bool, manque: list[str] | None = None) -> str:
+    """Ce qu'on SAIT de la personne sur la première image — jamais confondu :
+      « confirmee »   : le propriétaire l'a validée lui-même (cette vidéo, ce passage de sa bibliothèque, ou une annotation) ;
+      « choisie »     : moment désigné à la main ; « fournie » : vidéo de base donnée par le propriétaire ;
+      « probable »    : acceptée par la règle stricte, sans lui (provenance + un visage ne prouvent pas l'identité) ;
+      « a_confirmer » : il doit la regarder ; « non_prouvee » : rien ne montre l'artiste au début du fichier exporté."""
+    ouv = c.get("ouverture") or {}
+    if d.get("ouverture_ok") or d.get("statut") == "approuve" and d.get("approuve_par") not in ("exception", "auto"):
+        return "confirmee"
+    if not (ouv.get("exigee") and preuve):
+        return "non_prouvee"
+    if ouv.get("a_verifier") or c.get("ouverture_corrigee"):
+        return "a_confirmer" if (ouverture_refus(c, r, preuve) if manque is None else manque) else "probable"
+    return "choisie" if ouv.get("choisie") else ouv.get("identite") if ouv.get("identite") in ("confirmee", "fournie") else "confirmee"
 
 
 def niveau(c: dict, d: dict, cfg: dict, campagne: dict | None = None, compte: str | None = None, r: dict | None = None,
@@ -246,11 +320,19 @@ def niveau(c: dict, d: dict, cfg: dict, campagne: dict | None = None, compte: st
     preuve = isinstance(ex, dict) and ((ex.get("ouverture") or {}).get("visage_debut") is True)
     if r.get("ouverture_artiste", True) and not (ouv.get("exigee") and preuve) and not d.get("ouverture_ok") and not du_proprietaire:
         rouges.append("début avec l'artiste non prouvé sur le fichier exporté")
-    if ouv.get("a_verifier") and not d.get("ouverture_ok") and not du_proprietaire:
-        if ouverture_admise(c, r, preuve):
-            oranges.append("ouverture non confirmée par toi : une seule personne, image du clip ou de la banque de l'artiste")
+    # miniature remplacée après le montage : la fiche ne décrit plus la première image → à confirmer, même notée sûre
+    a_voir = bool((ouv.get("a_verifier") or ouv.get("exigee") and c.get("ouverture_corrigee")) and not d.get("ouverture_ok")
+                  and not du_proprietaire)
+    manque = ouverture_refus(c, r, preuve) if a_voir else []
+    identite = identite_ouverture(c, d, r, preuve, manque)
+    if a_voir:
+        if identite == "probable":
+            oranges.append("ouverture PROBABLE, non confirmée par toi : une seule personne, de face, visage à "
+                           f"{float(ouv.get('visage') or 0):.2f} de la hauteur, image du clip ou de la banque de l'artiste")
         else:
-            rouges.append("ouverture : " + str(ouv.get("motif") or "artiste non confirmé")[:100])
+            manque = manque if r.get("ouverture_artiste_seul") is True else []
+            rouges.append("ouverture : " + str(ouv.get("motif") or "première image à confirmer")[:100]
+                          + (" — " + " ; ".join(manque[:2]) if manque else ""))
     # ---- règles de publication (accord de l'artiste, nudité, silence, visuels, compte et écriture)
     fiche = artiste(cfg, c.get("artiste"))
     rouges += [m for m in controles.publiable(c, fiche, dict(d, paroles_ok=True, ouverture_ok=True))]
@@ -305,7 +387,8 @@ def niveau(c: dict, d: dict, cfg: dict, campagne: dict | None = None, compte: st
     rouges, oranges = list(dict.fromkeys(rouges)), list(dict.fromkeys(oranges))
     return {"niveau": "rouge" if rouges else "orange" if oranges else "vert", "motifs": rouges, "avertissements": oranges,
             "preuves": {"export": bool(isinstance(ex, dict) and ex.get("ok") is True), "paroles_source": c.get("paroles_source"),
-                        "accord": acc, "regles": REGLES}}
+                        "accord": acc, "regles": REGLES, "ouverture": identite},
+            "ouverture": identite}
 
 
 def _jour(cfg: dict) -> str:
@@ -349,7 +432,7 @@ def passer(cfg: dict, clips: list[dict], decisions: dict, camps: dict, tableau: 
         r = reglage(cfg, compte, choix)
         conflit = v.get("conflit_extraits")
         n = niveau(c, d, cfg, camps.get(d.get("campagne")) or {}, compte, r, conflit, jour, bool(v.get("double")))
-        note = {"niveau": n["niveau"], "motifs": n["motifs"], "avertissements": n["avertissements"]}
+        note = {"niveau": n["niveau"], "motifs": n["motifs"], "avertissements": n["avertissements"], "ouverture": n["ouverture"]}
         if {k: (d.get("controle_auto") or {}).get(k) for k in note} != note:
             d["controle_auto"] = {**note, "le": maintenant, "regles": REGLES}
         res["rouges" if n["niveau"] == "rouge" else "oranges" if n["niveau"] == "orange" else "validees"].append(c["code"])
@@ -364,8 +447,9 @@ def passer(cfg: dict, clips: list[dict], decisions: dict, camps: dict, tableau: 
                                       "par": "auto", "tentative": tentatives(c, clips) + 1}
                     res["corrections"].append(c["code"])
                     continue
+            # (jamais quand la matière de l'artiste est épuisée : refaire donnerait la même vidéo rouge, sans fin)
             if (all(m.startswith("ouverture") or "premières images" in m for m in n["motifs"]) and not d.get("a_refaire")
-                    and autorise(cfg, compte, "correction", choix) and tentatives(c, clips) < int(r["tentatives_correction"])):
+                    and not (c.get("ouverture") or {}).get("epuisee") and autorise(cfg, compte, "correction", choix) and tentatives(c, clips) < int(r["tentatives_correction"])):
                 d["a_refaire"] = {"consignes": "Changer la première image", "demande_le": maintenant, "par": "auto",
                                   "tentative": tentatives(c, clips) + 1}     # première image sans l'artiste : nouvelle ouverture
                 res["corrections"].append(c["code"])
@@ -375,7 +459,8 @@ def passer(cfg: dict, clips: list[dict], decisions: dict, camps: dict, tableau: 
         if d.get("statut") not in ATTENTE or not autorise(cfg, compte, "validation", choix) or n["niveau"] not in r["niveaux_publiables"]:
             continue
         d.update(statut="approuve", approuve_par="auto", approuve_le=maintenant,
-                 validation_auto={"niveau": n["niveau"], "avertissements": n["avertissements"], "le": maintenant, "regles": REGLES})
+                 validation_auto={"niveau": n["niveau"], "avertissements": n["avertissements"], "le": maintenant, "regles": REGLES,
+                                  "ouverture": n["ouverture"]})      # « probable » reste écrit : jamais compté comme une confirmation
         if c.get("paroles_a_verifier"):
             d["paroles_ok_auto"] = True
     ids = {c.get("code"): c["id"] for c in clips}
