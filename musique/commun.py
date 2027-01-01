@@ -76,6 +76,35 @@ def artiste(cfg: dict, cle: str) -> dict:
     return {"cle": cle_n, "nom": cle or "?", "accord": False, "accord_note": "", "contenu_de_marque": False}
 
 
+def simplifier(nom) -> str:
+    """« Nom-X », « nom x » et « NomX » → « nomx » (lettres et chiffres, sans accents)."""
+    import unicodedata
+    return "".join(ch for ch in unicodedata.normalize("NFKD", str(nom or "").casefold()) if ch.isalnum())
+
+
+def cle_artiste(nom, cfg: dict | None = None) -> str:
+    """LA clé d'un artiste, la même partout (registre, banques, noms de fichiers) : celle des réglages quand l'artiste
+    y est (par sa clé ou son nom, sans tenir compte des majuscules, accents, espaces et tirets : « Nom-X », « nom x »
+    et « nomx » sont le même artiste), sinon le nom simplifié (lettres et chiffres seulement).
+    Sert à la LECTURE (comparer deux écritures anciennes) et à l'ÉCRITURE (une seule écriture désormais) ;
+    l'historique déjà enregistré n'est jamais réécrit."""
+    s = simplifier(nom)
+    if not s:
+        return ""
+    for a in (cfg if cfg is not None else reglages()).get("artistes") or []:
+        if isinstance(a, dict) and a.get("cle") and s in (simplifier(a["cle"]), simplifier(a.get("nom"))):
+            return a["cle"]
+    return s
+
+
+def meme_artiste(a, b, cfg: dict | None = None) -> bool:
+    """Deux écritures du même artiste (avec ou sans tiret, clé ou nom) ?"""
+    if simplifier(a) and simplifier(a) == simplifier(b):
+        return True                       # cas courant (tiret, espace, majuscules) : sans relire les réglages
+    cfg = cfg if cfg is not None else reglages()
+    return bool(cle_artiste(a, cfg)) and cle_artiste(a, cfg) == cle_artiste(b, cfg)
+
+
 class Journal:
     """Journal du passage en cours : écrit dans l'état et affiché dans la console."""
 

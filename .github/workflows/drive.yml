@@ -71,11 +71,10 @@ jobs:
           git config user.name "clipping-musique-bot"
           git config user.email "clipping-musique-bot@users.noreply.github.com"
           # 29/12 : fichier par fichier — un seul fichier absent (demandes_paroles.json) faisait tout ignorer depuis le 28/12
-          for f in data/drive.json data/medias.json data/acquisitions.json data/demandes_paroles.json data/comptes_buffer.json data/buffer_file.json; do [ -f "$f" ] && git add "$f"; done; true
+          for f in data/drive.json data/medias.json data/acquisitions.json data/demandes_paroles.json data/comptes_buffer.json data/buffer_file.json data/banque_references.json; do [ -f "$f" ] && git add "$f"; done; true
           git diff --cached --quiet && exit 0
           git commit -q -m "Dépôt Drive : nouveaux fichiers / dossiers"
-          for i in 1 2 3 4; do git pull -q --rebase && git push -q && exit 0; sleep $((i * 5)); done
-          exit 1
+          bash "$GITHUB_WORKSPACE/outils/pousser_donnees.sh"     # reprise sur conflit avec le contrôle horaire des comptes
       - name: "🗂️ Indexer les banques d'artistes (dossier Drive Artistes)"
         if: ${{ !cancelled() && steps.ok.outputs.go == '1' }}
         env:

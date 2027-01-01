@@ -21,6 +21,7 @@ import tempfile
 from pathlib import Path
 
 from . import medias
+from .commun import cle_artiste, simplifier
 from .deposer import nom_propre, recuperer as recuperer_lien
 
 # type de ressource → Release privée où le fichier sera rangé (structure existante, rien de nouveau à créer)
@@ -28,7 +29,8 @@ RELEASE_PAR_TYPE = {"audio": "sons", "master_audio": "sons", "lifestyle": "banqu
 
 
 def release_cible(type_media: str, artiste: str) -> str:
-    return RELEASE_PAR_TYPE.get(type_media, f"banque-{artiste}")
+    # clé unique de l'artiste : « banque-nomx », jamais « banque-nom-x » (qui n'existe pas et renvoyait tout dans entrees)
+    return RELEASE_PAR_TYPE.get(type_media, f"banque-{cle_artiste(artiste) or artiste}")
 
 
 def depuis_release(ref: str, dossier: Path, depot: str = "humanabconsulting-bit/clipping-musique-donnees") -> list[Path]:
@@ -80,15 +82,20 @@ def a_reprendre(reg, source, artiste, campagne):
     for m in reg["medias"].values():
         cible = m.get("a_deposer")
         if (not cible or not campagne or campagne not in m.get("campagnes", [])
-                or m.get("artiste") != artiste or url not in m.get("urls", [])
+                or simplifier(m.get("artiste")) != simplifier(artiste) or url not in m.get("urls", [])
                 or m.get("emplacements") or m.get("statut") != "QUALITE_VERIFIEE"
                 or m.get("type") not in ("audio", "master_audio")):
             continue
         ext = Path(m["nom_fichier"]).suffix
-        nom = nom_propre(f"source-{m['sha256']}{ext}", artiste, "sons")
+        nom = nom_propre(f"source-{m['sha256']}{ext}", m.get("artiste") or artiste, "sons")   # nom promis à l'époque
         if ext.lower() in medias.EXT_AUDIO and cible == {"release": "sons", "nom": nom}:
             attentes[m["sha256"]] = m
     return attentes
+
+
+def _reference(emplacement, tag, fichier, artiste) -> bool:
+    from . import ressources
+    return ressources.EXISTANTS is not None and ressources.est_reference(emplacement, tag, fichier, artiste)
 
 
 def acquerir(source: str, *, artiste: str, titre: str = "", type_media: str = "autre", campagne: str = "",
@@ -176,6 +183,8 @@ def acquerir(source: str, *, artiste: str, titre: str = "", type_media: str = "a
                                 emplacement = ranger(envoi, tag, artiste)
                         else:
                             emplacement = ranger(f, tag, artiste)
+                        if _reference(emplacement, tag, f, artiste):
+                            medias.rattacher(fiche, emplacement, artiste)      # même contenu déjà rangé : aucune copie
                         medias._ajouter_unique(fiche.setdefault("emplacements", []), emplacement)
                         fiche.pop("a_deposer", None)
                         message = f"{fiche['id']} {f.name} → {emplacement}"

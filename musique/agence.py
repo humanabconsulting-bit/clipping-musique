@@ -37,6 +37,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from . import rallonge, production, controles, recuperation, sources, strategie
+from .commun import simplifier
 
 DEFAUT = {
     "actif": False,                    # le chef d'agence écrit ses décisions
@@ -485,7 +486,7 @@ def audio_campagne(medias, cid, cle, titre, sons):
         return ""
     for f in (medias.get("medias") or {}).values():
         qc = f.get("qualite") or {}
-        if (cid not in (f.get("campagnes") or []) or f.get("artiste") != cle
+        if (cid not in (f.get("campagnes") or []) or simplifier(f.get("artiste")) != simplifier(cle)
                 or f.get("type") not in ("master_audio", "audio")
                 or norm(f.get("titre") or "") != norm(titre)
                 or f.get("statut") != "QUALITE_VERIFIEE" or qc.get("ok") is not True
@@ -508,7 +509,7 @@ def video_de_campagne(medias: dict, cid: str, cle: str, titre: str = "", assets=
     `exclues` : sources dont une vidéo a déjà été bloquée (nudité) — jamais reprises comme base."""
     candidats = []
     for f in (medias.get("medias") or {}).values():
-        if cid not in (f.get("campagnes") or []) or f.get("artiste") != cle or f.get("type") not in (types or TYPES_BASE):
+        if cid not in (f.get("campagnes") or []) or simplifier(f.get("artiste")) != simplifier(cle) or f.get("type") not in (types or TYPES_BASE):
             continue
         qc = f.get("qualite") or {}
         if f.get("son") is False or not qc.get("audio") or not qc.get("video") or qc.get("ok") is not True:
@@ -554,7 +555,7 @@ def videos_campagne(medias: dict, cid: str, cle: str, exclues=()) -> list[str]:
     out = []
     for f in (medias.get("medias") or {}).values():
         qc = f.get("qualite") or {}
-        if (cid not in (f.get("campagnes") or []) or f.get("artiste") != cle or f.get("type") not in TYPES_BASE
+        if (cid not in (f.get("campagnes") or []) or simplifier(f.get("artiste")) != simplifier(cle) or f.get("type") not in TYPES_BASE
                 or qc.get("ok") is not True or not qc.get("video") or f.get("statut") != "QUALITE_VERIFIEE"):
             continue
         for e in f.get("emplacements") or []:

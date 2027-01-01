@@ -74,8 +74,10 @@ def type_media(nom: str) -> str:
 
 
 def artiste_cle(c: dict) -> str:
+    """Clé UNIQUE de l'artiste principal d'une campagne (celle des réglages : « NOM X FT Y » → « nomx »)."""
+    from .commun import cle_artiste
     brut = (c.get("artiste_ou_streamer") or "inconnu").lower()
-    return re.sub(r"[^a-z0-9]+", "-", brut.split(" ft")[0].split(" feat")[0].split(" &")[0]).strip("-") or "inconnu"
+    return cle_artiste(brut.split(" ft")[0].split(" feat")[0].split(" &")[0]) or "inconnu"
 
 
 def charger_suivi() -> dict:
@@ -137,12 +139,74 @@ def _telecharger_partage(url: str, dossier: Path) -> list[Path]:
         raise RuntimeError(f"{e.statut} : {e}") from None
 
 
+# Doublons entre TOUTES les Releases : {sha256: ["tag/nom", …]}. None = contrôle non activé (comportement d'avant).
+EXISTANTS: dict | None = None
+REFERENCES = "banque_references.json"     # {"banque-b": {"b_nom.mp4": "release:banque-a/a_nom.mp4"}} lu par l'index
+
+
+def inventaire_releases(lister=None) -> dict:
+    """Empreinte → emplacements de tous les fichiers de toutes nos Releases privées (empreintes calculées par GitHub,
+    une seule lecture). En cas d'échec : inventaire vide, donc aucun rattachement (on retombe sur l'envoi habituel)."""
+    if lister is None:
+        from .conservation import lister_assets as lister
+    try:
+        assets = lister()
+    except Exception:  # noqa: BLE001 — la lecture de l'inventaire ne doit jamais empêcher un import
+        return {}
+    out: dict = {}
+    for a in assets:
+        d = str(a.get("digest") or "")
+        if d.startswith("sha256:"):
+            out.setdefault(d[7:], []).append(f"{a['tag']}/{a['nom']}")
+    return out
+
+
+def activer_references(existants: dict | None) -> None:
+    """Active le contrôle des doublons entre toutes les Releases pour ce passage (None = l'éteint)."""
+    global EXISTANTS
+    EXISTANTS = existants
+
+
+def copie_existante(sha: str, release: str, existants: dict | None) -> str | None:
+    """« release:TAG/NOM » d'un fichier au contenu IDENTIQUE déjà rangé (la Release visée d'abord, sinon une autre)."""
+    lieux = (existants or {}).get(sha) or []
+    if not lieux:
+        return None
+    return "release:" + next((x for x in lieux if x.split("/", 1)[0] == release), lieux[0])
+
+
+def noter_reference(release: str, nom: str, lieu: str) -> None:
+    """Le montage lit les banques par leur index : la banque visée reçoit une ENTRÉE qui pointe vers le fichier
+    existant (aucune copie). Écrit dans le dépôt privé ; appliqué par « Banque : indexer »."""
+    from .commun import DATA, ecrire, lire
+    refs = lire(DATA / REFERENCES, {}) or {}
+    if refs.setdefault(release, {}).get(nom) != lieu:
+        refs[release][nom] = lieu
+        ecrire(DATA / REFERENCES, refs)
+
+
+def est_reference(lieu: str, release: str, fichier: Path, artiste: str) -> bool:
+    """L'emplacement rendu par `ranger_release` est-il un fichier qui existait déjà (et non l'envoi demandé) ?"""
+    from .deposer import nom_propre
+    return bool(lieu) and lieu not in (f"release:{release}/{nom_propre(Path(fichier).name, artiste, release)}",
+                                       f"release:entrees/{nom_propre(Path(fichier).name, artiste, 'entrees')}")
+
+
 def ranger_release(fichier: Path, release: str, artiste: str) -> str:
     """Envoie le fichier dans la Release privée prévue (banque-<artiste>, sons…) ; si ce dossier n'existe pas
-    encore, dans « entrees » (aucun dossier n'est créé automatiquement). Retourne « release:TAG/NOM »."""
+    encore, dans « entrees » (aucun dossier n'est créé automatiquement). Retourne « release:TAG/NOM ».
+    Si le contrôle entre Releases est activé et que le MÊME contenu existe déjà quelque part, rien n'est envoyé :
+    l'emplacement existant est rendu (référence)."""
     import subprocess
     from . import deposer
     from .deposer import release_existe
+    sha = medias.empreinte(Path(fichier)) if EXISTANTS is not None else ""
+    lieu = copie_existante(sha, release, EXISTANTS)
+    if lieu:
+        tag = lieu.removeprefix("release:").split("/", 1)[0]
+        if tag != release and release.startswith("banque-") and release != "banque-football":
+            noter_reference(release, deposer.nom_propre(Path(fichier).name, artiste, release), lieu)
+        return lieu
     if not release_existe(release):
         release = "entrees"
     import contextlib
@@ -155,6 +219,8 @@ def ranger_release(fichier: Path, release: str, artiste: str) -> str:
         # range dans le dépôt privé ; elle n'est jamais affichée ici.
         cause = " ".join(tampon.getvalue().split())[-200:]
         raise RuntimeError("envoi refusé" + (f" : {cause}" if cause else ""))
+    if EXISTANTS is not None:                      # vu par les fichiers suivants du même passage
+        EXISTANTS.setdefault(sha, []).append(f"{release}/{noms[0]}")
     return f"release:{release}/{noms[0]}"
 
 
@@ -258,6 +324,9 @@ def main(argv: list[str] | None = None) -> int:
     if "ressources" in suspensions.charger(donnees() / "data"):
         print("Récupération des ressources suspendue dans Clipping Studio : rien n'est récupéré")
         return 0
+    from .commun import reglages
+    if a.ranger and (reglages().get("stockage") or {}).get("references_entre_releases") is True:
+        activer_references(inventaire_releases())
     for f in traiter(entrees, reg, suivi, a.max, ranger=ranger_release if a.ranger else None):
         for x in f["resultats"]:
             rangé = " · rangé" if x.get("fiche") and not x["fiche"].get("a_deposer") and x.get("nouveau") else ""

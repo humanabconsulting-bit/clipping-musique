@@ -27,7 +27,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from .commun import DATA, ecrire, lire, maintenant
+from .commun import DATA, cle_artiste, ecrire, lire, maintenant, simplifier
 
 MEDIAS = DATA / "medias.json"
 
@@ -230,6 +230,7 @@ def enregistrer(reg: dict, chemin: Path, *, artiste: str, titre: str = "", type_
     (même SHA-256) n'est pas dupliqué : sa fiche gagne la campagne, l'URL et l'emplacement en plus."""
     if type_media not in TYPES:
         raise ValueError(f"type inconnu : {type_media} (attendu : {', '.join(TYPES)})")
+    artiste = cle_artiste(artiste) or artiste          # une seule écriture par artiste (clé des réglages)
     chemin = Path(chemin)
     sha = empreinte(chemin)
     existant = deja_la(reg, sha256=sha)
@@ -256,6 +257,28 @@ def enregistrer(reg: dict, chemin: Path, *, artiste: str, titre: str = "", type_
         changer_statut(fiche, "VALIDATION_NECESSAIRE", "contrôle qualité : " + "; ".join(qc.get("alertes") or []))
     reg["medias"][fiche["id"]] = fiche
     return fiche, True
+
+
+def artiste_fiche(fiche: dict, cfg: dict | None = None) -> str:
+    """Clé de l'artiste d'une fiche, LUE de façon uniforme : les anciennes fiches écrites avec un tiret ou un espace
+    (« nom-x ») et les nouvelles (« nomx ») donnent la même clé. La fiche enregistrée n'est pas modifiée."""
+    return cle_artiste(fiche.get("artiste"), cfg)
+
+
+def par_artiste(reg: dict, artiste: str, cfg: dict | None = None) -> list[dict]:
+    """Toutes les fiches d'un artiste, quelle que soit l'écriture enregistrée."""
+    cle = simplifier(cle_artiste(artiste, cfg))
+    return [m for m in reg["medias"].values() if simplifier(artiste_fiche(m, cfg)) == cle]
+
+
+def rattacher(fiche: dict, lieu: str, artiste: str = "") -> dict:
+    """Le même contenu existe déjà dans nos Releases : la fiche pointe vers ce fichier (référence), sans seconde copie.
+    `references` garde la trace (le fichier n'a pas été envoyé pour cette fiche) ; `artistes` liste ceux qui s'en servent."""
+    _ajouter_unique(fiche.setdefault("emplacements", []), lieu)
+    _ajouter_unique(fiche.setdefault("references", []), lieu)
+    for a in (fiche.get("artiste"), artiste):
+        _ajouter_unique(fiche.setdefault("artistes", []), cle_artiste(a) or a)
+    return fiche
 
 
 def a_signaler(reg: dict) -> list[dict]:

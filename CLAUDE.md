@@ -128,3 +128,16 @@ validation ») ; ses décisions restent toujours prioritaires.
 - Des vidéos qui attendent le propriétaire n'arrêtent JAMAIS un compte entier (pas de plafond par défaut, `attente_max_par_compte: 0`).
 - Réglages : `agence.chef.stock` (`rouges_meme_cause`, `rouges_max_par_piste`, `morceaux_meme_cause_artiste`,
   `attente_max_par_compte`, `reprises`).
+## Bibliothèque des ressources (chantier 3.1, 01/01/2027) — SIMULATION, aucune suppression
+- `musique/bibliotheque.py` complète le registre `data/medias.json` (pas de second registre) : chaque ressource reçoit sa classe,
+  son expiration, ses dépendances et son utilisation. Le module ne sait PAS supprimer (test `test_aucune_suppression_possible`).
+- **Permanentes** (jamais proposées) : choisies par le propriétaire (`data/bibliotheque.json` → `permanents`), banques
+  (`banque-*`, lifestyle, football, séries, références, musiques), dossier permanent de Google Drive. 3 à 5 par artiste (`quotas`).
+  Le programme peut SUGGÉRER (`suggestions`), le propriétaire choisit.
+- **Éphémères** (clips officiels, rushes, sons promotionnels, teasers d'une campagne) : proposables 5 jours après la fin
+  OFFICIELLE de leur DERNIÈRE campagne (constat « terminée » du site), préavis de 24 h, prolongation et protection possibles.
+  Une campagne en cours, suspendue, inaccessible ou inconnue n'est JAMAIS considérée comme terminée.
+- Retenue tant qu'il reste : référence protégée, remontage demandé, vidéo validée non publiée, publication programmée,
+  publication sans soumission confirmée, montage en cours, passage à conserver pas encore extrait, fichier absent ou empreinte non prouvée.
+- Vue privée pour Studio : `python -m musique.bibliotheque --ecrire` → `data/bibliotheque_vue.json` (branchée sur aucun workflow
+  tant que le propriétaire n'a pas validé la mise en service). Journaux : compteurs seulement.

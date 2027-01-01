@@ -31,7 +31,7 @@ from pathlib import Path
 import numpy as np
 
 from . import montage, plans
-from .commun import BANQUE, TRAVAIL, ecrire, lire, maintenant
+from .commun import BANQUE, DATA, TRAVAIL, ecrire, lire, maintenant
 
 GENERALE = "banque-generale"
 REACTS = "banque-reacts"
@@ -156,15 +156,49 @@ def fichiers_release(tag: str) -> list[str]:
     return [n for n in r.stdout.split("\n") if n.lower().endswith(EXTENSIONS)]
 
 
+REFERENCES = DATA / "banque_references.json"     # {"banque-b": {"b_nom.mp4": "release:banque-a/a_nom.mp4"}}
+
+
+def reference(banque: str, nom: str, index: dict | None = None) -> tuple[str, str] | None:
+    """(release, fichier) RÉELS d'une entrée qui pointe vers un fichier déjà rangé ailleurs (même contenu, aucune
+    copie : voir ressources.ranger_release). None pour un fichier ordinaire."""
+    fiche = ((index if index is not None else lire_index()).get(banque) or {}).get(nom) or {}
+    ref = str(fiche.get("reference") or (lire(REFERENCES, {}) or {}).get(banque, {}).get(nom) or "")
+    tag, _, reel = ref.removeprefix("release:").partition("/")
+    return (tag, reel) if tag and reel else None
+
+
 def chemin_local(banque: str, nom: str) -> Path:
-    """Télécharge (si besoin) une vidéo d'une banque et retourne son chemin."""
+    """Télécharge (si besoin) une vidéo d'une banque et retourne son chemin. Une entrée « référence » est lue là où
+    le fichier existe vraiment."""
     d = DOSSIER / banque
     f = d / nom
     if not f.exists():
         d.mkdir(parents=True, exist_ok=True)
+        ref = reference(banque, nom)
+        if ref:
+            subprocess.run(["gh", "release", "download", ref[0], "-p", ref[1], "-O", str(f), "--clobber"],
+                           check=True, capture_output=True)
+            return f
         subprocess.run(["gh", "release", "download", banque, "-p", nom, "-D", str(d), "--clobber"],
                        check=True, capture_output=True)
     return f
+
+
+def appliquer_references(index: dict, banque: str, refs: dict | None = None) -> int:
+    """Entrées d'index pour les fichiers rattachés à cette banque sans copie : la fiche déjà analysée du fichier réel
+    est reprise (rien n'est téléchargé) ; si le fichier réel n'est pas indexé, l'indexation l'analysera."""
+    n = 0
+    for nom, lieu in ((refs if refs is not None else lire(REFERENCES, {})) or {}).get(banque, {}).items():
+        tag, _, reel = str(lieu).removeprefix("release:").partition("/")
+        origine = (index.get(tag) or {}).get(reel)
+        deja = index.setdefault(banque, {})
+        if nom in deja or not origine or origine.get("decoupee") or origine.get("reference"):
+            continue
+        deja[nom] = dict(origine, reference=f"release:{tag}/{reel}", type=type_banque(banque), tags=tags_du_nom(nom),
+                         ajoute_le=maintenant(), **({"artiste": banque[len(PREFIXE):]} if type_banque(banque) == "artiste" else {}))
+        n += 1
+    return n
 
 
 def _ancien_format(index: dict) -> dict:
@@ -183,8 +217,11 @@ def indexer(banque: str | None = None, dossier: Path | None = None) -> dict:
     banques = [banque] if banque else releases_banques()
     if not banques:
         print("Aucune banque : lance le workflow « Installation » pour créer les Releases banque-…")
+    refs = lire(REFERENCES, {}) or {}
     for b in banques:
         deja = index.setdefault(b, {})
+        if not dossier and appliquer_references(index, b, refs):
+            print(f"{b} : entrée(s) rattachée(s) à un fichier déjà rangé ailleurs (aucune copie)")
         if dossier:
             fichiers = [(f.name, f) for f in sorted(dossier.iterdir()) if f.suffix.lower() in EXTENSIONS]
         else:
@@ -193,6 +230,8 @@ def indexer(banque: str | None = None, dossier: Path | None = None) -> dict:
             except RuntimeError as e:
                 print(f"✘ {e}")
                 continue
+            # fichier rattaché dont l'original n'est pas indexé (entrees, sons…) : analysé depuis son emplacement réel
+            noms += [n for n in refs.get(b, {}) if n not in deja and n not in noms and n.lower().endswith(EXTENSIONS)]
             fichiers = [(n, None) for n in noms]
         print(f"{b} : {len(fichiers)} nouvelle(s) vidéo(s)")
         for nom, f in fichiers:
@@ -207,6 +246,8 @@ def indexer(banque: str | None = None, dossier: Path | None = None) -> dict:
                 fiche["artiste"] = b[len(PREFIXE):]
             try:
                 chemin = f or chemin_local(b, nom)
+                if not f and nom in refs.get(b, {}):
+                    fiche["reference"] = refs[b][nom]
                 fiche.update(analyser(chemin))
                 from . import semantique  # étape 5 : ce que MONTRE la vidéo (rien si OpenCLIP absent)
                 fiche.update(semantique.analyser(chemin))
@@ -228,7 +269,10 @@ def indexer(banque: str | None = None, dossier: Path | None = None) -> dict:
         if not dossier:
             try:
                 presents = set(fichiers_release(b))
-                for nom in [n for n in deja if (deja[n].get("source") or n) not in presents]:
+                parent = lambda n: deja[n].get("source") or n                               # noqa: E731
+                # une entrée rattachée (référence) n'a pas de fichier dans CETTE Release : elle n'est pas « retirée »
+                for nom in [n for n in deja if parent(n) not in presents
+                            and not (deja.get(parent(n)) or deja[n]).get("reference")]:
                     del deja[nom]
                     print(f"– {nom} : retirée de la banque")
             except RuntimeError:
