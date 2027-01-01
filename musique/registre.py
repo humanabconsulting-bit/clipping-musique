@@ -325,6 +325,14 @@ def actives(resas: list, maintenant: datetime) -> list:
     return [r for r in resas or [] if (t := _instant(r.get("le"))) and maintenant - t <= timedelta(hours=RESERVATION_H)]
 
 
+def meme_choix(n: dict, r: dict) -> bool:
+    """Remplacement d'extraits : un extrait NEUF de `n` est déjà pris par un montage en cours du même morceau, quel que soit
+    le compte (deux remplacements lancés ensemble), ou les deux vidéos s'ouvriraient sur le même fichier."""
+    return meme_morceau(n, r) and any(
+        x["source"] == y["source"] and (commun(x["a"], x["b"], y["a"], y["b"]) > 0 or x["i"] == 0 == y["i"])
+        for x in n["extraits"] if x["i"] in n["neufs"] for y in r.get("extraits") or [])
+
+
 def reserver(racine: Path, nouvelles: list[dict], maintenant: datetime, git, essais: int = 6, pause=None) -> list[dict]:
     """Réserve des extraits de façon atomique. `git(*args)` agit dans une copie de travail à part, à jour de main.
     Retourne [] si tout est réservé, sinon les réservations de l'autre compte qui bloquent (rien n'est alors écrit)."""
@@ -335,7 +343,8 @@ def reserver(racine: Path, nouvelles: list[dict], maintenant: datetime, git, ess
         git("reset", "-q", "--hard", "origin/main")
         lues = actives(json.loads(f.read_text(encoding="utf-8")) if f.exists() else [], maintenant)
         autres = [r for r in lues if r["code"] not in codes]
-        genes = [r for r in autres if any(r.get("compte") != n.get("compte") and collisions({**n, "mots": []}, {**r, "mots": []})
+        genes = [r for r in autres if any(meme_choix(n, r) if "neufs" in n else
+                                          r.get("compte") != n.get("compte") and collisions({**n, "mots": []}, {**r, "mots": []})
                                           for n in nouvelles)]
         if genes:
             return genes

@@ -404,7 +404,7 @@ def _registre(etat: dict, c: dict, log=None):
     return emp, registre.concurrentes(reg, c["compte_cible"], f["artiste"], f["titre"], f["son"], registre.jour(maint))
 
 
-def _reserver(c: dict, emp: dict, log) -> list[dict]:
+def _reserver(c: dict, emp: dict, log, neufs: list[int] | None = None) -> list[dict]:
     """Réserve le passage et les extraits de `c` dans le dépôt privé. Retourne les réservations concurrentes gênantes."""
     from . import registre
     if not sur_github():
@@ -412,8 +412,10 @@ def _reserver(c: dict, emp: dict, log) -> list[dict]:
     maint, verrou = datetime.now(timezone.utc), None
     try:
         verrou = registre.Verrou(DATA.parent)
-        return registre.reserver(verrou.dossier, [registre.reservation(registre.fiche(c, {}, emp), os.environ.get("GITHUB_RUN_ID", ""), maint)],
-                                 maint, verrou.git, pause=time.sleep)
+        r = registre.reservation(registre.fiche(c, {}, emp), os.environ.get("GITHUB_RUN_ID", ""), maint)
+        if neufs:
+            r["neufs"] = neufs
+        return registre.reserver(verrou.dossier, [r], maint, verrou.git, pause=time.sleep)
     except Exception as e:  # noqa: BLE001 — réservation impossible : le montage continue, le planning contrôle quand même
         c["reservation_absente"] = True
         log(f"   réservation des extraits impossible ({type(e).__name__}) : contrôle au planning", "alerte")
@@ -1127,6 +1129,18 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
                 choix = _ouvrir_sur_artiste(c, choix, params, cfg, qmin, faits, log)
             c["plans"] = [{"nom": x["nom"], "depart": x["depart"], "duree": x["duree"], "origine": x["origine"],
                            "debut_source": round(float((x.get("plan") or {}).get("debut") or 0) + float(x["depart"] or 0), 3)} for x in choix]
+            if params.get("refaire") and params.get("remplacer_plans") and not params.get("images_neuves") and emp is not None:
+                # 01/01 : les extraits neufs sont réservés aussi, sinon deux remplacements lancés ensemble prennent les mêmes
+                c.pop("reservation_absente", None)
+                pris_ailleurs = _reserver(c, emp, log, [int(n) - 1 for n in params["remplacer_plans"].split(",")])
+                if c.get("reservation_absente"):
+                    raise visuels.VisuelsRefuses("extraits non réservés : remplacement à relancer")
+                if not pris_ailleurs:
+                    break
+                if essai == 3:
+                    raise visuels.VisuelsRefuses("extraits pris par d'autres montages en cours : remplacement à relancer")
+                log(f"   extraits pris entre-temps par un autre montage : nouveau choix ({essai + 1})")
+                continue
             if emp is None or c.get("passage_partage") or c.get("images_partagees") or params.get("refaire") and not params.get("images_neuves"):
                 break                              # rien à réserver, ou versions déjà réservées à des jours différents
             if not _reserver(c, emp, log):

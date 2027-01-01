@@ -374,6 +374,24 @@ class Simultanes(unittest.TestCase):
     def tearDown(self):
         self.t.cleanup()
 
+    def test_07b_deux_remplacements_simultanes(self):
+        """01/01 : même compte, même morceau, même extrait neuf → le second est prévenu ; autre extrait → les deux passent."""
+        def resa(code, depart, i=3):
+            return {"code": code, "compte": "@a", "artiste": "x", "morceau": "m", "run": code, "le": T.isoformat(), "neufs": [i],
+                    "extraits": [{"i": 0, "source": "commun", "a": 0, "b": 2}, {"i": i, "source": "villa", "a": depart, "b": depart + 2}]}
+
+        def tenter(n, r):
+            v = registre.Verrou(self.r / n)
+            try:
+                return [x["code"] for x in registre.reserver(v.dossier, [r], T, v.git)]
+            finally:
+                v.fermer()
+        self.assertEqual(tenter("un", resa("M1", 0)), [])
+        self.assertEqual(tenter("deux", resa("M2", 1)), ["M1"])            # même moment : refusé, à rechoisir
+        self.assertEqual(tenter("deux", resa("M2", 5)), [])                # autre moment du même fichier
+        self.assertEqual(tenter("un", {**resa("M3", 9), "morceau": "autre", "son": "s2"}), [])
+        self.assertTrue(registre.meme_choix({**resa("M4", 9, 0)}, {**resa("M5", 0, 0)}))     # même fichier en miniature
+
     def test_07_deux_montages_simultanes(self):
         from concurrent.futures import ThreadPoolExecutor
         import time
