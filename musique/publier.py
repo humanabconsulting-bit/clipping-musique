@@ -537,7 +537,7 @@ def verifier_comptes(cfg: dict, maintenant_utc: datetime, client=None) -> dict:
 
 
 def main(planning_seul: bool = False) -> None:
-    cfg = reglages()
+    cfg = validation.appliquer_reserve(reglages())
     try:
         verifier_comptes(cfg, datetime.now(timezone.utc))
     except Exception as e:  # noqa: BLE001 — le contrôle ne bloque jamais la publication des autres comptes

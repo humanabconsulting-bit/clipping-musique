@@ -1652,6 +1652,8 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
         res["approuvees"] = approuver_par_exception(clips, decisions, cfg, maintenant_utc, commandes)
         try:      # 01/01 : validation automatique des vidéos conformes (coupée par défaut : `validation_auto.actif`)
             from . import validation
+            etat["validation_auto"] = validation.etat(cfg, maintenant_utc.isoformat(timespec="seconds"))
+            etat.setdefault("interventions", [])
             if validation.observe(cfg) and not vrai(a.get("pause")):
                 va = validation.passer(cfg, clips, decisions, campagnes, exploitation.tableau(*contexte_stock),
                                        maintenant_utc.isoformat(timespec="seconds"))
@@ -1806,6 +1808,11 @@ def main(argv=None) -> int:
     p.add_argument("--discret", action="store_true", help="journal public : compteurs seulement, aucun nom")
     a = p.parse_args(argv)
     cfg = reglages()
+    try:      # 01/01 : objectifs de réserve choisis dans Studio (sans effet tant que la politique n'est pas activée)
+        from . import validation as _validation
+        _validation.appliquer_reserve(cfg)
+    except Exception as e:  # noqa: BLE001
+        print("objectifs de réserve non lus :", type(e).__name__)
     fc = DATA / "campagnes.json"
     camp_fichier = lire(fc, {"campagnes": {}})
     clips, decisions = lire(CLIPS, []), lire(DECISIONS, {})

@@ -144,3 +144,15 @@ def test_correction_premiere_image():
     dec = {"M0930": {"campagne": "k1"}}
     r = validation.passer(ON, [c], dec, CAMP, {"videos": {"M0930": {"etat": "examiner", "compte": "@a"}}}, "t1", {}, "2027-01-02")
     assert not r["corrections"] and "a_refaire" not in dec["M0930"]              # correction coupée : simple intervention
+
+
+def test_reserve_choisie_dans_studio():
+    choix = {"reserve": {"jours": 7, "par_jour": 3, "validees": 6, "preparation": 3}}
+    assert "chef" not in validation.appliquer_reserve(copy.deepcopy(CFG), choix)["agence"]      # politique éteinte : aucun effet
+    obj = validation.appliquer_reserve(copy.deepcopy(ON), choix)["agence"]["chef"]["objectifs"]
+    assert obj == {"couverture_heures": 168, "disponibles": 6, "preparation": 3}
+    hors = validation.appliquer_reserve(copy.deepcopy(ON), {"reserve": {"jours": 90, "validees": "6"}})
+    assert hors["agence"]["chef"]["objectifs"] == {}                                        # valeurs hors bornes ignorées
+    e = validation.etat(ON, "t", {"comptes": {"@a": {"publication": False}}})
+    assert e["actif"] and e["comptes"]["@a"]["publication"] is False and e["general"]["publication"] is True
+    assert validation.etat(CFG, "t", {})["actif"] is False

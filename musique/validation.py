@@ -57,6 +57,31 @@ def observe(cfg: dict) -> bool:
     return base.get("actif") is True or base.get("observation") is True
 
 
+def appliquer_reserve(cfg: dict, choix: dict | None = None) -> dict:
+    """Objectifs de réserve choisis dans Studio (`reserve {jours, validees, preparation}`) → objectifs du chef d'agence.
+    Seulement quand la politique est activée dans les réglages ; valeurs hors bornes ignorées. Modifie et rend `cfg`."""
+    base = cfg.get("validation_auto") if isinstance(cfg.get("validation_auto"), dict) else {}
+    r = (studio() if choix is None else choix).get("reserve")
+    if base.get("actif") is not True or not isinstance(r, dict):
+        return cfg
+    obj = cfg.setdefault("agence", {}).setdefault("chef", {}).setdefault("objectifs", {})
+    if type(r.get("jours")) is int and 1 <= r["jours"] <= 14:
+        obj["couverture_heures"] = r["jours"] * 24
+    for source, cle in (("validees", "disponibles"), ("preparation", "preparation")):
+        if type(r.get(source)) is int and 0 <= r[source] <= 30:
+            obj[cle] = r[source]
+    return cfg
+
+
+def etat(cfg: dict, maintenant: str, choix: dict | None = None) -> dict:
+    """État officiel de la politique, publié à chaque passage du chef d'agence (lu par Studio)."""
+    base = cfg.get("validation_auto") if isinstance(cfg.get("validation_auto"), dict) else {}
+    choix = studio() if choix is None else choix
+    noms = [ch.get("nom") for ch in cfg.get("chaines") or [] if ch.get("nom")]
+    return {"maj": maintenant, "actif": base.get("actif") is True, "observation": base.get("observation") is True,
+            "regles": REGLES, "general": reglage(cfg, None, choix), "comptes": {n: reglage(cfg, n, choix) for n in noms}}
+
+
 def autorise(cfg: dict, compte: str | None, etape: str, choix: dict | None = None) -> bool:
     r = reglage(cfg, compte, choix)
     return bool(r["actif"] and not r["arret"] and not r["humaine_obligatoire"] and r.get(etape) is True)
