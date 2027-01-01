@@ -230,6 +230,13 @@ def etape_recherche(params: dict) -> None:
         if choisis and choisis[0].get("doute"):
             props = ", ".join(f"{mmss(x['debut'])}→{mmss(x['fin'])} ({x['type']})" for x in choisis[0]["alternatives"])
             log(f"⚠ Passage incertain : à valider. Autres propositions : {props}", "alerte")
+    if choisis and mots:
+        # 02/01 : meilleure occurrence du refrain et fin sans paroles retirée (`choix_passage.actif`, coupé par défaut)
+        from . import passages_repetes
+        choisis = passages_repetes.ajuster_choisis(
+            choisis, mots, analyse, cfg, params.get("titre") or "", dmin, dmax,
+            deja=[(c["debut"], c["fin"]) for c in lire(CLIPS, []) if c.get("artiste") == fiche["cle"]
+                  and c.get("titre_son") == params.get("titre") and params.get("titre")], log=log)
     if choisis and len(choisis) < nb_voulu:
         distincts = len(choisis)
         choisis = completer_variantes(choisis, nb_voulu)

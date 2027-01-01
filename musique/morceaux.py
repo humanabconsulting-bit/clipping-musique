@@ -20,7 +20,7 @@ from . import paroles_verifiees as pv
 from .commun import CLIPS, DATA, ecrire, lire, maintenant
 
 FICHIER = DATA / "morceaux.json"
-RANG = {"proprietaire": 0, "2424": 1, "lrclib": 2, "fichier": 3, "lyrics.ovh": 4}
+RANG = {"proprietaire": 0, "2424": 1, "fichier_local": 1, "lrclib": 2, "fichier": 3, "lyrics.ovh": 4}
 MEME_VERSION, AUTRE_VERSION, INCONNUE = "meme", "autre", "inconnue"
 
 
@@ -273,6 +273,12 @@ def main(argv=None) -> int:
     base = lire_base()
     analyses = {f.stem: json.loads(f.read_text(encoding="utf-8")) for f in sorted((DATA / "analyses").glob("*.json"))}
     n = amorcer(base, lire(CLIPS, []), analyses, lire(pv.FICHIER, {}))
+    from . import recherche_paroles as rp
+    locaux = rp.integrer_fichiers_locaux(base, DATA.parent / "paroles")      # .lrc / .txt déposés pour un morceau connu
+    n += sum(1 for x in locaux if x["ajoute"])
+    if locaux:                                                               # journal public : compteurs seulement
+        print("Fichiers de paroles déposés : " + ", ".join(f"{k} {v}" for k, v in sorted(
+            __import__("collections").Counter(x["etat"] for x in locaux).items())))
     if a.commande == "preparer":
         from . import albums, recherche_paroles, strategie
         from .commun import reglages
@@ -291,9 +297,17 @@ def main(argv=None) -> int:
         cles = {k: v for k, v in cles.items() if v}
         maximum = a.max or int((cfg.get("agence") or {}).get("paroles_preparees", 5))
         lot = a_preparer(base, listes, cles, noms, maximum)
-        n += preparer(base, lot, noms, lambda x, t: recherche_paroles.en_ligne(x, t, log=lambda *_: None),
+        # 02/01 : variantes du nom d'artiste, trace et historique des requêtes (aucune requête refaite avant le délai réglé)
+        import requests
+        hist = lire(DATA / "recherches_paroles.json", {}) or {}
+        avant = len(hist.get("recherches") or {}), max([x.get("le", "") for x in (hist.get("recherches") or {}).values()] or [""])
+        delai = recherche_paroles.reglage_recherche(cfg)["delai_heures"]
+        n += preparer(base, lot, noms, lambda x, t: recherche_paroles.en_ligne_tracee(x, t, None, requests, hist, maintenant(), delai)[0],
                       medias=lire(DATA / "medias.json", {}) or {},
                       briefs={(v, t): actives[k].get("brief") or "" for k, v in cles.items() for t in listes.get(k, [])[:1]})
+        apres = len(hist.get("recherches") or {}), max([x.get("le", "") for x in (hist.get("recherches") or {}).values()] or [""])
+        if apres != avant:
+            ecrire(DATA / "recherches_paroles.json", hist)
     if n:
         base["maj"] = maintenant()
         ecrire(FICHIER, base)

@@ -153,3 +153,16 @@ validation ») ; ses décisions restent toujours prioritaires.
 - Au montage, une ouverture propre est cherchée dans TOUTE la matière de l'artiste avant d'en rendre une incertaine ; s'il n'en
   reste aucune, la fiche porte `ouverture.epuisee` (jamais de correction automatique en boucle). `ouvertures_validees.restantes(clé)`
   donne le nombre maximum d'ouvertures propres encore libres (None = inconnu).
+
+## Avant tout montage : contrôle préalable, paroles, passages répétés (02/01/2027)
+- `avant_montage.controle_prealable` : vert / orange / rouge pour (campagne, compte, morceau, passage) avec contrôles, motifs et
+  résolutions dans l'ordre. Branché dans l'agence (`agence.retirer_prealable`) derrière `controle_avant_montage.actif` (COUPÉ par
+  défaut ; `prealable: false` le coupe seul). Rouge = montage non commandé pour CETTE piste seulement ; compteur persistant
+  `montages_evites` dans `data/agence.json` (total, par cause, une fois par jour et par piste).
+- Recherche de paroles tracée : `recherche_paroles.rechercher` ; sites interrogés ou non et pourquoi : `docs/SOURCES_PAROLES.md` ;
+  historique `data/recherches_paroles.json` (`paroles_recherche.delai_heures`, 24 h). Les `.lrc` / `.txt` du dossier `paroles/` des
+  données sont branchés sur la bibliothèque des morceaux (source `fichier_local`) après vérification du morceau et de la version.
+  Une transcription à l'écoute seule porte le statut `ecoute_seule` : jamais « vérifiée ».
+- `musique/passages_repetes.py` : sections répétées d'une transcription du morceau entier, consensus par ligne, question unique
+  (lignes divergentes seulement), comparaison des occurrences du refrain, fin sans paroles retirée. Dans `run.py` derrière
+  `choix_passage.actif` (COUPÉ par défaut ; `fin_sans_paroles_max` 4 s).
