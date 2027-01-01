@@ -78,10 +78,13 @@ def coupes(analyse: dict, debut: float, fin: float, pas_max: int = 2) -> list[tu
 
 def rendre_segment(source: Path, depart: float, nb_images: int, sortie: Path, zoom: bool, sens: int,
                    centre: float | None = None, largeur: int = LARGEUR, hauteur: int = HAUTEUR,
-                   filtre: str = "", masques: list | None = None) -> Path:
+                   filtre: str = "", masques: list | None = None, cadre: dict | None = None) -> Path:
     """Un plan recadré plein écran 1080×1920, sans son, exactement `nb_images` images.
     `masques` : zones [x, y, l, h] de la SOURCE à effacer avant recadrage (logo d'un créateur qui l'a demandé).
-    `centre` : position habituelle du visage (0–1) → le recadrage 9:16 se centre dessus (reacts, anciens clips)."""
+    `centre` : position habituelle du visage (0–1) → le recadrage 9:16 se centre dessus (reacts, anciens clips).
+    `cadre` : {x, y, l, h} en parts de la SOURCE, cadrage 9:16 resserré qui écarte un texte incrusté (musique/ecritures.py)."""
+    if cadre:
+        centre = None                   # le cadre choisi est déjà au bon format : plus de recentrage
     x = f"min(max(iw*{centre:.3f}-{largeur // 2},0),iw-{largeur})" if centre is not None else f"(iw-{largeur})/2"
     # Sources de petite taille (WhatsApp, 640×360…) : léger débruitage AVANT agrandissement, puis netteté
     from .montage import infos_video
@@ -89,6 +92,9 @@ def rendre_segment(source: Path, depart: float, nb_images: int, sortie: Path, zo
     avant = "hqdn3d=1.5:1.5:4:4," if petite else ""
     apres = ",unsharp=5:5:0.7:5:5:0.0" if petite else ""
     avant = "".join(f"delogo=x={int(x)}:y={int(y)}:w={int(l)}:h={int(h)}," for x, y, l, h in (masques or [])) + avant
+    if cadre:
+        avant += (f"crop=trunc(iw*{float(cadre['l']):.4f}/2)*2:trunc(ih*{float(cadre['h']):.4f}/2)*2:"
+                  f"iw*{float(cadre['x']):.4f}:ih*{float(cadre['y']):.4f},")
     fill = (f"{avant}scale={largeur}:{hauteur}:force_original_aspect_ratio=increase:flags=lanczos,"
             f"crop={largeur}:{hauteur}:'{x}':'(ih-{hauteur})/2'{apres},setsar=1,fps={IPS}"
             + (f",{filtre}" if filtre else ""))   # 28/12 : réglage propre au plan (ex. artiste éclairci)
@@ -129,7 +135,7 @@ def images_sur_le_beat(choix: list[dict], chemins: list[Path], segs: list[tuple[
         extra = t if (t and n < len(groupes) - 1) else 0
         morceaux.append(rendre_segment(src, c["depart"] + (c["plan"].get("debut") or 0.0), nb + extra, dossier / f"seg{k:03d}.mp4", zoom,
                                        1 if k % 2 == 0 else -1, c["plan"].get("centre_visage"), largeur, hauteur,
-                                       c.get("filtre", ""), c.get("masques")))
+                                       c.get("filtre", ""), c.get("masques"), c.get("cadre")))
         longueurs.append(nb)
     images = dossier / "images.mp4"
     if not t or len(morceaux) == 1:

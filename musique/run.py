@@ -648,7 +648,7 @@ def _choix_football(c: dict, params: dict, cfg: dict, source: Path, segs_beat: l
 
 def _ouvrir_sur_artiste(c: dict, choix: list[dict], params: dict, cfg: dict, qmin: int, faits: list, log) -> list[dict]:
     """31/12 (chantier 4) : le 1er plan montre l'artiste, clairement. Le reste du montage n'est pas touché."""
-    from . import artistes_sources, ouverture, ouvertures_validees, validation
+    from . import artistes_sources, ecritures, ouverture, ouvertures_validees, validation
     if c.get("demo") or not choix or choix[0]["origine"] == "football" or cfg.get("ouverture_artiste", True) is not True:
         return choix
     memes = variantes.meme_son(faits, c["artiste"], c.get("titre_son", ""), c["code"])
@@ -724,7 +724,7 @@ def _ouvrir_sur_artiste(c: dict, choix: list[dict], params: dict, cfg: dict, qmi
                  "duree": round(d, 3), "origine": "artiste"}] + choix[1:]
     neuf = ouverture.choisir(plans, d, visuels.chemin_plan, analyses, variantes.ouvertures(memes),
                              [(x.get("empreinte") or {}).get("debut") for x in tous], variantes.empreinte_source,
-                             seul, pris=dedans, log=log, exclus=corriges,
+                             seul, pris=dedans, log=log, exclus=ecritures.exclus_ouverture(plans, corriges),
                              visage_min=validation.reglage(cfg, c.get("compte_cible"))["ouverture_visage_min"])
     ecrire(memoire, analyses)
     ecrire(TRAVAIL / memoire.name, analyses)         # la sauvegarde repart des données à jour : copie gardée à part
@@ -779,7 +779,7 @@ def _choix_refaire(code: str, source: Path, log, remplacer: str = "", regles: di
         else:
             raise RuntimeError(f"{code} : extrait {p['nom']} introuvable dans les banques")
         choix.append({"nom": p["nom"], "plan": plan, "depart": p["depart"], "duree": p["duree"],
-                      "origine": p.get("origine", ""), **{k: p[k] for k in ("joueur", "action", "passage", "masques", "filtre") if p.get(k)}})
+                      "origine": p.get("origine", ""), **{k: p[k] for k in ("joueur", "action", "passage", "masques", "filtre", "cadre") if p.get(k)}})
         segs.append((round(t, 3), round(t + p["duree"], 3), 0.5))
         t += p["duree"]
     log(f"   correction de {code} : {len(choix)} plans, " + (f"{len(autres_plans)} remplacé(s), le reste à l'identique"
@@ -1204,7 +1204,7 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log, essais: list | 
         c["visuels_source"] = choix[0]["origine"] if choix else ""
         c["plans"] = [{"nom": x["nom"], "depart": x["depart"], "duree": x["duree"], "origine": x["origine"],
                        "debut_source": round(float((x.get("plan") or {}).get("debut") or 0) + float(x["depart"] or 0), 3),
-                       **{k: x[k] for k in ("joueur", "action", "passage", "masques", "filtre", "action_complete") if x.get(k)},
+                       **{k: x[k] for k in ("joueur", "action", "passage", "masques", "filtre", "action_complete", "cadre") if x.get(k)},
                        **{k: x["plan"][k] for k in ("univers", "serie") if (x.get("plan") or {}).get(k)}} for x in choix]
         credits = sorted({x["plan"].get("credit") for x in choix if x["plan"].get("credit")})
         if credits:
