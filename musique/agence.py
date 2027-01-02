@@ -100,6 +100,19 @@ def regl(cfg: dict, commandes: list | None = None) -> dict:
     return a
 
 
+def avec_arrets(cfg: dict, a: dict) -> dict:
+    """02/01 : réglages où les pauses demandées dans l'application (commandes) comptent comme celles des réglages. Le chef d'agence,
+    le planning et l'inventaire lisent `cfg["agence"]` : sans ceci, un compte ou une campagne mis en pause depuis l'application
+    n'était plus envoyé à Buffer, mais restait produit et planifié. Copie en mémoire : jamais écrite dans config/reglages.json."""
+    return {**cfg, "agence": {**(cfg.get("agence") or {}), **{k: a[k] for k in ("pause", "campagnes_en_pause", "comptes_en_pause")}}}
+
+
+def arrets_vus(a: dict, le: str, par: str) -> dict:
+    """Preuve relue par l'application : arrêts réellement pris en compte par CE passage, et quand."""
+    return {"le": le, "par": par, "pause": vrai(a["pause"]), "comptes": list(a["comptes_en_pause"]),
+            "campagnes": list(a["campagnes_en_pause"]), "composants": list(a["suspendus"])}
+
+
 # ------------------------------------------------------------------------------------------ commandes
 ACTIONS = {"pause", "reprise", "pause_campagne", "reprise_campagne", "pause_compte", "reprise_compte",
            "refuser", "approuver", "annuler_publication"}
@@ -1552,7 +1565,10 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
     `campagnes` (participations autorisées) et `decisions` seulement si ecrire=True et l'agence est active."""
     cfg = comptes_utilisables(cfg)
     a = regl(cfg, commandes)               # 31/12 : pauses demandées dans Studio / centre de contrôle comprises
+    cfg = avec_arrets(cfg, a)
     actif = vrai(a["actif"]) and ecrire
+    if actif:
+        etat["arrets"] = arrets_vus(a, maintenant_utc.isoformat(timespec="seconds"), "production")
     artistes = {x["cle"]: x for x in cfg.get("artistes", [])} if isinstance(cfg.get("artistes"), list) \
         else (cfg.get("artistes") or {})
     from . import albums, chef, fiches_artistes, registre

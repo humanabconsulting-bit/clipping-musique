@@ -217,6 +217,9 @@ def agence(base: dict, autres: list[dict]) -> dict:
         faites += [c for c in (a or {}).get("commandes_appliquees") or [] if c not in faites]
         for k, v in ((a or {}).get("demandes_notifiees") or {}).items():
             notif.setdefault(k, v)
+    vus = [x["arrets"] for x in (res, *[a or {} for a in autres]) if isinstance(x.get("arrets"), dict) and x["arrets"].get("le")]
+    if vus:                                                   # preuve des arrêts vus (02/01) : celle du passage le plus récent
+        res["arrets"] = max(vus, key=lambda x: str(x["le"]))
     if faites:
         res["commandes_appliquees"] = sorted(set(faites))[-2000:]
     if notif:
