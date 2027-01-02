@@ -92,6 +92,12 @@ def planning(cfg: dict, tableau: dict, clips: list[dict], decisions: dict, camps
             dates[code] = registre.jour(t)
             if e in ("buffer", "planifie"):
                 prises[(f["compte"], t.astimezone(PARIS))] = (code, e)
+    # 02/01 : envoi au résultat inconnu → la vidéo est peut-être dans Buffer. Son créneau n'est donné à personne.
+    douteux = set()
+    for d in decisions.values():
+        x = d.get("envoi_a_verifier") if isinstance(d, dict) else None
+        if isinstance(x, dict) and (t := _date(x.get("prevu") or d.get("prevu_le"))):
+            douteux.add((x.get("chaine") or d.get("chaine"), t.astimezone(PARIS)))
     # `prevision` (calcul des besoins, rien n'est écrit) : un contrôle Buffer seulement trop vieux ne vide pas le stock,
     # sinon le chef refabriquerait des vidéos qui existent déjà. Le vrai planning exige toujours un contrôle récent.
     comptes = {n: k for n, k in tableau["comptes"].items() if (k["ok"] is True or prevision and k.get("ancien")) and not k["pause"]}
@@ -106,6 +112,8 @@ def planning(cfg: dict, tableau: dict, clips: list[dict], decisions: dict, camps
         if (nom, t) in prises:
             code, e = prises[(nom, t)]
             lignes.append({"compte": nom, "quand": t, "code": code, "etat": e})
+            continue
+        if (nom, t) in douteux:
             continue
         jour = t.date().isoformat()
         choix = []

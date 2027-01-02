@@ -93,3 +93,14 @@ def lister() -> list[str]:
 def verifier_lien(url: str) -> bool:
     r = requests.head(url, timeout=60, allow_redirects=True)
     return r.status_code == 200
+
+
+def joignable(url: str) -> bool:
+    """Le fichier public répond-il vraiment ? Certains hébergeurs refusent HEAD : on lit alors un seul octet."""
+    try:
+        if verifier_lien(url):
+            return True
+        with requests.get(url, timeout=60, stream=True, headers={"Range": "bytes=0-0"}) as r:
+            return r.status_code in (200, 206)
+    except requests.RequestException:
+        return False

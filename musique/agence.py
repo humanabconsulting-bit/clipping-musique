@@ -1446,6 +1446,18 @@ def alertes(clips: list[dict], decisions: dict, campagnes: dict, etat: dict, mai
             l.append(f"🔴 Buffer refuse le compte {nom} : renouvelle sa clé (il est retiré du planning en attendant)"
                      if cle_etat == "ko" else f"✅ Compte {nom} de nouveau connecté à Buffer")
             vus[nom] = cle_etat
+    from . import remplacements       # 02/01 : créneau vide ou incertain, et confirmations attendues, chacun une fois
+    l += remplacements.lignes(lire(DATA / remplacements.FICHIER, {}), etat.setdefault("remplacements_signales", []))
+    dits = etat.setdefault("confirmations_signalees", [])
+    for c in clips:
+        d = decisions.get(c["id"]) or {}
+        for k, x in (("envoi", d.get("envoi_a_verifier")), ("sortie", d.get("sortie_a_confirmer"))):
+            marque = f"{c['code']}|{k}|{(x or {}).get('le')}|{(x or {}).get('reponse_contredite') is True}"
+            if isinstance(x, dict) and x.get("le") and marque not in dits:
+                dits.append(marque)
+                l.append(f"❓ {c['code']} ({x.get('chaine')}) : " + (
+                    "tu as répondu « pas sortie », mais " + " et ".join(t["texte"] for t in x.get("traces") or []) + " → vérifie sur TikTok"
+                    if x.get("reponse_contredite") else "est-elle sortie sur TikTok ? Elle ne sera pas renvoyée sans ta réponse"))
     lectures = etat.get("lectures_budget") or {}
     faits = [c for c in clips if (decisions.get(c["id"]) or {}).get("annule_auto")
              and not decisions[c["id"]].get("annule_signale")]

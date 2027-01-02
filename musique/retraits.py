@@ -23,7 +23,8 @@ SORTIS = ("sent",)
 
 
 def retirer(post: str, canal: str, client=None, essais: int = 3, pause=None) -> dict:
-    """{"etat": confirme | echec | deja_sortie, "essais": suppressions tentées, "motif"}. `buffer.CLE` est déjà choisie."""
+    """{"etat": confirme | echec | deja_sortie, "essais": suppressions tentées, "motif"}. `buffer.CLE` est déjà choisie.
+    Échec : "present" dit si la DERNIÈRE relecture montrait encore le post (sinon, on ne sait pas s'il a été retiré)."""
     client, motif, faits = client or buffer, "", 0
     for tour in range(essais + 1):
         if tour:
@@ -52,7 +53,7 @@ def retirer(post: str, canal: str, client=None, essais: int = 3, pause=None) -> 
                 motif = motif if vus is None else ""
             except Exception as e:  # noqa: BLE001 — refus ou panne : la relecture suivante dira ce qui est vrai
                 motif = str(e)[:160] or type(e).__name__
-    return {"etat": "echec", "essais": faits, "motif": motif or "le post est toujours dans Buffer"}
+    return {"etat": "echec", "essais": faits, "motif": motif or "le post est toujours dans Buffer", "present": vus is not None}
 
 
 def cibles(code: str, cfg: dict, clips: list[dict], decisions: dict, client=None) -> list[dict]:

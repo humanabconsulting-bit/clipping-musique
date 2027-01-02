@@ -98,32 +98,37 @@ def monde(monkeypatch):
     monkeypatch.setattr(P, "artiste", lambda *a: {})
     monkeypatch.setattr(P.registre, "construire", lambda *a, **k: {"M0001": {}, "M0002": {}})
     monkeypatch.setattr(P.registre, "du_jour", lambda *a, **k: [])
-    monkeypatch.setattr(P.releves, "Intentions", lambda: type("I", (), {"noter": lambda *a, **k: None})())
+    memoire = P.releves.Intentions(durable=False)
+    monkeypatch.setattr(P.releves, "Intentions", lambda: memoire)
+    monkeypatch.setattr(P, "_fichier_pret", lambda c, d: "")      # dépôt du fichier : voir test_remplacement_sur.py
     monkeypatch.setattr(P, "planifier", lambda *a: 0)
     monkeypatch.setattr(P.retraits.time, "sleep", lambda s: None)
     return dec, quand, monkeypatch
 
 
-def _envoi(accepte):
-    def programmer(cfg, clips, dec, now):
+def _envoi(accepte, b):
+    def programmer(cfg, clips, dec, now, seulement=None):
         for k, d in dec.items():
-            if d.get("prevu_le") and not d.get("buffer") and k in accepte:
+            if d.get("prevu_le") and not d.get("buffer") and k in accepte and (seulement is None or k in seulement):
                 d.update(statut="publie", buffer={"c": {"post": "neuf-" + k}})
+                b.file["neuf-" + k] = {"status": "scheduled", "dueAt": d["prevu_le"]}
         return 1
     return programmer
 
 
 def test_remplacement(monde):
     dec, quand, mp = monde
-    mp.setattr(publier, "programmer", _envoi("na"))
-    publier.remplacer_code("M0001", "M0002", Buffer({"p": {"status": "scheduled"}}))
+    b = Buffer({"p": {"status": "scheduled"}})
+    mp.setattr(publier, "programmer", _envoi("na", b))
+    publier.remplacer_code("M0001", "M0002", b)
     assert dec["n"]["prevu_le"] == quand.isoformat() and dec["n"]["buffer"] and dec["a"]["statut"] == "approuve" and "buffer" not in dec["a"]
 
 
 def test_nouvelle_refusee_par_buffer_ancienne_remise(monde):
     dec, quand, mp = monde
-    mp.setattr(publier, "programmer", _envoi("a"))
-    publier.remplacer_code("M0001", "M0002", Buffer({"p": {"status": "scheduled"}}))
+    b = Buffer({"p": {"status": "scheduled"}})
+    mp.setattr(publier, "programmer", _envoi("a", b))
+    publier.remplacer_code("M0001", "M0002", b)
     assert dec["a"]["buffer"] and dec["a"]["prevu_le"] == quand.isoformat() and "prevu_le" not in dec["n"]
 
 

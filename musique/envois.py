@@ -137,9 +137,15 @@ def _noter(memoire, k, **maj) -> None:
 
 def ordre(commandes: list[dict], code: str, depuis: str) -> str:
     """Dernière réponse du propriétaire dans Studio, postérieure au doute : « presente », « absente » ou « »."""
+    return reponse(commandes, code, depuis)[0]
+
+
+def reponse(commandes: list[dict], code: str, depuis: str) -> tuple[str, str | None]:
+    """(réponse du propriétaire, son heure)."""
     r = [x for x in commandes if x.get("action") in ("buffer_presente", "buffer_absente") and x.get("cible") == code
          and x.get("source") == "studio" and _d(x.get("le")) and _d(depuis) and _d(x["le"]) > _d(depuis)]
-    return max(r, key=lambda x: _d(x["le"]))["action"][7:] if r else ""
+    x = max(r, key=lambda x: _d(x["le"])) if r else None
+    return (x["action"][7:], x["le"]) if x else ("", None)
 
 
 def resoudre(*, code: str, chaine: str, canal: str, texte: str, lire_posts, memoire, reponse: str, maintenant: datetime,

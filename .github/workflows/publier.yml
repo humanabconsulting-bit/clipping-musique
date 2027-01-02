@@ -66,12 +66,16 @@ jobs:
           lourd: "false"
       - uses: ./.github/actions/consolider     # 29/12 : décisions de la salle reportées AVANT le planning
       - name: "📅 Planning + 📤 programmation Buffer + 🧹 nettoyage"
+        id: publication
         run: |
           if [ -n "$ANNULER" ]; then python -m musique.publier annuler "$ANNULER" "$RAISON"
           elif [ -n "$REMPLACER" ]; then python -m musique.publier remplacer "${REMPLACER%%>*}" "${REMPLACER##*>}"
           elif [ -n "$MAINTENANT" ]; then python -m musique.publier maintenant "$MAINTENANT"
           elif [ "$PLANNING_SEUL" = "true" ]; then python -m musique.publier planning; else python -m musique.publier; fi
+      # Remplacement ou envoi immédiat en échec : ce qui a VRAIMENT changé dans Buffer est enregistré quand même. Un passage
+      # ordinaire interrompu n'enregistre rien, comme avant (ses fichiers peuvent être à moitié écrits).
       - name: "📊 Sauvegarde"
+        if: success() || (always() && (env.REMPLACER != '' || env.MAINTENANT != '') && (steps.publication.outcome == 'failure' || steps.publication.outcome == 'cancelled'))
         env:
           MESSAGE: "Publications programmées"
         run: |
@@ -81,6 +85,9 @@ jobs:
           git add data/ && git diff --cached --quiet && exit 0
           git commit -q -m "$MESSAGE"
           bash "$GITHUB_WORKSPACE/outils/pousser_donnees.sh"     # reprise sur conflit avec le contrôle horaire des comptes
+      - name: "🔴 Alerte : créneau vide ou incertain après un remplacement"
+        if: always() && steps.publication.outcome != 'skipped'
+        run: python -m musique.publier alerte
       - uses: ./.github/actions/relever
         if: always()
         with:
