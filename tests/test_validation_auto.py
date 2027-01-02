@@ -326,3 +326,14 @@ def test_texte_incruste_restant_jamais_automatique():
     assert not any("texte incrusté" in m for m in vu["motifs"])
     auto = niv(clip(cadrage_intelligent=reste), {"statut": "approuve", "approuve_par": "auto"})
     assert any("texte incrusté" in m for m in auto["motifs"])
+
+
+def test_son_fourni_en_ressource_reste_automatique():
+    """Un son TikTok simplement FOURNI avec la campagne (ressource, sans obligation écrite dans le brief) est recommandé :
+    il ne bloque pas la validation automatique. Seule une décision `son_tiktok` (ou le réglage obligatoire) la bloque."""
+    camp = dict(CAMP["k1"], ressources=[{"nom": "BOUCLE TIKTOK A UTILISER", "url": "https://vm.tiktok.com/x/", "type": "tiktok"}],
+                brief="Clipping libre. TIMECODE : utiliser tout le son mais prioriser le refrain")
+    n = validation.niveau(clip(), {}, ON, camp, "@a", jour="2027-01-02")
+    assert n["niveau"] == "vert" and not any("son TikTok" in m for m in n["motifs"])
+    impose = validation.niveau(clip(), {"son_tiktok": "https://vm.tiktok.com/x/"}, ON, camp, "@a", jour="2027-01-02")
+    assert any("son TikTok imposé" in m for m in impose["motifs"])
