@@ -41,6 +41,12 @@ def operationnelle(cfg: dict, compte: str) -> tuple[bool, str]:
     return True, ""
 
 
+def secours_sans_natives(cfg: dict, compte: str) -> bool:
+    """Réglage du compte `secours_sans_natives` (coupé par défaut) : montages permis tant que les natives ne sont pas lisibles."""
+    ch = next((c for c in cfg.get("chaines") or [] if isinstance(c, dict) and c.get("nom") == compte), {})
+    return ch.get("secours_sans_natives") is True
+
+
 def _instant(t):
     try:
         d = datetime.fromisoformat(str(t).replace("Z", "+00:00"))
@@ -90,6 +96,11 @@ def plan_compte(cfg: dict, compte: str, besoin: int, camps: dict, ouvertes: list
     ok, motif = operationnelle(cfg, compte)
     out = {"operationnelle": ok, "motif": MOTIFS.get(motif, ""), "natives": 0, "montages": 0, "campagnes_secours": [],
            "questions": [], "attentes": [], "detail": {}}
+    if not ok and secours_sans_natives(cfg, compte):
+        # 02/01 : le compte est en service ; les natives déposées restent prioritaires au planning, le montage remplit le reste
+        out.update(motif="vidéos natives pas encore lues automatiquement : montage personnalisé en secours",
+                   campagnes_secours=list(ouvertes), montages=max(0, int(besoin)))
+        return out
     if not ok:
         return out
     reste = max(0, int(besoin))

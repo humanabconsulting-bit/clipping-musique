@@ -63,6 +63,15 @@ class PasOperationnelle(unittest.TestCase):
             self.assertIn("aucun montage commandé", b[C3]["strategie"]["motif"])
             self.assertEqual((b[ROSE], b[ORANGE]), (avant[ROSE], avant[ORANGE]))
 
+    def test_secours_permis_sans_natives_par_reglage_du_compte(self):
+        """02/01 : compte en service, natives pas encore lisibles → montages permis seulement si le compte le demande."""
+        b = {C3: {"a_produire": 21}}
+        secours = hybride.appliquer(reglages(secours_sans_natives=True), b, {"K": camp()}, lambda nom: ["K"], NOW, {}, {})
+        self.assertEqual((b[C3]["a_produire"], secours), (21, {C3: {"K"}}))
+        b = {C3: {"a_produire": 21}}
+        hybride.appliquer(reglages(secours_sans_natives="oui"), b, {"K": camp()}, lambda nom: ["K"], NOW, {}, {})
+        self.assertEqual(b[C3]["a_produire"], 0)
+
     def test_comptes_au_montage_jamais_touches(self):
         for n in (2, 3, 5, 10):
             c = reglages(n, natif=False, interrupteur=True)

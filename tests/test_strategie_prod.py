@@ -161,3 +161,19 @@ def test_base_remplace_les_plans_en_trop():
         assert neufs <= communs and len(communs - neufs) == 3             # 15 % : sous les 20 %, avec un plan de marge
         assert run._surplus_base(c, segs, [dict(autre, ecartee=True)], "clip.mp4", {}, set()) == set()
         assert run._surplus_base(c, segs, [autre], "clip.mp4", {}, communs) == set()
+
+
+def test_clip_officiel_sert_de_base_sans_banque_d_images():
+    from musique import chef
+    m = {"type": "clip_officiel", "campagnes": ["n"], "statut": "QUALITE_VERIFIEE", "qualite": {"ok": True, "audio": True, "video": True},
+         "autorisation": "fourni", "duree": 200, "artiste": "l-x", "titre": "Été", "emplacements": ["release:entrees/l-x_ete.mp4"]}
+    camps = {"n": {**camp(900, 0), "titre": "L X - ÉTÉ", "statut": "REJOINTE", "statut_site": "en_cours", "derniere_verification": NOW.isoformat()}}
+    c = {"agence": {"strategie": {"actif": True}}}
+    ev = {"n": {"decision": "PRODUIRE", "artiste": "lx"}}
+    appel = lambda media, cc=c: chef.pistes(camps, ev, [], {}, {}, {"medias": {"a": media}}, cc, NOW)  # noqa: E731
+    lot, refus = appel(m)
+    assert lot[0]["mode"] == "base" and lot[0]["source"] == "l-x_ete.mp4" and not refus
+    for faux in (dict(m, statut="A_VERIFIER"), dict(m, autorisation="inconnue"), dict(m, campagnes=["autre"]), dict(m, duree=29), dict(m, titre="Autre"),
+                 dict(m, qualite={"ok": True, "video": True}), dict(m, emplacements=[])):
+        assert appel(faux) == ([], {"n": "aucune image de l'artiste"})
+    assert appel(m, {})[0] == []                                   # stratégie coupée : ancienne règle

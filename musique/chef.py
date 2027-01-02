@@ -363,6 +363,26 @@ def historique_artiste(perf: dict, cle: str) -> float | None:
     return min(1.0, mien / moy / 2) if moy else None
 
 
+def clip_de_campagne(medias: dict | None, cid: str, cle: str, titre: str) -> tuple[str, float] | None:
+    """(fichier, secondes) du clip officiel COMPLET rattaché à la campagne, vérifié, avec son ; None s'il manque une preuve."""
+    for m in ((medias or {}).get("medias") or {}).values():
+        q = m.get("qualite") or {}
+        if m.get("type") != "clip_officiel" or cid not in (m.get("campagnes") or []) or m.get("statut") != "QUALITE_VERIFIEE" \
+                or q.get("ok") is not True or not q.get("audio") or not q.get("video") or m.get("son") is False \
+                or m.get("autorisation", "inconnue") in (None, "", "inconnue") or float(m.get("duree") or 0) < 60 \
+                or agence_simplifier(m.get("artiste")) != agence_simplifier(cle) or strategie.norm(m.get("titre")) != strategie.norm(titre):
+            continue
+        for e in m.get("emplacements") or []:
+            if e.startswith("release:entrees/"):
+                return e.rsplit("/", 1)[-1], float(m["duree"])
+    return None
+
+
+def agence_simplifier(x) -> str:
+    from .artistes_sources import slug
+    return slug(str(x or ""))
+
+
 # ---------------------------------------------------------------- pistes (morceau d'une campagne, prêt à monter)
 def pistes(camps: dict, evals: dict, sons: list[str], banque: dict, listes: dict, medias: dict | None, cfg: dict,
            now: datetime, trouver=None) -> tuple[list[dict], dict]:
@@ -393,6 +413,11 @@ def pistes(camps: dict, evals: dict, sons: list[str], banque: dict, listes: dict
             refus[cid] = "tracklist de l'album pas encore vérifiée"
             continue
         secondes = secondes_artiste(banque, cle)
+        if not secondes and not projet and strategie_prod.active("compositions", cfg) and (clip := clip_de_campagne(medias, cid, cle, titres[0])):
+            # 02/01 : pas de banque d'images, mais le clip officiel complet est là → il sert de base (son et images), avec du lifestyle
+            out.append({"campagne": cid, "artiste": cle, "titre": titres[0], "morceau": albums.cle_titre(titres[0], cle), "source": clip[0],
+                        "projet": False, "secondes_artiste": clip[1], "mode": "base"})
+            continue
         if not secondes:
             refus[cid] = "aucune image de l'artiste"
             continue

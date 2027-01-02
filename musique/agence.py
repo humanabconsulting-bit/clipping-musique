@@ -1683,7 +1683,7 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
         res["chef"] = chef.passage(
             cfg, campagnes, evals, clips, dec_v2, etat, inventaire,
             registre_extraits,
-            sons, banque or {}, listes, maintenant_utc, perf=_perf(), en_cours=en_cours,
+            sons, banque or {}, listes, maintenant_utc, medias=reg, perf=_perf(), en_cours=en_cours,
             bilan=production.bilan_lancements(en_cours, clips), filtrer=utilisables,
             trouver=lambda cid, cle, t: audio_campagne(reg or {}, cid, cle, t, sons), autres=jobs)
         jobs = chef.preparer(res["chef"]["jobs"], evals, ambiance, duree_cible()) if assets else []
