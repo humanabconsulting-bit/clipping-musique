@@ -461,6 +461,7 @@ def annuler_codes(codes: str, raison: str = "", clips_l: list | None = None, dec
             print(f"✘ {code} introuvable")
             continue
         d = decisions.setdefault(c["id"], {})
+        rates = []
         for bid, info in (d.get("buffer") or {}).items():
             if info.get("post"):
                 buffer.CLE = cles.get(bid, "BUFFER_API_KEY_MUSIQUE")
@@ -469,7 +470,10 @@ def annuler_codes(codes: str, raison: str = "", clips_l: list | None = None, dec
                     print(f"✔ {code} : post Buffer supprimé")
                     releves.Intentions().noter(envois.cle(code, info.get("chaine", "")), etat="annulee", post=info["post"])
                 except Exception as e:
-                    print(f"✘ {code} : post Buffer non supprimé ({e})")
+                    print(f"✘ {code} : post Buffer non supprimé ({e}) → nouvel essai au prochain passage")
+                    rates.append({"canal": bid, "post": info["post"], "chaine": info.get("chaine", ""), "prevu_le": d.get("prevu_le"), "depuis": maintenant()})
+        if rates:                             # 02/01 : un retrait refusé par Buffer n'est jamais tenu pour fait
+            d["buffer_a_retirer"] = rates
         if d.get("cloud_id") and not d.get("cloud_supprime"):
             try:
                 if cloud.supprimer(d["cloud_id"]):
@@ -485,6 +489,38 @@ def annuler_codes(codes: str, raison: str = "", clips_l: list | None = None, dec
         print(f"✔ {code} : sortie du planning")
     if not en_memoire:
         ecrire(DECISIONS, decisions)
+
+
+def reprendre_retraits(decisions: dict, chaines: list[dict], supprimer=None, lire_post=None) -> list[str]:
+    """Retraits Buffer refusés ou en erreur (`buffer_a_retirer`) : réessayés à chaque passage, jusqu'à preuve.
+    Le post est relu d'abord : déjà parti → signalé (jamais dit « retiré ») ; encore en file → supprimé. Une erreur
+    garde la ligne pour le passage suivant. Rend les identifiants des vidéos dont le retrait est confirmé."""
+    supprimer, lire_post = supprimer or buffer.supprimer, lire_post or buffer.post
+    cles = {ch.get("buffer_id"): ch.get("buffer_cle", "BUFFER_API_KEY_MUSIQUE") for ch in chaines}
+    faits = []
+    for ident, d in decisions.items():
+        if not isinstance(d, dict) or not d.get("buffer_a_retirer"):
+            continue
+        restent = []
+        for x in d["buffer_a_retirer"]:
+            buffer.CLE = cles.get(x.get("canal"), "BUFFER_API_KEY_MUSIQUE")
+            try:
+                if (lire_post(x["post"]) or {}).get("status") == "sent":
+                    d["sortie_malgre_retrait"] = {"post": x["post"], "chaine": x.get("chaine"), "le": maintenant()}
+                    print(f"✘ {ident} : déjà sortie avant le retrait → à supprimer dans TikTok")
+                    continue
+                supprimer(x["post"])
+                print(f"✔ {ident} : post Buffer supprimé (nouvel essai)")
+            except Exception as e:  # noqa: BLE001
+                print(f"✘ {ident} : retrait Buffer toujours impossible ({type(e).__name__})")
+                restent.append(x)
+        if restent:
+            d["buffer_a_retirer"] = restent
+        else:
+            d.pop("buffer_a_retirer")
+            if not d.get("sortie_malgre_retrait"):
+                faits.append(ident)
+    return faits
 
 
 def annuler_fins_de_campagne(cfg: dict, clips_l: list[dict], decisions: dict, campagnes: dict,
@@ -566,6 +602,7 @@ def main(planning_seul: bool = False) -> None:
             annuler_codes(code, "annulée depuis le centre de contrôle", clips_l, decisions)
         except Exception as e:  # noqa: BLE001 — une annulation ratée est signalée, les autres continuent
             print(f"✘ annulation {code} : {e}")
+    reprendre_retraits(decisions, reglages().get("chaines", []))
     etat["commandes_appliquees"] = sorted(deja)[-2000:]
     campagnes = (lire(DATA / "campagnes.json", {}) or {}).get("campagnes") or {}
     agence.noter_lectures(etat, campagnes)
