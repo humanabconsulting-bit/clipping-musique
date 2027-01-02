@@ -78,7 +78,7 @@ class PublicationDirecte(unittest.TestCase):
             self.assertEqual(bn.publication_directe(campagne), "inconnue")
             r = decider(campagne=campagne)
             self.assertEqual((r["mode"], r["motif"], r["videos"], r["a_telecharger"], r["a_confirmer"]),
-                             (fc.MONTAGE, "publication_directe_inconnue", [], [], True))
+                             (None, "publication_directe_inconnue", [], [], True))      # 02/01 : bloquée + question, aucune bascule
 
     def test_interdite(self):
         r = decider(campagne=camp(directe=False))

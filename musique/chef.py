@@ -12,7 +12,7 @@ import math
 from collections import Counter
 from datetime import datetime, timedelta
 
-from . import albums, exploitation, registre, strategie, validation
+from . import albums, exploitation, hybride, registre, strategie, validation
 
 PARIS = exploitation.PARIS
 DEFAUT = {
@@ -191,6 +191,11 @@ def besoins_comptes(cfg: dict, tableau: dict, plan: dict, en_production: dict, n
     for nom, k in tableau["comptes"].items():
         parjour = k["capacite"]
         obj48, obj72 = parjour * r["reserve_heures"] // 24, parjour * r["couverture_heures"] // 24
+        # 02/01 : réserve propre au compte (`reserve_jours` de sa chaîne, ex. 7 jours × 3 par jour = 21 créneaux).
+        # Absente ou invalide : objectif commun, comme avant.
+        propre = next((ch.get("reserve_jours") for ch in cfg.get("chaines") or [] if ch.get("nom") == nom), None)
+        if isinstance(propre, (int, float)) and not isinstance(propre, bool) and propre > 0:
+            obj72 = int(parjour * propre)
         lignes = [x for x in plan["lignes"] if x["compte"] == nom]
         n = Counter(x["etat"] for x in lignes)
         ouvert = (k["ok"] is True or bool(k.get("ancien"))) and not k["pause"]
@@ -366,7 +371,7 @@ def plafond(p: dict, c: dict, r: dict, deja: int, vues_moyennes: float) -> int:
 
 
 def repartir(besoins: dict, lot: list[dict], camps: dict, scores: dict, stock: Counter, cfg: dict, perf: dict | None = None,
-             suspendues: set | None = None) -> list[dict]:
+             suspendues: set | None = None, secours: dict | None = None, now: datetime | None = None) -> list[dict]:
     """Attribue les vidéos UNE PAR UNE à la piste la plus utile à cet instant : le nombre de variantes découle de la
     note, de ce qui existe déjà et de la matière ; aucun nombre fixé d'avance. `stock` : {(morceau, compte): vidéos en vie}."""
     r = regles(cfg)
@@ -383,10 +388,13 @@ def repartir(besoins: dict, lot: list[dict], camps: dict, scores: dict, stock: C
         n = jobs.get((id(p), nom), {}).get("nb", 0)
         return places[id(p)] > faits[id(p)] and (not ok or nom in ok) and n < r["videos_max_par_montage"] \
             and (cle(p), nom) not in (suspendues or ()) and (p.get("artiste"), nom) not in (suspendues or ()) \
-            and (n or len(jobs) < r["montages_max_par_cycle"])
+            and (n or len(jobs) < r["montages_max_par_cycle"]) \
+            and (not secours or nom not in secours or p["campagne"] in secours[nom])      # compte hybride : secours permis ici ?
 
     def valeur(p, nom):
         note = scores[p["campagne"]]["note"]
+        if now is not None:         # priorité aux campagnes récentes, pour les comptes qui la demandent (absente = × 1)
+            note *= hybride.bonus_nouveaute(cfg, nom, camps[p["campagne"]], now)
         ici = stock[(cle(p), nom)] + jobs.get((id(p), nom), {}).get("nb", 0)
         # chaque vidéo de plus sur un même morceau vaut 15 % de moins ; regrouper dans un montage déjà ouvert aide un peu
         return note * 0.85 ** (ici + 0.5 * (total(p) + faits[id(p)] - ici)) * (1.05 if (id(p), nom) in jobs else 1)
@@ -402,9 +410,13 @@ def repartir(besoins: dict, lot: list[dict], camps: dict, scores: dict, stock: C
     # 02/01 : un compte marqué `production_apres_les_autres` (nouveau compte, réserve vide) ne passe qu'une fois les autres
     # comptes servis : son gros besoin ne retire rien aux comptes en place. Aucun compte marqué = ordre habituel.
     apres = {str(ch.get("nom")) for ch in cfg.get("chaines") or [] if ch.get("production_apres_les_autres") is True}
-    if r["decouverte"] and limite >= 4:                # découverte : le meilleur morceau jamais essayé a une place
-        neufs = [(scores[p["campagne"]]["note"], -i, p) for i, p in enumerate(lot) if not total(p)]
-        nom = max([n for n in reste if n not in apres] or reste, key=reste.get)
+    # … et leur part du passage se calcule sans lui : la place « découverte » ne s'ouvre pas à cause de son besoin.
+    avant = [n for n in reste if n not in apres]
+    limite_decouverte = min(limite, sum(reste[n] for n in avant)) if apres and avant else limite
+    if r["decouverte"] and limite_decouverte >= 4:     # découverte : le meilleur morceau jamais essayé a une place
+        nom = max(avant or reste, key=reste.get)
+        bonus = lambda p: 1.0 if now is None else hybride.bonus_nouveaute(cfg, nom, camps[p["campagne"]], now)  # noqa: E731
+        neufs = [(scores[p["campagne"]]["note"] * bonus(p), -i, p) for i, p in enumerate(lot) if not total(p)]
         neufs = [x for x in neufs if permis(x[2], nom)]
         if neufs:
             ajouter(max(neufs, key=lambda x: x[:2])[2], nom)
@@ -417,7 +429,7 @@ def repartir(besoins: dict, lot: list[dict], camps: dict, scores: dict, stock: C
             break
         _, _, _, p, nom = max(choix, key=lambda x: x[:3])
         ajouter(p, nom)
-    return sorted(jobs.values(), key=lambda j: -j["note"])
+    return sorted(jobs.values(), key=lambda j: (j["compte"] in apres, -j["note"]))      # comptes « après les autres » en dernier
 
 
 # ---------------------------------------------------------------- passage complet
@@ -442,7 +454,7 @@ def en_production(en_cours: dict, bilan: dict) -> tuple[dict, Counter]:
 
 def passage(cfg: dict, camps: dict, evals: dict, clips: list[dict], decisions: dict, etat: dict, tableau: dict, reg: dict,
             sons: list[str], banque: dict, listes: dict, now: datetime, *, medias=None, perf=None, en_cours=None,
-            bilan=None, trouver=None, filtrer=None, autres=()) -> dict:
+            bilan=None, trouver=None, filtrer=None, autres=(), bibliotheques=None, registre_natif=None) -> dict:
     """Les 10 étapes du chef d'agence, sans rien lancer. `filtrer(jobs)` retire les pistes en attente (paroles, échecs)."""
     r = regles(cfg)
     lot, refus = pistes(camps, evals, sons, banque, listes, medias, cfg, now, trouver)
@@ -474,13 +486,19 @@ def passage(cfg: dict, camps: dict, evals: dict, clips: list[dict], decisions: d
     complet = planning(cfg, tableau, clips, decisions, camps, reg, now, r["objectifs"]["couverture_heures"], True, notes, True)
     etat_stock = sante(cfg, tableau, clips, decisions, reg, prod)
     besoins = besoins_comptes(cfg, tableau, complet, prod, now, etat_stock)
+    # 02/01 : compte à stratégie « bibliothèque native » → natives d'abord, montage seulement en secours (musique/hybride.py).
+    # Aucun compte de ce type = rien n'est lu ni modifié.
+    jour = now.astimezone(PARIS).date().isoformat()
+    secours = hybride.appliquer(cfg, besoins, camps, lambda nom: [
+        cid for cid, c in camps.items() if exploitation.campagne_ok(c, jour)
+        and (not c.get("comptes_compatibles") or nom in c["comptes_compatibles"])], now, bibliotheques, registre_natif)
     suspendues = {k for k, p in etat_stock["pistes"].items() if p["suspendue"]} | set(etat_stock["artistes"])
     stock = Counter(prod_son)
     par_code = {c["code"]: c for c in clips if c.get("code")}
     for code, v in tableau["videos"].items():
         if v["etat"] in ("pret", "planifie", "buffer", "examiner", "paroles") and code in par_code:
             stock[((par_code[code].get("artiste"), reg[code]["morceau"]), v["compte"])] += 1
-    jobs = repartir(besoins, lot, camps, scores, stock, cfg, perf, suspendues)
+    jobs = repartir(besoins, lot, camps, scores, stock, cfg, perf, suspendues, secours, now)
     alertes = []
     for ((artiste, morceau), nom), p in sorted(etat_stock["pistes"].items(), key=lambda x: str(x[0])):
         if p["suspendue"]:
@@ -501,6 +519,12 @@ def passage(cfg: dict, camps: dict, evals: dict, clips: list[dict], decisions: d
         if b["a_valider"]:
             alertes.append({"type": "validation", "compte": nom, "nombre": b["a_valider"], "disponibles": b["a_examiner"],
                             "texte": f"{nom} : il manque {b['a_valider']} vidéo(s) validée(s) pour 48 h ({b['a_examiner']} à examiner)"})
+        s = b.get("strategie")
+        if s and (s.get("motif") or s.get("questions") or s.get("attentes")):
+            quoi = s.get("motif") or "; ".join(x for x in (
+                f"{len(s['questions'])} campagne(s) : publication directe à confirmer" if s.get("questions") else "",
+                f"{len(s['attentes'])} campagne(s) : bibliothèque en attente de lecture" if s.get("attentes") else "") if x)
+            alertes.append({"type": "strategie", "compte": nom, "campagnes": list(s.get("questions") or []), "texte": f"{nom} : {quoi}"})
         if b.get("identite_manquante"):
             alertes.append({"type": "identite", "compte": nom, "texte": f"{nom} : aucune identité visuelle active, aucun montage commandé"})
         if b["a_relire"]:
