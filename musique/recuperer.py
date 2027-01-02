@@ -43,6 +43,11 @@ def refaire(c: dict) -> Path:
 
 def main(code: str) -> None:
     code = code.strip().upper()
+    from . import affiches
+    minutes = affiches.depuis_code(code)
+    if minutes is not None:            # « AFFICHES » ou « AFFICHES:12 » : rattrapage des affiches, aucune vidéo récupérée
+        affiches.rattraper(minutes)
+        return
     clips = lire(CLIPS, [])
     c = next((x for x in clips if x.get("code") == code), None)
     if not c:

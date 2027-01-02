@@ -1342,6 +1342,8 @@ def etape_envoi() -> None:
             subprocess.run(["gh", "release", "upload", tag, c["chemin"]], check=True, capture_output=True)
             c["video"] = {"type": "release", "tag": tag, "nom": c["fichier"]}
             log(f"Envoyé sur GitHub : {c['fichier']}")
+            from . import affiches          # 1re image en petit pour l'application ; un échec ne touche jamais le montage
+            affiches.pour_clip(c, c["chemin"], log)
     else:
         SORTIE.mkdir(exist_ok=True)
         for c in etat["prets"]:
