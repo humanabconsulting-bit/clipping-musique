@@ -17,7 +17,8 @@ function criteres(reglagesComplets) {
   const a = (reglagesComplets && reglagesComplets.agence) || {};
   const c = a.criteres || {};
   return { actif: a.participation_auto === true, max: Number(a.participation_plafond_jour || 5),
-    budgetMin: Number(c.budget_restant_min ?? 100), joursMin: Number(c.jours_restants_min ?? 3) };
+    budgetMin: Number(c.budget_restant_min ?? 100), joursMin: Number(c.jours_restants_min ?? 3),
+    lectureMaxH: Number(c.lecture_max_heures ?? 12) };
 }
 
 function aRejoindre(campagnes, crit, maintenant = new Date()) {
@@ -31,6 +32,12 @@ function aRejoindre(campagnes, crit, maintenant = new Date()) {
     const jours = c.date_fin ? Math.floor((new Date(c.date_fin.slice(0, 10)) - maintenant) / 864e5) : -1;
     if (jours < crit.joursMin) motifs.push(`${jours} jour(s) restant(s)`);
     if (Array.isArray(c.plateformes) && c.plateformes.length && !c.plateformes.some((p) => /tiktok/i.test(p))) motifs.push('pas de TikTok');
+    // 02/01 : les chiffres revérifiés ici ne valent que si la lecture du site est récente (lecture en panne ou offre
+    // disparue de la liste = fiche figée). Fiche jamais écrite par la lecture du site (champ absent) : non concernée.
+    if (c.derniere_verification !== undefined && c.derniere_verification !== null) {
+      const age = (maintenant - new Date(c.derniere_verification)) / 36e5;
+      if (!Number.isFinite(age) || age > (crit.lectureMaxH ?? 12)) motifs.push('lecture du site trop ancienne ou illisible');
+    }
     out.push({ id, titre: c.titre, motifs });
   }
   return out;

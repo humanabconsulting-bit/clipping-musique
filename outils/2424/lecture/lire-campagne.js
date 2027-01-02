@@ -23,7 +23,8 @@ async function lireCampagne(id, { journal, env, chromium, reference = new Date()
     for (const chemin of [`/clipper/campaigns/${id}`, `/clipper/offres/${id}`]) {
       try {
         await A.allerA(s, chemin);
-        if (!/\/clipper\/campaigns\/?$/.test(new URL(s.page.url()).pathname)) { trouvee = true; break; }
+        // 02/01 : il faut être arrivé sur la page de CETTE campagne ; tout renvoi ailleurs (liste, accueil…) = pas trouvée.
+        if (N.estPageCampagne(s.page.url(), id)) { trouvee = true; break; }
       } catch (e) {
         if (!(e instanceof C.Erreur2424) || e.code !== 'INCONNUE') throw e;
       }
