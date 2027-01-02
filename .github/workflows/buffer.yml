@@ -19,6 +19,7 @@ jobs:
     env:
       BUFFER_API_KEY_MUSIQUE: ${{ secrets.BUFFER_API_KEY_MUSIQUE }}
       BUFFER_API_KEY_BON1: ${{ secrets.BUFFER_API_KEY_BON1 }}
+      BUFFER_API_KEY_COMPTE3: ${{ secrets.BUFFER_API_KEY_COMPTE3 }}
       I_CMD: ${{ inputs.commande }}
     steps:
       - uses: actions/checkout@v4
@@ -28,7 +29,7 @@ jobs:
       - run: |
           pip install -q requests
           if [ "$I_CMD" = "connexion" ]; then
-            for K in BUFFER_API_KEY_MUSIQUE BUFFER_API_KEY_BON1; do
+            for K in BUFFER_API_KEY_MUSIQUE BUFFER_API_KEY_BON1 BUFFER_API_KEY_COMPTE3; do
               python -m musique.buffer --cle "$K" connexion || echo "COMPTE ${K#BUFFER_API_KEY_} : clé refusée ou absente"
             done
           else
