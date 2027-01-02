@@ -636,6 +636,26 @@ def _plans_base_a_texte(c: dict, source: Path, segs: list, cfg: dict, log, centr
         return set()
 
 
+def _surplus_base(c: dict, segs: list, faits: list, base: str, emp: dict | None, deja: set) -> set:
+    """02/01 : plans de la base à remplacer pour qu'aucune autre vidéo du même morceau n'ait plus de plans communs avec celle-ci
+    que la part permise (moins un plan de marge : un extrait peut aussi se retrouver ailleurs). Le 1er plan n'est pas touché."""
+    from . import registre
+    permis = max(0, int(strategie_prod.part_commune_max() * len(segs)) - 1)
+    out: set = set()
+    for x in variantes.meme_son(faits, c["artiste"], c.get("titre_son", ""), c.get("code")):
+        if x.get("ecartee") or x.get("remplacee_par"):
+            continue
+        vus = [(e["a"], e["b"]) for e in registre.fiche(x, {}, emp).get("extraits") or [] if e["source"] == base]
+        communs = [k for k, (a, b, _) in enumerate(segs) if k and k not in deja and k not in out
+                   and any(registre.commun(c["debut"] + a, c["debut"] + b, u, v) > registre.MARGE_IMAGE for u, v in vus)]
+        # répartis sur toute la vidéo plutôt que groupés
+        for k in communs[::2] + communs[1::2]:
+            if len(communs) - len(out & set(communs)) <= permis:
+                break
+            out.add(k)
+    return out
+
+
 def _choix_base(c: dict, source: Path, segs: list, params: dict, cfg: dict, fiche: dict, qmin: int, log,
                 mots: list | None = None, faits: list | None = None, autres: list | None = None, emp: dict | None = None) -> list[dict]:
     """Mode `base` : la vidéo fournie est la BASE (son et images synchronisés), avec de petits extraits
@@ -666,6 +686,12 @@ def _choix_base(c: dict, source: Path, segs: list, params: dict, cfg: dict, fich
     if montres:
         log(f"   {len(montres)} plan(s) de la base déjà montré(s) par une vidéo programmée sur un autre compte : extraits à leur place")
     repris |= montres
+    if strategie_prod.active("reutilisation"):
+        surplus = _surplus_base(c, segs, [x for x in faits if x.get("plans")] if faits is not None else
+                                [x for x in lire(CLIPS, []) if x.get("plans")], base, emp, repris)
+        if surplus:
+            log(f"   {len(surplus)} plan(s) de la base déjà vus sur ce passage dans une autre vidéo : extraits nouveaux à leur place")
+        repris |= surplus
     a_texte = set(a_texte) | repris
     if a_texte:
         candidats = sorted(candidats, key=lambda k: (k not in repris, k not in a_texte))     # tri stable : l'énergie départage

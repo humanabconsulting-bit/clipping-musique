@@ -147,3 +147,17 @@ def test_deplacement_refuse_si_risque():
     assert proposer(cfg(), camps, cand, compatible=lambda *a: False) == []
     assert proposer(cfg(), {**camps, "n": camp(900, 30)}, cand) == []                                    # campagne ancienne : elle ne déplace rien
     assert proposer(cfg(), camps, [dict(cand[0], quand=NOW + timedelta(hours=5))]) == []                 # déjà mieux placée
+
+
+def test_base_remplace_les_plans_en_trop():
+    """02/01 : vidéo écartée pour 21 % de plans communs (4 sur 19) alors que 20 % sont permis → les plans en trop sont remplacés."""
+    from musique import run
+    segs = [(i * 2, i * 2 + 2, 1) for i in range(20)]
+    c = {"code": "M9", "artiste": "x", "titre_son": "T", "debut": 100.0}
+    autre = {"code": "M1", "artiste": "x", "titre_son": "T", "plans": [{"nom": "clip.mp4", "debut_source": 110 + 2 * i, "duree": 2, "origine": "base"} for i in range(10)]}
+    with regle():
+        neufs = run._surplus_base(c, segs, [autre], "clip.mp4", {}, set())
+        communs = set(range(5, 15))
+        assert neufs <= communs and len(communs - neufs) == 3             # 15 % : sous les 20 %, avec un plan de marge
+        assert run._surplus_base(c, segs, [dict(autre, ecartee=True)], "clip.mp4", {}, set()) == set()
+        assert run._surplus_base(c, segs, [autre], "clip.mp4", {}, communs) == set()
