@@ -10,7 +10,12 @@
 # enregistrement (décisions, posts déjà programmés dans Buffer, registre des médias).
 # Règle : ces deux relevés sont recalculés à chaque passage, donc en cas de conflit la version du dépôt est gardée et le
 # reste de l'enregistrement est rejoué. Avec --ceder, le passage n'a que ces relevés : il reprend l'état du dépôt.
-# Tout autre conflit (une décision modifiée ailleurs) reste une ERREUR visible : code 1, comme avant.
+# data/decisions.json est fusionné vidéo par vidéo (outils/fusion_decisions.py) : deux vidéos différentes ne se bloquent plus.
+# Tout autre conflit (la même décision modifiée ailleurs) reste une ERREUR visible : code 1, comme avant.
+ICI="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+git config merge.decisions.driver "python3 '$ICI/fusion_decisions.py' %O %A %B" || true
+ATTRS="$(git rev-parse --git-path info/attributes)"
+grep -qs "merge=decisions" "$ATTRS" || { mkdir -p "$(dirname "$ATTRS")" && echo "data/decisions.json merge=decisions" >> "$ATTRS"; } || true
 RELEVES="data/comptes_buffer.json data/buffer_file.json"
 for i in 1 2 3 4; do
   git pull -q --rebase && git push -q && exit 0

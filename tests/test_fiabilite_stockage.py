@@ -4,6 +4,7 @@ lieu d'une copie), ressources de campagne à « fin confirmée + 5 jours », pro
 Rien ici ne supprime : si un test de ce fichier demande une suppression pour passer, c'est le test qui a tort."""
 import json
 import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -384,6 +385,26 @@ def test_conflit_sur_une_decision_reste_une_erreur_visible(depot):
     git(autre / "donnees", "push", "-q")
     assert lancer(publier, etape("publier.yml", "📊 Sauvegarde")).returncode == 1
     assert etat_origine(depot, "decisions.json")["i"]["statut"] == "rejete"
+
+
+def test_deux_videos_differentes_ne_se_bloquent_plus(depot):
+    """02/01 : une vidéo programmée et sa voisine rattachée au même moment : les deux enregistrements sont gardés."""
+    publier = passage(depot, "publier", {"decisions.json": {"i": {"statut": "publie", "buffer": {"b": {"post": "p1"}}}}})
+    autre = passage(depot, "autre", {"decisions.json": {"i": {"statut": "approuve"}, "j": {"campagne": "c"}}})
+    git(autre / "donnees", "commit", "-qam", "autre")
+    git(autre / "donnees", "push", "-q")
+    r = lancer(publier, etape("publier.yml", "📊 Sauvegarde"))
+    assert r.returncode == 0, r.stderr
+    assert etat_origine(depot, "decisions.json") == {"i": {"statut": "publie", "buffer": {"b": {"post": "p1"}}}, "j": {"campagne": "c"}}
+
+
+def test_fusion_des_decisions_regle_exacte():
+    sys.path.insert(0, str(RACINE / "outils"))
+    from fusion_decisions import fusionner
+    base = {"a": 1, "b": 1, "c": 1}
+    assert fusionner(base, {"a": 2, "b": 1, "c": 1}, {"a": 1, "b": 3, "c": 1, "d": 4}) == ({"a": 2, "b": 3, "c": 1, "d": 4}, [])
+    assert fusionner(base, {"a": 2, "b": 1, "c": 1}, {"a": 3, "b": 1, "c": 1})[1] == ["a"]
+    assert fusionner(base, {"b": 1, "c": 1}, {"a": 3, "b": 1, "c": 1})[1] == ["a"]          # supprimée ici, modifiée là : conflit
 
 
 def test_drive_et_chef_d_agence_gardent_leur_enregistrement(depot):
