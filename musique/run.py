@@ -939,6 +939,29 @@ def _bilan_cadrage(c: dict, suivi: dict | None, log) -> None:
         "alerte" if b["a_ecarter"] or b["erreurs"] else "info")
 
 
+def _ouverture_base_validee(c: dict, choix: list[dict], d: float, analyses: dict, sures: dict, corriges: dict, dedans: dict,
+                            tous: list, seul, verifier, visage_min: float, log) -> dict | None:
+    """Ouverture prise dans la vidéo de base, à un moment validé par le propriétaire (`sures`). None = aucune : rien ne change."""
+    from . import ouverture
+    base = next((x for x in choix if x.get("origine") == "base" and sures.get(str(x["nom"]).split("#")[0])), None)
+    if not base:
+        return None
+    try:
+        duree = float(montage.infos_video(Path(visuels.chemin_plan(base["plan"])))["duree"])
+        plan = dict(base["plan"], nom=base["nom"], debut=0.0, duree=duree, origine="artiste")
+        neuf = ouverture.choisir([plan], d, visuels.chemin_plan, analyses, None, [(x.get("empreinte") or {}).get("debut") for x in tous],
+                                 variantes.empreinte_source, seul, pris=dedans, log=lambda *a: None, exclus=corriges,
+                                 visage_min=visage_min, verifier=verifier)
+    except Exception as e:  # noqa: BLE001 - base illisible : comme avant
+        log(f"   ouverture validée de la base non mesurée ({type(e).__name__})", "alerte")
+        return None
+    if not neuf or neuf["ouverture"]["identite"] != "confirmee" or neuf["ouverture"]["a_verifier"] \
+            or neuf["ouverture"]["visage"] < visage_min:
+        return None
+    log("   ouverture prise dans la vidéo de base, à un moment validé par le propriétaire")
+    return dict(neuf, origine="base")
+
+
 def _ouvrir_sur_artiste(c: dict, choix: list[dict], params: dict, cfg: dict, qmin: int, faits: list, log) -> list[dict]:
     """31/12 (chantier 4) : le 1er plan montre l'artiste, clairement. Le reste du montage n'est pas touché."""
     from . import artistes_sources, ecritures, ouverture, ouvertures_validees, validation
@@ -1056,6 +1079,12 @@ def _ouvrir_sur_artiste(c: dict, choix: list[dict], params: dict, cfg: dict, qmi
                              [(x.get("empreinte") or {}).get("debut") for x in tous], variantes.empreinte_source,
                              seul, pris=dedans, log=log, exclus=ecritures.exclus_ouverture(plans, corriges),
                              visage_min=validation.reglage(cfg, c.get("compte_cible"))["ouverture_visage_min"], verifier=verifier)
+    if not neuf or neuf["ouverture"]["a_verifier"]:
+        # 02/01 : la banque n'a rien de sûr → moments de la vidéo de BASE que le propriétaire a lui-même validés, et seulement
+        # eux. Mêmes règles que partout : jamais une image déjà vue en ouverture, jamais un passage remontré dans la vidéo.
+        confirmee = _ouverture_base_validee(c, choix, d, analyses, sures, corriges, dedans, tous, seul, verifier,
+                                            validation.reglage(cfg, c.get("compte_cible"))["ouverture_visage_min"], log)
+        neuf = confirmee or neuf
     ecrire(memoire, analyses)
     ecrire(TRAVAIL / memoire.name, analyses)         # la sauvegarde repart des données à jour : copie gardée à part
     if not neuf:
