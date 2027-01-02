@@ -50,9 +50,12 @@ function remuneration(texte) {
   const t = String(texte || '').replace(/\u00a0|\u202f/g, ' ');
   let m = t.match(/(\d+(?:[.,]\d+)?)\s*€(?:\s*HT)?\s*(?:\/|\n?\s*pour)\s*1\s?000\s*vues/i);
   if (m) return { type: 'vues', montant: nombreFr(m[1]), pour_vues: 1000 };
-  m = t.match(/(\d+(?:[.,]\d+)?)\s*€\s*\/\s*vid[ée]o/i);
+  // 02/01 : la page d'une offre « Payé à la vidéo » écrit « 1,00 € HT / vidéo » et « dès qu'elle atteint 500 vues »
+  // (la carte de la liste écrit « 1 € / vidéo dès 500 vues ») : sans « HT » accepté, l'offre restait illisible.
+  m = t.match(/(\d+(?:[.,]\d+)?)\s*€(?:\s*HT)?\s*\/\s*vid[ée]o/i);
   if (m) {
-    const seuil = t.match(/d[èe]s\s+(\d[\d ]*)\s*vues/i);
+    const seuil = t.match(/d[èe]s\s+(?:qu['’](?:elle|il)\s+atteint\s+)?(\d[\d ]*)\s*vues/i)
+      || t.match(/condition par vid[ée]o\s*\n\s*(\d[\d ]*)\s*vues/i);
     return { type: 'video', montant: nombreFr(m[1]), seuil_vues: seuil ? nombreFr(seuil[1]) : null };
   }
   return null;
@@ -188,6 +191,9 @@ function analyserDetail(texte, { id, titreH1, liensRessources = [], boutons = []
   const L = lignes(texte);
   const titre = (titreH1 || '').trim();
   if (!titre) throw new PageChangee('titre de la campagne absent');
+  // 02/01 : une page de LISTE (renvoi du site, campagne introuvable) n'est jamais lue comme une campagne : ses cartes
+  // « Terminée » ou le tarif d'une autre campagne seraient attribués à celle qu'on croyait lire.
+  if (/^mes campagnes$/i.test(titre)) throw new PageChangee('page de liste reçue à la place de la campagne');
   const periode = valeurApres(L, 'Période');
   const finPeriode = periode && periode.match(/au\s+(.+)$/i);
   const budgetLigne = L.find((l) => /^Utilisé à\s/i.test(l)) || '';

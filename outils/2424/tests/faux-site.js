@@ -30,7 +30,9 @@ function pageReelle(onglet, r) {
     ${corps}</main></html>`;
 }
 
-function demarrer({ session = true, liste = 'liste.html', offre = 'offre.html', rejointe = 'campagne-rejointe.html', reel = null } = {}) {
+// `renvois` : { chemin: autre chemin } (le site renvoie ailleurs) ; `codes` : { chemin: code HTTP } ; `pages` : { chemin: fichier }.
+function demarrer({ session = true, liste = 'liste.html', offre = 'offre.html', rejointe = 'campagne-rejointe.html', reel = null,
+  renvois = {}, codes = {}, pages = {} } = {}) {
   const requetes = [];
   const serveur = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://x');
@@ -67,6 +69,9 @@ function demarrer({ session = true, liste = 'liste.html', offre = 'offre.html', 
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       return res.end(pageReelle(page[1] || '', reel));
     }
+    if (renvois[url.pathname]) { res.writeHead(307, { location: renvois[url.pathname] }); return res.end(); }
+    if (codes[url.pathname]) { res.writeHead(codes[url.pathname], { 'content-type': 'text/html' }); return res.end('<h1>erreur</h1>'); }
+    if (pages[url.pathname]) return envoyer(pages[url.pathname]);
     if (url.pathname === '/clipper/campaigns') return envoyer(liste);
     if (url.pathname === '/clipper/offres/fauxoffre00000001') return envoyer(offre);
     if (url.pathname === '/clipper/offres/fauxoffre00000002') return envoyer('offre.html');
