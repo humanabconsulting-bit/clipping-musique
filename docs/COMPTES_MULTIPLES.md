@@ -207,3 +207,29 @@ Réglages ajoutés sur une chaîne (tous absents = comportement d'avant) :
 Vidéo pilote : `--identite <profil>` pose `essai` sur la vidéo (`musique/run.py`) ; une vidéo d'essai n'est jamais
 planifiée (`exploitation.diagnostic` → « essai »), jamais envoyée à Buffer (`controles.publiable`), rattachée à aucun
 compte (`controles.compte_du_style`) et n'a donc jamais de lien à soumettre.
+
+## 11. Version « avec » sous-titres : inventaire, téléchargement unitaire, entrée dans la chaîne (02/01)
+
+Tout est coupé par défaut ; `CONNECTEUR_AVEC` reste à `False` tant que la liste ci-dessous n'est pas close.
+
+- **Connecteur** (`outils/2424/bibliotheque/connecteur.js`) : `--inventaire-avec [N]` écrit `inventaire_avec`
+  (une entrée par vidéo : `onglet`, `nom`, `version`, `legende`, `position`, empreinte de l'image d'aperçu) sans
+  télécharger de vidéo ; `--telecharger-avec "Onglet/nom.mp4" --dossier D` télécharge cette vidéo et aucune autre.
+  Sans ces options, rien ne change. « Tout télécharger » n'est jamais utilisé. Taille, durée, son et texte ne sont
+  connus qu'après le téléchargement (sonde) : ils sont ajoutés à l'entrée, jamais devinés.
+- **Passage planifié** (`musique/bibliotheque_avec.py`, appelé par `musique/bibliotheque.passage`) :
+  `comptes.bibliotheque_native.inventaire_avec: true` → inventaire progressif ; `telechargement_avec: true` +
+  `exploration_bibliotheque.actif: true` + publication directe autorisée → au plus
+  `telechargements_par_passage` vidéos, une par une, sous le plafond d'octets. Mémoire :
+  `data/exploration_bibliotheque.json`.
+- **Entrée dans la chaîne** (`musique/native_entree.py`) : contrôles (stratégie, campagne rejointe, publication
+  directe autorisée, 1080×1920 vertical, durée, son retrouvé dans le morceau, même fichier jamais deux fois, même
+  morceau le même jour sur un autre compte, limites de la campagne, accord, nudité, silence), puis numéro M,
+  `mode: "native"`, `compte_cible`, légende de la bibliothèque, décision sans statut. La vidéo passe ensuite par la
+  salle, la validation (`validation.niveau` : jamais « vert » ; automatique seulement avec
+  `comptes.bibliotheque_native.validation_auto: true`), le planning et l'envoi habituels, avec le fichier d'origine.
+- **Publication directe** : lue dans `campagne.bibliotheque.publication_directe` (`true` / `false`). Aucun outil ne
+  l'écrit seul : elle est notée à la main après lecture du brief ou décision du propriétaire, avec une note datée.
+- **Reste à faire avant `CONNECTEUR_AVEC = True`** : dépôt automatique du fichier maître dans la Release du mois et
+  appel de `native_entree` depuis le passage planifié ; consommation de `decider().a_telecharger` par le passage ;
+  couleur et position du texte lues sur l'aperçu ; un essai complet jusqu'à Buffer sur une vidéo réelle.

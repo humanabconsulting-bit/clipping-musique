@@ -60,6 +60,7 @@ DEFAUT = {
         "budget_restant_min": 100,             # €
         "pourcentage_utilise_max": 90,
         "jours_restants_min": 3,
+        "lecture_max_heures": 12,              # offre pas relue depuis plus longtemps : jamais rejointe seule
         "artiste_avec_accord": True,           # l'artiste doit être dans nos réglages avec accord: true
         "mots_bloquants": ["achat de vues", "bots", "faux engagement", "frais d'inscription", "paiement préalable",
                            "exclusivité", "visage obligatoire", "face cam", "voix off", "tournage"],
@@ -317,6 +318,24 @@ def comptes_utilisables(cfg: dict) -> dict:
     return {**cfg, "chaines": chaines}
 
 
+def lecture_ancienne(c: dict, crit: dict, maintenant_utc: datetime) -> str:
+    """02/01 : une OFFRE dont la dernière lecture réussie du site (`derniere_verification`) est trop ancienne ou
+    illisible n'est jamais rejointe seule : lecture en panne, ou offre disparue de la liste, ses chiffres (budget,
+    date) ne prouvent plus rien. "" si la lecture est récente. Une fiche sans ce champ (jamais écrite par la lecture
+    du site) n'est pas concernée."""
+    brut = c.get("derniere_verification")
+    if brut is None:
+        return ""
+    le = _date(brut)
+    limite = crit.get("lecture_max_heures", DEFAUT["criteres"]["lecture_max_heures"])
+    if le is None:
+        return "date de la dernière lecture du site illisible"
+    age = (maintenant_utc - le).total_seconds() / 3600
+    if age > float(limite):
+        return f"lecture du site trop ancienne ({age:.0f} h) : offre à relire avant de la rejoindre"
+    return ""
+
+
 def evaluer(c: dict, crit: dict, artistes: dict, maintenant_utc: datetime, etudier: bool = False) -> dict:
     """Décision pour UNE campagne + motifs lisibles. Ne lève jamais."""
     contraintes = []
@@ -373,6 +392,9 @@ def evaluer(c: dict, crit: dict, artistes: dict, maintenant_utc: datetime, etudi
         manque.append("brief pas encore lu en entier")
     if not plats:
         manque.append("plateformes inconnues")
+    ancienne = lecture_ancienne(c, crit, maintenant_utc)
+    if ancienne:
+        manque.append(ancienne)
     if not artiste:
         manque.append("artiste absent de nos réglages")
     elif crit.get("artiste_avec_accord") and artiste.get("accord") is not True:

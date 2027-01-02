@@ -33,6 +33,7 @@ async function lireCampagnes({ journal, env, chromium, detail = null, reference 
       const chemin = carte.statut_site === 'offre' ? `/clipper/offres/${detail}` : `/clipper/campaigns/${detail}`;
       A.autoriserChemin(s, chemin); // seule page de campagne ajoutée à la liste blanche
       await A.allerA(s, chemin);
+      if (!N.estPageCampagne(s.page.url(), detail)) throw new C.PageChangee('renvoi vers une autre page que la campagne demandée');
       const invitation = await N.masquerFenetreBibliotheque(s.page);
       const voirPlus = await N.developperBrief(s, journal);
       A.verifierArret(s);

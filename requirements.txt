@@ -14,3 +14,5 @@ nudenet>=3.4           # contrôle nudité
 # demucs>=4.0
 # Option (étape 5, ~1 Go avec torch) : banque intelligente, ce que MONTRE chaque vidéo (python -m musique.banque voir)
 # open_clip_torch>=2.24
+# Option (réglage paroles_incrustees, coupé par défaut) : lecture locale et gratuite des paroles incrustées dans une vidéo
+# rapidocr-onnxruntime>=1.3
