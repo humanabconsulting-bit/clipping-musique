@@ -498,7 +498,7 @@ def passer(cfg: dict, clips: list[dict], decisions: dict, camps: dict, tableau: 
         r = reglage(cfg, compte, choix)
         conflit = v.get("conflit_extraits")
         n = niveau(c, d, cfg, camps.get(d.get("campagne")) or {}, compte, r, conflit, jour, bool(v.get("double")))
-        note = {"niveau": n["niveau"], "motifs": n["motifs"], "avertissements": n["avertissements"], "ouverture": n["ouverture"]}
+        note = {"niveau": n["niveau"], "motifs": n["motifs"], "avertissements": n["avertissements"], "ouverture": n.get("ouverture", "")}
         if {k: (d.get("controle_auto") or {}).get(k) for k in note} != note:
             d["controle_auto"] = {**note, "le": maintenant, "regles": REGLES}
         res["rouges" if n["niveau"] == "rouge" else "oranges" if n["niveau"] == "orange" else "validees"].append(c["code"])
@@ -526,7 +526,7 @@ def passer(cfg: dict, clips: list[dict], decisions: dict, camps: dict, tableau: 
             continue
         d.update(statut="approuve", approuve_par="auto", approuve_le=maintenant,
                  validation_auto={"niveau": n["niveau"], "avertissements": n["avertissements"], "le": maintenant, "regles": REGLES,
-                                  "ouverture": n["ouverture"]})      # « probable » reste écrit : jamais compté comme une confirmation
+                                  "ouverture": n.get("ouverture", "")})      # « probable » reste écrit : jamais compté comme une confirmation
         if c.get("paroles_a_verifier"):
             d["paroles_ok_auto"] = True
     ids = {c.get("code"): c["id"] for c in clips}
