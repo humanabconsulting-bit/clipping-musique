@@ -55,6 +55,12 @@ NEUTRE = 0.5
 DELAI_MIN = timedelta(minutes=40)
 
 
+# 02/01 : incidents écrits pour Studio et notifiés une fois (musique/incidents.py). Coupé par défaut.
+DEFAUT["incidents"] = {"actif": False, "deficit_persistant_heures": 6,     # un déficit de réserve devient un incident après 6 h
+                       "urgent_apres_heures": 24,                          # un incident « à faire » devient urgent après 24 h
+                       "fin_proche_jours": 3}                              # campagne qui finit dans 3 jours : urgent tout de suite
+
+
 def regles(cfg: dict) -> dict:
     out = {k: (dict(v) if isinstance(v, dict) else v) for k, v in DEFAUT.items()}
     for k, v in ((cfg.get("agence") or {}).get("chef") or {}).items():

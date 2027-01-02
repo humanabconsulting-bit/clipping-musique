@@ -1315,6 +1315,12 @@ def alertes(clips: list[dict], decisions: dict, campagnes: dict, etat: dict, mai
     annulées automatiquement (campagne terminée), cas douteux à décider."""
     from .commun import DATA, lire
     l = []
+    try:      # incidents du chef (coupé par défaut) : apparition, relance si l'urgence monte, résolution, jamais répétés
+        from . import incidents
+        from .commun import reglages
+        l += incidents.lignes(reglages(), etat, maintenant_utc)
+    except Exception:  # noqa: BLE001 — une ligne d'incident ne bloque jamais la notification
+        pass
     vus = etat.setdefault("alertes_buffer", {})
     for nom, e in (lire(DATA / "comptes_buffer.json", {}) or {}).items():
         cle_etat = "ko" if e.get("ok") is False else "ok"
@@ -1720,6 +1726,8 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
             etat["exploitation"] = bilan
             if v2:
                 etat["chef"] = chef.pour_studio(res["chef"])
+                from . import incidents      # coupé par défaut : rien n'est écrit sans `agence.chef.incidents.actif`
+                incidents.appliquer(cfg, etat, res["chef"], campagnes, clips, decisions, maintenant_utc)
                 for x in res["chef"]["planning_avec_examen"]["lignes"]:     # horaire PROPOSÉ (rien n'est programmé ici)
                     d = decisions.setdefault(next(c["id"] for c in clips if c.get("code") == x["code"]), {})
                     if x.get("nouveau") and not (d.get("reporte_le") and (d.get("horaire_propose") or "") > maintenant_utc.isoformat()):
