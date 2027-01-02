@@ -42,6 +42,9 @@ NAVIGATEUR = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 
 
 
 def nom_propre(nom: str, artiste: str = "", dossier: str = "") -> str:
+    from .native_depot import est_maitre
+    if est_maitre(nom, dossier):          # fichier maître d'une vidéo (M0123_artiste_son.mp4) : nom gardé tel quel
+        return nom
     p = Path(nom)
     base = unicodedata.normalize("NFKD", p.stem.lower())
     base = "".join(ch for ch in base if not unicodedata.combining(ch))
@@ -254,6 +257,18 @@ def release_existe(tag: str) -> bool:
     return subprocess.run(["gh", "api", f"repos/{depot}/releases/tags/{tag}", "--silent"], capture_output=True).returncode == 0
 
 
+def fichiers_de_la_release(tag: str) -> dict:
+    """{nom: taille} des fichiers d'une Release (API REST)."""
+    import json as _json
+    depot = os.environ.get("GH_REPO") or ""
+    r = subprocess.run(["gh", "api", f"repos/{depot}/releases/tags/{tag}", "--jq", "[.assets[] | {name, size}]"],
+                       capture_output=True, text=True)
+    try:
+        return {a["name"]: a["size"] for a in _json.loads(r.stdout or "[]")} if r.returncode == 0 else {}
+    except (ValueError, KeyError, TypeError):
+        return {}
+
+
 def deposer(fichiers: list[Path], release: str, artiste: str) -> list[str]:
     if not release_existe(release):
         raise RuntimeError(f"le dossier « {release} » n'existe pas : lance « Installation » avec l'artiste pour le créer")
@@ -373,7 +388,7 @@ def main() -> int:
         travail.mkdir(parents=True)
         fichiers = []
         for f in sorted(git.iterdir()):
-            if f.is_file() and f.name != "lien.txt":
+            if f.is_file() and f.name not in ("lien.txt", "natives.json"):
                 shutil.copy2(f, travail / f.name)
                 fichiers.append(travail / f.name)
     print(f"{len(fichiers)} fichier(s) récupéré(s)")
@@ -388,6 +403,13 @@ def main() -> int:
     deposes = deposer(fichiers, dossier, a.artiste.strip())
     if deposes:
         noter_emplacements(deposes, dossier)
+    # 02/01 : vidéos natives préparées (a-deposer/clips-…/natives.json) → fiche, décision et registre écrits ici
+    from . import native_depot
+    natives = native_depot.passage(git, travail, dossier, deposes, DONNEES / "data", presents=lambda: fichiers_de_la_release(dossier))
+    for code, etat in natives.items():
+        print(f"vidéo native {code} : {etat}")
+    if natives and not deposes and all(x in ("écrite", "déjà enregistrée") for x in natives.values()):
+        deposes = ["(déjà en ligne)"]          # second passage après un dépôt réussi : on termine proprement
     if git.exists() and deposes:
         shutil.rmtree(git)  # le workflow retire ensuite ces fichiers (et le lien) de Git
     print(f"Terminé : {len(deposes)} fichier(s) dans « {dossier} »")
