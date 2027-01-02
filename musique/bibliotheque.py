@@ -127,6 +127,14 @@ def passage(ranger=None, connecteur=None, a_deposer: Path | None = None) -> dict
                 continue
             bilan[cid] = importer(res, camp, reg, ranger=ranger, a_deposer=a_deposer)
     medias.sauver(reg)
+    # 02/01 : version « avec » sous-titres (inventaire progressif, une vidéo à la fois) — coupé par défaut
+    from . import bibliotheque_avec
+    cfg = lire(DATA.parent / "config" / "reglages.json", {}) or {}
+    if bibliotheque_avec.reglage(cfg)["inventaire"]:
+        avec = bibliotheque_avec.passage(cfg, camp, DATA, connecteur or (lambda c: subprocess.run(c, capture_output=True, text=True, timeout=1800)),
+                                         maintenant, DATA.parent / "a-deposer-natif" if a_deposer else None)
+        if avec:
+            bilan["avec"] = avec
     return bilan
 
 
