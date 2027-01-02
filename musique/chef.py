@@ -244,7 +244,7 @@ def besoins_comptes(cfg: dict, tableau: dict, plan: dict, en_production: dict, n
 
 def run_identite(cfg: dict, nom: str) -> bool:
     """Le compte a-t-il une identité visuelle active (réglages + modifications de Studio) ?"""
-    from .run import identite_du_compte
+    from .comptes_regles import identite_du_compte      # module léger : le passage du chef n'installe pas les outils de montage
     return not identite_du_compte(cfg, nom).get("bloque")
 
 

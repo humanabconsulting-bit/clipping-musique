@@ -1446,29 +1446,7 @@ def _garder_morceaux(etat: dict, log) -> None:
     ecrire(morceaux.FICHIER, base)
 
 
-def identite_du_compte(cfg: dict, compte: str, force: str = "") -> dict:
-    """Profil graphique : --identite (essai) > profil du compte s'il est ACTIF > style habituel."""
-    profils = cfg.get("identites") or {}
-    fiche = dict(profils.get(compte) or {})
-    # réglages modifiés dans Clipping Studio (data/identites.json) : ils passent devant config/reglages.json
-    try:
-        from .commun import DATA, lire
-        fiche.update((lire(DATA / "identites.json", {}) or {}).get(compte) or {})
-    except Exception:  # noqa: BLE001
-        pass
-    if force:      # un autre profil que celui du compte : ses propres réglages par défaut, pas ceux du compte
-        return {**fiche, "profil": force} if fiche.get("profil") == force else {"profil": force}
-    if fiche.get("actif") is True and fiche.get("profil"):
-        if fiche["profil"] == "neon_bleu":
-            from . import bleu_a6
-            if (fiche.get("teinte") or bleu_a6.TEINTE_RETENUE) != bleu_a6.TEINTE_RETENUE:      # seule teinte validée et contrôlée
-                return {"profil": "", "bloque": f"compte {compte} : teinte bleue non validée dans son identité, montage refusé"}
-        return fiche
-    if not str(compte or "").strip():
-        return {"profil": "calligraphie_rose"}      # aucun compte demandé : style habituel, comme avant
-    # 02/01 : un compte sans identité ACTIVE ne monte plus jamais en rose par défaut
-    return {"profil": "", "bloque": f"compte {compte} sans identité visuelle active dans les réglages (« identites », "
-                                    "actif: true) : montage refusé, aucune écriture par défaut"}
+from .comptes_regles import identite_du_compte  # noqa: E402,F401 — module léger : le chef la lit sans charger le montage
 
 
 def energie_voix(audio: Path):

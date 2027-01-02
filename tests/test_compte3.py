@@ -257,3 +257,16 @@ class ChefSansIdentite(unittest.TestCase):
         sans = self.besoins(c)
         self.assertEqual((sans[C3]["a_produire"], sans[C3]["identite_manquante"]), (0, True))
         self.assertEqual(sans[ROSE], avec[ROSE])                       # le compte en place : strictement pareil
+
+
+def test_chef_sans_outils_de_montage():
+    """Le passage du chef tourne sans numpy : lire l'identité d'un compte ne doit pas charger le module de montage."""
+    import subprocess, sys
+    code = ("import sys; sys.modules['numpy'] = None\n"
+            "from musique import chef\n"
+            "cfg = {'identites': {'@a': {'actif': True, 'profil': 'calligraphie_rose'}}}\n"
+            "assert chef.run_identite(cfg, '@a') is True\n"
+            "assert chef.run_identite(cfg, '@b') is False\n"
+            "assert 'musique.run' not in sys.modules\n")
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr[-400:]
