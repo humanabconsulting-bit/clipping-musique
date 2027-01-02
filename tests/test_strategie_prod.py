@@ -163,6 +163,21 @@ def test_base_remplace_les_plans_en_trop():
         assert run._surplus_base(c, segs, [autre], "clip.mp4", {}, communs) == set()
 
 
+def test_base_extraits_lifestyle_jamais_repris_du_meme_passage():
+    # M0302 / M0295 : les images de remplacement venaient des mêmes moments → 50 % en commun, vidéo écartée
+    from musique import registre, run
+    c = {"id": "n", "code": "N", "artiste": "a", "titre_son": "T", "debut": 15.3, "fin": 46.7}
+    vue = lambda code, nom, debut: {"code": code, "artiste": "a", "titre_son": "T", "debut": debut, "fin": debut + 30,  # noqa: E731
+                                    "plans": [{"nom": nom, "depart": 7.0, "duree": 1.9, "origine": "generale", "debut_source": 7.0}]}
+    plans = [{"nom": n, "debut": 0, "duree": 9.5, "origine": "generale"} for n in ("x.mp4", "y.mp4")]
+    evites = run._extraits_deja_montres(c, plans, [vue("P", "x.mp4", 14.0), vue("Q", "y.mp4", 100.0), dict(vue("R", "y.mp4", 14.0), ecartee=True)], {})
+    assert set(evites[0]) == {"x.mp4", "y.mp4"} and set(evites[1]) == {"x.mp4"} and evites[2] == {}      # le même passage est gardé le plus longtemps
+    segs = [(0.0, 1.9, 0.5), (1.9, 3.8, 0.5), (3.8, 5.7, 0.5)]
+    choix = run._choisir_libres(plans, segs, c, [], {}, {}, {}, [], {}, lambda *a: None, evites=evites)
+    for x in choix:
+        assert x["nom"] != "x.mp4" or registre.commun(x["depart"], x["depart"] + 1.9, 7.0, 8.9) <= registre.MARGE_IMAGE
+
+
 def test_clip_officiel_sert_de_base_sans_banque_d_images():
     from musique import chef
     m = {"type": "clip_officiel", "campagnes": ["n"], "statut": "QUALITE_VERIFIEE", "qualite": {"ok": True, "audio": True, "video": True},

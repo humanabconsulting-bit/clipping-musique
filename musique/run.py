@@ -656,6 +656,16 @@ def _surplus_base(c: dict, segs: list, faits: list, base: str, emp: dict | None,
     return out
 
 
+def _extraits_deja_montres(c: dict, plans: list, faits: list, emp: dict | None) -> list[dict]:
+    """02/01 : moments à ne pas reprendre pour les extraits posés sur une vidéo de base, du plus exigeant au plus souple : toutes
+    les vidéos du même morceau, puis de moins en moins (celles du même passage musical sont relâchées en dernier)."""
+    from . import registre
+    memes = [x for x in variantes.meme_son(faits, c["artiste"], c.get("titre_son", ""), c.get("code"))
+             if x.get("plans") and not (x.get("essai") or x.get("ecartee") or x.get("remplacee_par"))]
+    fiches = [registre.fiche(x, {}, emp) for x in sorted(memes, key=lambda x: _meme_passage(c, x))]
+    return [registre.fenetres_prises(plans, fiches[k:], emp) for k in range(len(fiches) + 1)]
+
+
 def _choix_base(c: dict, source: Path, segs: list, params: dict, cfg: dict, fiche: dict, qmin: int, log,
                 mots: list | None = None, faits: list | None = None, autres: list | None = None, emp: dict | None = None) -> list[dict]:
     """Mode `base` : la vidéo fournie est la BASE (son et images synchronisés), avec de petits extraits
@@ -720,9 +730,11 @@ def _choix_base(c: dict, source: Path, segs: list, params: dict, cfg: dict, fich
                                   cfg, fiche, log, faits)
             plans = [p for p in plans if p["nom"] != source.name]
             plans = visuels.filtrer_qualite(plans, qmin, log, regles_qualite(params, cfg))
+            evites = _extraits_deja_montres(c, plans, faits if faits is not None else lire(CLIPS, []), emp) \
+                if strategie_prod.active("reutilisation") else None
             inserts.sort(key=lambda k: k != 0)  # l'ouverture éventuelle en premier (règle de la miniature)
             for k, x in zip(inserts, _choisir_libres(plans, [segs[k] for k in inserts], c, mots, cfg, _plans_recents(),
-                                                        deja if 0 in inserts else None, autres, emp, log)):
+                                                        deja if 0 in inserts else None, autres, emp, log, False, evites)):
                 choix_ext[k] = x
         except visuels.VisuelsRefuses as e:
             log(f"   pas d'extraits ajoutés ({e}) : la vidéo de base seule", "alerte")
