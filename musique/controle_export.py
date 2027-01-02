@@ -121,4 +121,13 @@ def controler(video: Path, c: dict, passage: Path | None = None, detecteur=None,
         o = out["ouverture"] = ouverture.controler_export(video, detecteur)
         if not o["visage_debut"]:
             avert.append("artiste non confirmé sur les premières images")
+    if isinstance(c.get("cadrage_intelligent"), dict):      # recadrage qui suit le sujet (réglage coupé par défaut) : visages gardés ?
+        from . import cadrage_intelligent
+        try:
+            k = out["cadrage"] = cadrage_intelligent.controler_export(video, detecteur, attendu=c["cadrage_intelligent"].get("part_visage"))
+            if k.get("ok") is False:
+                avert.append(f"visage entier sur {int(k['part_visage_entier'] * 100)} % des images du fichier exporté, "
+                             f"pour {int(k['attendu'] * 100)} % dans les sources : visages perdus au recadrage ?")
+        except Exception as e:  # noqa: BLE001
+            avert.append(f"visages conservés au recadrage non mesurés ({type(e).__name__})")
     return {"ok": not motifs, "motifs": motifs, "avertissements": avert, **out}

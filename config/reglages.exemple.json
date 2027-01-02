@@ -109,5 +109,23 @@
       "minutes": 30
     },
     "note": "01/01 : passages des vidéos sources qui portent déjà du texte (musique/ecritures.py). actif=false : le montage ne change pas. L'analyse (python -m musique.ecritures analyser) ne dépend pas de ce réglage."
+  },
+  "cadrage_intelligent": {
+    "actif": false,
+    "ips": 6,
+    "suivi_min": 3,
+    "lissage_s": 1.0,
+    "zone_morte": 0.04,
+    "vitesse_max": 0.2,
+    "marge_visage": 0.25,
+    "zoom_max": 1.15,
+    "hauteur_min_px": 900,
+    "ecritures": true,
+    "ecritures_base": "connues",
+    "marge_texte": 0.02,
+    "ouverture_libre": true,
+    "visage_strict": true,
+    "part_visage_min": 0.9,
+    "note": "01/01 : recadrage 9:16 qui suit le sujet (musique/cadrage_intelligent.py). actif=false : recadrage centré, comme avant ; les sous-réglages (ecritures, ouverture_libre, visage_strict) ne comptent que si actif=true. zoom_max et hauteur_min_px bornent le resserrage qui sort un texte incrusté du cadre ; sinon le passage est signalé, jamais masqué."
   }
 }

@@ -653,6 +653,148 @@ def _choix_football(c: dict, params: dict, cfg: dict, source: Path, segs_beat: l
     return choix, segs
 
 
+CHANT_DEBUT = 1.5         # s : un mot chanté dans ce délai après le début du passage = l'artiste chante d'entrée
+
+
+def _ouverture_libre(c: dict, choix: list[dict], d: float, analyses: dict, dedans: dict, corriges: dict, seul, tous: list,
+                     memes: list, verifier, visage_min: float, log) -> list[dict] | None:
+    """Mode `base`, réglage `cadrage_intelligent.ouverture_libre` : le 1er plan peut venir d'un AUTRE moment du clip de base
+    (meilleure fenêtre d'`ouverture.fenetres` encore inédite, mêmes règles que pour la banque : `ouverture.choisir`), puis
+    le montage rejoint les images du passage, synchronisées avec le son. Rend le nouveau choix, ou None (rien de mieux :
+    suite habituelle, recherche dans la banque de l'artiste).
+
+    Le début du passage est GARDÉ (pas d'autre ouverture) dans deux cas :
+      a) l'artiste y CHANTE VISIBLEMENT et son visage est cadrable → on garde la synchronisation des lèvres ;
+      b) son visage y est déjà une ouverture propre (net, de face, seul, assez grand, vérification fine « valide »).
+    Heuristique de (a), sans reconnaissance de parole : un visage tient dans le cadre 9:16 dès la 1re image (fenêtre
+    d'`ouverture.fenetres` à ± 0,3 s), la vérification fine ne le rejette pas, sa BOUCHE BOUGE pendant la première seconde
+    (ouverture de la mâchoire mesurée par MediaPipe, amplitude ≥ visage_verifie.BOUCHE_AMPLITUDE) et, quand les paroles
+    minutées sont connues, un mot est chanté dans les 1,5 premières secondes.
+    Limites : une bouche couverte (cagoule, masque) ou des repères introuvables = mouvement non mesurable → pas de
+    synchronisation « visible » ; une bouche qui bouge sans chanter (rire, mastication) peut être prise pour du chant quand
+    les paroles ne sont pas minutées ; on ne vérifie pas que c'est l'ARTISTE qui chante (visage détecté, jamais reconnu)."""
+    from . import ouverture
+    base, p0 = choix[0], choix[0]["plan"]
+    chemin = Path(visuels.chemin_plan(p0))
+    nom = base["nom"]
+    t0 = float(p0.get("debut") or 0) + float(base["depart"] or 0)
+    try:
+        if (analyses.get(nom) or {}).get("version") != ouverture.VERSION:
+            analyses[nom] = ouverture.analyser(chemin, limite=1e9)       # tout le clip, au pas normal
+        a = analyses[nom]
+    except Exception as e:  # noqa: BLE001
+        log(f"   ouverture libre : clip de base non analysé ({type(e).__name__})", "alerte")
+        return None
+    court = min(d, 1.5)
+    ici = [f for f in ouverture.fenetres(a, court, max(0.0, t0 - 0.3), t0 + court + 0.3) if f["depart"] <= t0 + 0.3]
+    if ici:
+        f = ici[0]
+        v = None
+        if verifier:
+            try:
+                v = verifier(dict(p0, largeur=a["largeur"]), dict(f, depart=t0))
+            except Exception:  # noqa: BLE001
+                v = {"verdict": "incertain", "motifs": ["vérification fine impossible"]}
+        from . import visage_verifie
+        mots = [float(m[0]) for m in c.get("paroles_mots") or []]
+        chante = bool(v and v.get("verdict") != "rejete" and visage_verifie.bouche_bouge(v) is True
+                      and (not mots or min(mots) <= CHANT_DEBUT))
+        propre = bool(f["net"] and f["seul"] and f["taille"] >= visage_min and (v is None or v.get("verdict") == "valide"))
+        if chante or propre:
+            identite = "fournie" if f["seul"] and propre else "a_confirmer"
+            c["ouverture"] = {"exigee": True, "a_verifier": not propre, "source": nom, "visage": f["taille"], "seul": f["seul"],
+                              "net": bool(f["net"]), "identite": identite, "libre": "gardee_chant" if chante else "gardee_propre",
+                              "motif": "" if propre else "confirmer que c'est bien l'artiste sur la première image"}
+            if v:
+                c["ouverture"]["verification"] = {k: v.get(k) for k in ("verdict", "motifs", "couvert", "mesures") if k in v}
+            log("   ouverture libre : début du passage gardé (" + ("l'artiste chante à l'image" if chante else "visage déjà propre") + ")")
+            return [dict(base, plan=dict(p0, centre_visage=f["centre"]))] + choix[1:]
+    # le clip est découpé en SCÈNES (suites de débuts possibles, 6 s au plus) : `choisir` garde les meilleures images de chacune
+    occupes = list(dedans.get(nom, [])) + [(float(x["depart"]), float(x["depart"]) + float(x["duree"])) for x in choix if x["nom"] == nom]
+    scenes: list[list[float]] = []
+    for t in sorted(f["depart"] for f in ouverture.fenetres(a, d)):
+        if scenes and t - scenes[-1][1] <= 1.0 and t - scenes[-1][0] <= 6.0:
+            scenes[-1][1] = t
+        else:
+            scenes.append([t, t])
+    plans = [{"nom": f"{nom}#o{k}", "chemin": str(chemin), "origine": "artiste", "officiel": True, "debut": s0, "duree": s1 - s0 + d,
+              "largeur": a["largeur"], "hauteur": a["hauteur"]} for k, (s0, s1) in enumerate(scenes)]
+    pris = {p["nom"]: [(x - p["debut"], y - p["debut"]) for x, y in occupes] for p in plans}
+    neuf = ouverture.choisir(plans, d, lambda p: chemin, analyses, None, [(x.get("empreinte") or {}).get("debut") for x in tous],
+                             variantes.empreinte_source, seul, pris=pris, log=log, exclus=corriges, visage_min=visage_min, verifier=verifier)
+    if neuf:
+        neuf["depart"] = round(float(neuf["plan"]["debut"]) + float(neuf["depart"]), 2)      # instant dans le clip entier
+    if not neuf:
+        log("   ouverture libre : aucune autre ouverture dans le clip de base → recherche habituelle")
+        return None
+    fiche = neuf.pop("ouverture")
+    c["ouverture"] = dict(fiche, exigee=True, source=nom, libre="autre_moment", debut_source=neuf["depart"])
+    log(f"   ouverture libre : 1er plan pris à {neuf['depart']} s du clip de base (le passage commence à {t0:.1f} s)"
+        + (f" — à vérifier ({fiche['motif']})" if fiche["a_verifier"] else ""))
+    return [{"nom": nom, "plan": dict(p0, centre_visage=neuf["plan"]["centre_visage"]), "depart": neuf["depart"], "duree": round(d, 3),
+             "origine": "base", "ouverture_libre": True}] + choix[1:]
+
+
+def _suivi_cadrage(choix: list[dict], cfg: dict, log) -> dict | None:
+    """Réglage `cadrage_intelligent` actif : prépare le suivi du sujet pour chaque plan rendu (None = coupé, rien ne change).
+    Les écritures CONNUES de chaque fichier (analyse gardée par musique/ecritures.py) sont jointes ; pour la vidéo de base
+    sans analyse connue, `ecritures_base: "analyser"` la fait au montage."""
+    from . import cadrage_intelligent, ecritures
+    regl = cadrage_intelligent.reglage(cfg)
+    if not regl["actif"]:
+        return None
+    suivi = {"reglage": regl, "ecritures": {}, "journal": []}
+    if regl["ecritures"]:
+        index, medias = lire(DATA / "banque.json", {}) or {}, lire(DATA / "medias.json", {}) or {}
+        registre = ecritures._fiches_registre(medias)
+        for x in choix:
+            p = x.get("plan") or {}
+            try:
+                fichier = Path(visuels.chemin_plan(p)).name
+                if fichier in suivi["ecritures"]:
+                    continue
+                a = None
+                if p.get("banque"):
+                    a = ecritures.analyse_gardee(p["banque"], p.get("source") or p["nom"], index, medias, registre)
+                elif x.get("origine") == "base":
+                    a = (registre.get(ecritures.lieu("entrees", fichier)) or {}).get("ecritures")
+                    if not a and regl["ecritures_base"] == "analyser":
+                        a = ecritures.analyser(Path(visuels.chemin_plan(p)), regl=ecritures.reglage(cfg))
+                        log(f"   cadrage intelligent : écritures de la vidéo de base analysées ({len(a.get('a_exclure') or [])} passage(s) avec texte)")
+                suivi["ecritures"][fichier] = a if isinstance(a, dict) else None
+            except Exception as e:  # noqa: BLE001 - écritures inconnues : le suivi du sujet se fait quand même
+                log(f"   cadrage intelligent : écritures non lues pour un plan ({type(e).__name__})", "alerte")
+    for x in choix:
+        if not x.get("cadre"):
+            x["suivi"] = suivi
+    return suivi
+
+
+def _bilan_cadrage(c: dict, suivi: dict | None, log) -> None:
+    """Résumé du suivi dans la fiche de la vidéo : part des images avec visage, visages conservés (prévu), plans signalés."""
+    if not suivi:
+        return
+    j = [x for x in suivi["journal"] if "erreur" not in x]
+    total = sum(x["duree"] for x in j) or 1.0
+    avec = [x for x in j if x.get("visage_conserve") is not None]
+    poids = sum(x["duree"] * x["part_visage"] for x in avec) or 1.0
+    centre = [x for x in avec if x.get("visage_conserve_centre") is not None]
+    c["cadrage_intelligent"] = {
+        "segments": len(j), "erreurs": len(suivi["journal"]) - len(j),
+        "part_visage": round(sum(x["duree"] * x["part_visage"] for x in j) / total, 3),
+        "visage_conserve": round(sum(x["duree"] * x["part_visage"] * x["visage_conserve"] for x in avec) / poids, 3) if avec else None,
+        "visage_conserve_centre": round(sum(x["duree"] * x["part_visage"] * x["visage_conserve_centre"] for x in centre) / poids, 3) if centre else None,
+        "zoom_max": max((x["zoom_max"] for x in j), default=1.0),
+        "a_ecarter": [{"source": x["source"], "debut": round(x["depart"] + a, 2), "fin": round(x["depart"] + b, 2), "motif": m}
+                      for x in j for a, b, m in x.get("a_ecarter") or []]}
+    b = c["cadrage_intelligent"]
+    log(f"   cadrage intelligent : visage suivi sur {int(b['part_visage'] * 100)} % des images"
+        + (f", conservé {int(b['visage_conserve'] * 100)} %" if b["visage_conserve"] is not None else "")
+        + (f" (recadrage centré : {int(b['visage_conserve_centre'] * 100)} %)" if b["visage_conserve_centre"] is not None else "")
+        + (f", {len(b['a_ecarter'])} passage(s) signalé(s) à écarter (texte incrusté)" if b["a_ecarter"] else ""),
+        "alerte" if b["a_ecarter"] or b["erreurs"] else "info")
+
+
 def _ouvrir_sur_artiste(c: dict, choix: list[dict], params: dict, cfg: dict, qmin: int, faits: list, log) -> list[dict]:
     """31/12 (chantier 4) : le 1er plan montre l'artiste, clairement. Le reste du montage n'est pas touché."""
     from . import artistes_sources, ecritures, ouverture, ouvertures_validees, validation
@@ -663,18 +805,26 @@ def _ouvrir_sur_artiste(c: dict, choix: list[dict], params: dict, cfg: dict, qmi
     tous = [x for x in faits if x.get("artiste") == c["artiste"] and x.get("code") not in (c["code"], params.get("refaire"))
             and not (x.get("essai") or x.get("ecartee") or x.get("remplacee_par"))]
     d = choix[0]["duree"]
-    if choix[0]["origine"] == "base":            # vidéo fournie par le propriétaire : gardée si une personne s'y voit dès le début
+    from . import cadrage_intelligent
+    regl_ci = cadrage_intelligent.reglage(cfg)
+    libre = bool(regl_ci["ouverture_libre"] and choix[0]["origine"] == "base" and not params.get("ouverture_a"))
+
+    def garder_base(gardee: dict | None = None) -> bool:
+        """Vidéo fournie par le propriétaire : gardée si une personne s'y voit dès le début (règle d'avant, inchangée)."""
         try:
             p0 = choix[0]["plan"]
             t0 = float(p0.get("debut") or 0) + float(choix[0]["depart"] or 0)
-            vue = ouverture.fenetres(ouverture.analyser(Path(visuels.chemin_plan(p0))), min(d, 1.5), max(0.0, t0 - 0.3), t0 + min(d, 1.5) + 0.3)
+            vue = ouverture.fenetres(gardee or ouverture.analyser(Path(visuels.chemin_plan(p0))), min(d, 1.5), max(0.0, t0 - 0.3), t0 + min(d, 1.5) + 0.3)
             if any(f["net"] for f in vue):
                 c["ouverture"] = {"exigee": True, "a_verifier": not vue[0]["seul"], "source": choix[0]["nom"], "visage": vue[0]["taille"],
                                   "seul": vue[0]["seul"], "net": bool(vue[0]["net"]), "identite": "fournie" if vue[0]["seul"] else "a_confirmer",
                                   "motif": "" if vue[0]["seul"] else "confirmer que c'est bien l'artiste sur la première image"}
-                return choix
+                return True
         except Exception as e:  # noqa: BLE001
             log(f"   ouverture de la base non mesurée ({type(e).__name__})", "alerte")
+        return False
+    if choix[0]["origine"] == "base" and not libre and garder_base():
+        return choix
     try:
         plans = visuels.filtrer_qualite(visuels.plans_banque(c["artiste"], ["artiste"], titre=c.get("titre_son") or ""), qmin,
                                         lambda *a: None, regles_qualite(params, cfg))
@@ -701,6 +851,15 @@ def _ouvrir_sur_artiste(c: dict, choix: list[dict], params: dict, cfg: dict, qmi
     for nom_, lot_ in ouvertures_validees.confirmes(biblio, c["artiste"]).items():
         sures.setdefault(nom_, []).extend(lot_)
     corriges = ouvertures_validees.exclus(biblio, c["artiste"])
+    try:        # banque d'ouvertures par artiste : passages confirmés / refusés un par un par le propriétaire (fichier absent = rien)
+        from . import ouvertures_banque
+        banque_ouv = ouvertures_banque.lire_banque()
+        for nom_, lot_ in ouvertures_banque.confirmes(banque_ouv, c["artiste"]).items():
+            sures.setdefault(nom_, []).extend(lot_)
+        for nom_, lot_ in ouvertures_banque.refuses(banque_ouv, c["artiste"]).items():
+            corriges.setdefault(nom_, []).extend(lot_)
+    except Exception as e:  # noqa: BLE001 - banque illisible : comme si elle était vide
+        log(f"   banque d'ouvertures non lue ({type(e).__name__})", "alerte")
     for nom_ in list(sures):        # une correction passe avant une validation du même passage
         sures[nom_] = [(a, b) for a, b in sures[nom_] if not any(a < y and x < b for x, y in corriges.get(nom_, []))]
     officielles = ouverture.officielles(lire(DATA / "medias.json", {}))
@@ -714,6 +873,22 @@ def _ouvrir_sur_artiste(c: dict, choix: list[dict], params: dict, cfg: dict, qmi
             prof["origine"] == "annotation" and bool(prof["artistes"])
     memoire = DATA / "ouvertures_analyse.json"
     analyses = lire(memoire, {}) or {}
+    verifier = None
+    if regl_ci["visage_strict"]:          # vérification fine des visages candidats (réglage cadrage_intelligent, coupé par défaut)
+        from . import visage_verifie
+
+        def verifier(p, f):
+            return visage_verifie.verifier(Path(visuels.chemin_plan(p)), f["depart"], f["centre"] * float(p.get("largeur") or 0) or None,
+                                           duree=min(d, visage_verifie.DUREE))
+    if libre:
+        neuf = _ouverture_libre(c, choix, d, analyses, dedans, corriges, seul, tous, memes, verifier,
+                                validation.reglage(cfg, c.get("compte_cible"))["ouverture_visage_min"], log)
+        ecrire(memoire, analyses)
+        ecrire(TRAVAIL / memoire.name, analyses)
+        if neuf:
+            return neuf
+        if garder_base(analyses.get(choix[0]["nom"])):      # rien de mieux ailleurs dans le clip : règle d'avant
+            return choix
     if params.get("ouverture_a"):         # moment choisi à la main : fichier@seconde
         nom, _, t = str(params["ouverture_a"]).rpartition("@")
         t = float(t)
@@ -732,7 +907,7 @@ def _ouvrir_sur_artiste(c: dict, choix: list[dict], params: dict, cfg: dict, qmi
     neuf = ouverture.choisir(plans, d, visuels.chemin_plan, analyses, variantes.ouvertures(memes),
                              [(x.get("empreinte") or {}).get("debut") for x in tous], variantes.empreinte_source,
                              seul, pris=dedans, log=log, exclus=ecritures.exclus_ouverture(plans, corriges),
-                             visage_min=validation.reglage(cfg, c.get("compte_cible"))["ouverture_visage_min"])
+                             visage_min=validation.reglage(cfg, c.get("compte_cible"))["ouverture_visage_min"], verifier=verifier)
     ecrire(memoire, analyses)
     ecrire(TRAVAIL / memoire.name, analyses)         # la sauvegarde repart des données à jour : copie gardée à part
     if not neuf:
@@ -1218,10 +1393,11 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log, essais: list | 
                 break
             log(f"   extraits pris entre-temps par l'autre compte : nouveau choix ({essai + 1})")
         chemins = [visuels.chemin_plan(x["plan"]) for x in choix]
+        suivi_cadrage = _suivi_cadrage(choix, cfg, log)          # None tant que `cadrage_intelligent.actif` n'est pas true
         c["visuels_source"] = choix[0]["origine"] if choix else ""
         c["plans"] = [{"nom": x["nom"], "depart": x["depart"], "duree": x["duree"], "origine": x["origine"],
                        "debut_source": round(float((x.get("plan") or {}).get("debut") or 0) + float(x["depart"] or 0), 3),
-                       **{k: x[k] for k in ("joueur", "action", "passage", "masques", "filtre", "action_complete", "cadre") if x.get(k)},
+                       **{k: x[k] for k in ("joueur", "action", "passage", "masques", "filtre", "action_complete", "cadre", "ouverture_libre") if x.get(k)},
                        **{k: x["plan"][k] for k in ("univers", "serie") if (x.get("plan") or {}).get(k)}} for x in choix]
         credits = sorted({x["plan"].get("credit") for x in choix if x["plan"].get("credit")})
         if credits:
@@ -1254,6 +1430,7 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log, essais: list | 
                                 zoom=cfg.get("zooms", True), fondu=float(cfg.get("transition_fondu", 0) or 0),
                                 etalonnage=etal, glow=glow, masque_ass=masque_ass)
             c["_rendu"] = {"dossier": str(d), "etalonnage": etal, "segs": [list(x) for x in segs]}
+        _bilan_cadrage(c, suivi_cadrage, log)
     return fichier
 
 
