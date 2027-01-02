@@ -801,18 +801,23 @@ def _ouvrir_sur_artiste(c: dict, choix: list[dict], params: dict, cfg: dict, qmi
     from . import cadrage_intelligent
     regl_ci = cadrage_intelligent.reglage(cfg)
     libre = bool(regl_ci["ouverture_libre"] and choix[0]["origine"] == "base" and not params.get("ouverture_a"))
-    if choix[0]["origine"] == "base" and not libre:   # vidéo fournie par le propriétaire : gardée si une personne s'y voit dès le début
+
+    def garder_base(gardee: dict | None = None) -> bool:
+        """Vidéo fournie par le propriétaire : gardée si une personne s'y voit dès le début (règle d'avant, inchangée)."""
         try:
             p0 = choix[0]["plan"]
             t0 = float(p0.get("debut") or 0) + float(choix[0]["depart"] or 0)
-            vue = ouverture.fenetres(ouverture.analyser(Path(visuels.chemin_plan(p0))), min(d, 1.5), max(0.0, t0 - 0.3), t0 + min(d, 1.5) + 0.3)
+            vue = ouverture.fenetres(gardee or ouverture.analyser(Path(visuels.chemin_plan(p0))), min(d, 1.5), max(0.0, t0 - 0.3), t0 + min(d, 1.5) + 0.3)
             if any(f["net"] for f in vue):
                 c["ouverture"] = {"exigee": True, "a_verifier": not vue[0]["seul"], "source": choix[0]["nom"], "visage": vue[0]["taille"],
                                   "seul": vue[0]["seul"], "net": bool(vue[0]["net"]), "identite": "fournie" if vue[0]["seul"] else "a_confirmer",
                                   "motif": "" if vue[0]["seul"] else "confirmer que c'est bien l'artiste sur la première image"}
-                return choix
+                return True
         except Exception as e:  # noqa: BLE001
             log(f"   ouverture de la base non mesurée ({type(e).__name__})", "alerte")
+        return False
+    if choix[0]["origine"] == "base" and not libre and garder_base():
+        return choix
     try:
         plans = visuels.filtrer_qualite(visuels.plans_banque(c["artiste"], ["artiste"], titre=c.get("titre_son") or ""), qmin,
                                         lambda *a: None, regles_qualite(params, cfg))
@@ -875,6 +880,8 @@ def _ouvrir_sur_artiste(c: dict, choix: list[dict], params: dict, cfg: dict, qmi
         ecrire(TRAVAIL / memoire.name, analyses)
         if neuf:
             return neuf
+        if garder_base(analyses.get(choix[0]["nom"])):      # rien de mieux ailleurs dans le clip : règle d'avant
+            return choix
     if params.get("ouverture_a"):         # moment choisi à la main : fichier@seconde
         nom, _, t = str(params["ouverture_a"]).rpartition("@")
         t = float(t)
