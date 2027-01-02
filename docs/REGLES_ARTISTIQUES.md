@@ -4,7 +4,8 @@
 
 ## 1. Extraits de séries
 - **Acceptés** : Snowfall, MobLand et les futures séries de la banque, si la source est autorisée et adaptée à la campagne.
-- **Une seule série par montage.** Jamais Snowfall et MobLand ensemble. Une série n'est utilisée qu'une fois par morceau.
+- **Une seule série par montage.** Jamais Snowfall et MobLand ensemble.
+  Une série peut revenir sur le même morceau avec d'AUTRES extraits (décision du 02/01 ; avant : une seule fois par morceau).
 - Réservés en priorité aux morceaux **sombres, hardcore, énervés**, ou quand les paroles parlent de leur univers
   (`univers.paroles_sombres` : au moins 2 mots différents ; un seul mot ne suffit pas).
 - Les extraits choisis sont **mis en valeur** (priorité au montage) et changent d'une variante à l'autre.
@@ -27,9 +28,24 @@
 - L'artiste revient au moins un plan sur trois dès qu'il a des images. `run.py --composition X` impose un choix.
 - Attention : les lettres de `univers.COMPOSITIONS` (contrôle du 28/12) sont une liste de mélanges permis, pas ces variantes.
 
+## 2 bis. Stratégie du 02/01/2027 (remplace les anciennes règles contraires)
+Réglages : `config/reglages.json` → `agence.strategie` (`musique/strategie_prod.py`). Retour arrière : `actif: false`.
+- **Musique réutilisable** : un passage déjà monté peut revenir, sur le même compte ou un autre, même le même jour, si la première
+  image est différente ET si au moins 80 % des plans sont différents (`images_differentes_min`), contre CHAQUE vidéo en vie des 3 comptes.
+- **Cycle des passages** : 3 vidéos sur les passages forts, puis 1 sur un passage alternatif.
+- **Compositions** : la moins utilisée pour ce morceau parmi celles que la matière permet ; une composition peut revenir avec d'autres images.
+- **Priorités** : nouvelle campagne, puis budget restant important, puis campagne déjà en cours, puis performances.
+  Pas d'historique = pas de malus. Choix personnel du propriétaire : toujours devant.
+- **Planning dynamique** (`publier.reorganiser`) : remplaçante prête et conforme AVANT tout retrait, au plus 2 créneaux sur 3 par campagne,
+  compte et jour ; créneaux verrouillés jamais touchés ; chaque déplacement noté avec son motif (`data/deplacements.json`).
+- **Pas de banque d'images** : le clip officiel complet et vérifié de la campagne sert de base, avec du lifestyle.
+- **Fiches campagne** : `musique/bilan_campagnes.py` → `data/strategie_campagnes.json`. Mesure impossible = vide, jamais inventée.
+- **Paroles** : jusqu'à 25 % d'erreurs acceptées, sauf erreur grave de sens.
+
 ## 3. Toujours valable
 Première image unique, artistes autorisés seulement, paroles vérifiées, références TIMAR.
-Rose `ROSE_BPLUS_CODEX_MASTER_V1` = @clipgamebybon4 ; orange A6 = @clipsgamebybon1. Ne pas modifier.
+Rose `ROSE_BPLUS_CODEX_MASTER_V1` = @clipgamebybon4 ; orange A6 = @clipsgamebybon1 ;
+bleu électrique (base A6) = @cliplafrappe4. Ne pas modifier.
 
 ## 4. Production
 - Le **compte est choisi avant le montage** : il décide de l'écriture. Une vidéo ne part jamais sur l'autre compte.

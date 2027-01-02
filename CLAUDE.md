@@ -45,8 +45,8 @@ Détail et historique de chaque décision : `HISTORIQUE.md` (à lire seulement s
 ## Chef d'agence V2 et extraits entre comptes (31/12)
 - Interrupteur `agence.chef_v2` (`config/reglages.json`, dépôt privé) ; `false` = retour immédiat à l'ancien chef.
 - Par compte : 3 vidéos par jour, 9 utilisables pour 72 h dont 6 validées pour 48 h (`musique/chef.py`).
-- Même morceau plusieurs fois le même jour : permis, mais JAMAIS les mêmes extraits (passage, paroles, images, 1re image,
-  enchaînement) sur les deux comptes le même jour (`musique/registre.py`).
+- Même morceau ou même passage plusieurs fois, même le même jour : permis si 1re image différente et ≥ 80 % de plans différents
+  (`agence.strategie`, décision du 02/01 : `docs/REGLES_ARTISTIQUES.md` § 2 bis ; contrôle `musique/registre.py`).
 - Une seule définition du stock (`musique/exploitation.py`) ; albums : `musique/albums.py` ; la clé Buffer doit ouvrir la
   chaîne exacte du compte (`musique/comptes.py`). Essai sans rien lancer : `outils/simulation_chantier1.py`.
 
@@ -73,7 +73,8 @@ Détail et historique de chaque décision : `HISTORIQUE.md` (à lire seulement s
 - Participation auto seulement si TOUS les critères `agence.criteres` sont remplis ; le moindre doute → A_EXAMINER.
   « X interdit » dans un brief = contrainte de montage. Anciennes campagnes gardées.
 - Soumission auto (28/12) des vidéos publiées sur NOS comptes et rattachées à une campagne rejointe ; notée SOUMISE seulement
-  après l'avoir vue dans « Mes vidéos » ; « soumissions suspendues » → en attente. Couper : `agence.soumission_auto: false`.
+  après l'avoir vue dans « Mes vidéos » ; « soumissions suspendues » → en attente. **Coupée depuis le 02/01**
+  (`agence.soumission_auto: false`) : ne la rallumer que sur activation personnelle du propriétaire.
 - Session 2424 uniquement par le secret réseau (`SESSION_2424_RESEAU=1`) ; expirée → demander au propriétaire, relancer une fois.
 - Bibliothèque de clips : code personnel en mémoire seulement, jamais écrit ; version sans sous-titres ; ne jamais recouvrir
   une écriture incrustée ; jamais cliquer « Non merci » / « Oui » sur la fenêtre « Bibliothèque de clips ».
