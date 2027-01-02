@@ -54,12 +54,11 @@ def typo(compte: str, decision: dict, fichier=None) -> str:
 _TYPO_BLOQUANTS = {"A_REFAIRE", "COMPTE_A_VERIFIER"}
 
 
-COMPTES_DU_STYLE = {"calligraphie_rose": "clipgamebybon4", "neon_rouge": "clipsgamebybon1", "orange_kinetic": "clipsgamebybon1"}
-
-
-def compte_du_style(c: dict) -> str:
-    """Compte auquel appartient l'écriture de la vidéo ("" si aucune identité n'est notée : anciennes vidéos)."""
-    return "" if c.get("essai") else COMPTES_DU_STYLE.get(c.get("identite") or "", "")
+def compte_du_style(c: dict, cfg: dict | None = None) -> str:
+    """Compte auquel appartient l'écriture de la vidéo ("" si aucune identité n'est notée : anciennes vidéos).
+    L'appartenance vient des réglages (`identites`), plus d'une liste écrite ici."""
+    from .comptes_regles import styles_des_comptes
+    return "" if c.get("essai") else styles_des_comptes(cfg).get(c.get("identite") or "", "")
 
 
 def publiable(c: dict, fiche: dict, decision: dict, typo_diag: str | None = None) -> list[str]:
@@ -87,7 +86,8 @@ def publiable(c: dict, fiche: dict, decision: dict, typo_diag: str | None = None
         pb.append(f"compte à confirmer : montée pour @{cible}, prévue sur @{prevu}")
     # 31/12 : sans compte noté, l'écriture dit pour quel compte la vidéo a été faite (rose = Bon4, orange = Bon1).
     style = compte_du_style(c)
-    if style and prevu in COMPTES_DU_STYLE.values() and prevu != style:
+    from .comptes_regles import comptes_a_ecriture
+    if style and prevu in comptes_a_ecriture() and prevu != style:
         pb.append(f"écriture du compte @{style}, prévue sur @{prevu}")
     # 31/12 (chantier 4) : ouverture incertaine → il faut l'accord du propriétaire, jamais une validation automatique.
     if (c.get("ouverture") or {}).get("a_verifier") and not decision.get("ouverture_ok") and (

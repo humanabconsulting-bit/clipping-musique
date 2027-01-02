@@ -369,7 +369,10 @@ class Identite(unittest.TestCase):
         from musique import controles, run, kinetique
         cfg = {"identites": {"@clipgamebybon4": {"profil": "calligraphie_rose", "actif": True},
                              "@clipsgamebybon1": {"profil": "orange_kinetic", "actif": False}}}
-        self.assertEqual(run.identite_du_compte(cfg, "@clipsgamebybon1")["profil"], "calligraphie_rose")  # pas activé
+        # 02/01 (décision du propriétaire) : identité pas activée → montage REFUSÉ, plus de rose par défaut
+        self.assertIn("sans identité visuelle active", run.identite_du_compte(cfg, "@clipsgamebybon1")["bloque"])
+        self.assertNotEqual(run.identite_du_compte(cfg, "@clipsgamebybon1")["profil"], "calligraphie_rose")
+        self.assertEqual(run.identite_du_compte(cfg, "")["profil"], "calligraphie_rose")                  # aucun compte demandé
         self.assertEqual(run.identite_du_compte(cfg, "@clipgamebybon4")["profil"], "calligraphie_rose")
         self.assertEqual(run.identite_du_compte(cfg, "@clipsgamebybon1", "orange_kinetic")["profil"], "orange_kinetic")
         cfg["identites"]["@clipsgamebybon1"]["actif"] = True

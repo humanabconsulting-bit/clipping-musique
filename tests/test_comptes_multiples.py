@@ -99,7 +99,7 @@ class Fiches(unittest.TestCase):
         f1, f2, f3 = fc.lire(c)
         self.assertEqual(f1["etat"], "suspendu")
         self.assertEqual(f2["direction"], {"profil": "neon_rouge", "variante": "A6", "par_defaut": False})
-        self.assertEqual(f3["direction"]["profil"], fc.PROFIL_DEFAUT)        # identité inactive : style habituel du moteur
+        self.assertEqual(f3["direction"]["profil"], fc.PROFIL_DEFAUT)        # identité inactive : aucune écriture (montage refusé)
         self.assertEqual(fc.strategie(c, "@compte3"), (fc.NATIVE, fc.MONTAGE))
         self.assertEqual((f3["reserve"]["jours"], f3["couleur_preferee"]), (7, "bleu"))
         self.assertEqual(f3["connexions"]["clipping"], {"2424": {"associe": True}})

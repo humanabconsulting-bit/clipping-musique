@@ -5,19 +5,26 @@ const cp = require('node:child_process');
 const { ActionBloquee, suspensionsInitialisees } = require('./commun');
 const { analyserDetail, corrigerDateFin, lignes } = require('./analyse');
 
-const COMPTES_MUSIQUE = ['@clipgamebybon4', '@clipsgamebybon1'];
 const DEPOT = 'repos/humanabconsulting-bit/clipping-musique-donnees';
 const BRANCHE_SECOURS = 'claude/reservations-2424';   // si la session n'a pas le droit d'écrire sur main
 
 function stop(motif = 'Contrôle final 2424 incomplet ou autorisation modifiée') { throw new ActionBloquee(motif); }
 
 /** Réglage « soumission automatique » de Studio : anciennes vidéos comprises (01/01), comptes exclus jamais. */
-function modeValide(m, rev, d, now) {
+/** Comptes TikTok des réglages (`chaines`), comme musique/comptes_regles.py : plus de liste écrite dans le code (02/01).
+ *  Réglages illisibles ou sans compte = aucun compte connu, donc aucun envoi. */
+function comptesMusique(reglages) {
+  const ch = Array.isArray(reglages?.chaines) ? reglages.chaines : [];
+  return ch.filter((c) => typeof c?.nom === 'string' && c.nom.startsWith('@') && (c.service ?? 'tiktok') === 'tiktok')
+    .map((c) => c.nom.toLowerCase());
+}
+
+function modeValide(m, rev, d, now, comptes = []) {
   const [active, publiee, verifiee] = [m?.le, d?.publie_le, d?.lien_verifie_le].map((x) => Date.parse(x));
   const exclus = m?.comptes_exclus ?? [];
   if (!rev || m?.auto !== true || m.source !== 'studio' || m.par !== 'proprietaire' || m.revision !== rev
     || !Array.isArray(exclus) || exclus.some((x) => String(x).toLowerCase() === String(d.chaine).toLowerCase())
-    || !COMPTES_MUSIQUE.includes(d.chaine) || d.echec_publication || d.indisponible_le || d.verification_requise
+    || !comptes.includes(String(d.chaine).toLowerCase()) || d.echec_publication || d.indisponible_le || d.verification_requise
     || !(active <= +now && publiee <= verifiee && verifiee <= +now)) stop();
 }
 
@@ -85,9 +92,9 @@ function gh(args, input) {
 const codeHttp = (e) => Number((String(e?.stderr || '').match(/HTTP (\d{3})/) || [])[1]) || 0;
 
 /** Version de `main` lue à l'instant : la copie locale peut dater du début du passage (OFF ou refus arrivé entre-temps). */
-function distant(nom) {
+function distant(nom, dossier = 'data') {
   try {
-    return JSON.parse(gh([`${DEPOT}/contents/data/${nom}.json?ref=main`, '-H', 'Accept: application/vnd.github.raw+json']));
+    return JSON.parse(gh([`${DEPOT}/contents/${dossier}/${nom}.json?ref=main`, '-H', 'Accept: application/vnd.github.raw+json']));
   } catch { return stop('réglages Studio illisibles au moment de l\'envoi'); }
 }
 
@@ -159,4 +166,4 @@ function reserver(id, lien, rev) {
   };
 }
 
-module.exports = { COMPTES_MUSIQUE, BRANCHE_SECOURS, veto, publique, verifierPublique, modeValide, verifierApercu, verifierEnvoi, distant, suspensions, reserver };
+module.exports = { comptesMusique, BRANCHE_SECOURS, veto, publique, verifierPublique, modeValide, verifierApercu, verifierEnvoi, distant, suspensions, reserver };

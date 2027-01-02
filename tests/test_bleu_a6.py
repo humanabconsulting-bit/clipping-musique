@@ -83,9 +83,15 @@ class BleuA6(unittest.TestCase):
             for f in ("musique/texte.py", "musique/neon.py", "musique/kinetique.py", "musique/rose_codex.py", "musique/montage.py"):
                 base = subprocess.run(["git", "show", f"origin/main:{f}"], cwd=RACINE, capture_output=True).stdout
                 self.assertEqual(hashlib.sha256(base).hexdigest(), hashlib.sha256((RACINE / f).read_bytes()).hexdigest(), f)
+        # 02/01 : le bleu devient une identité de compte. Seuls le montage, ses contrôles et la lecture des réglages le
+        # connaissent, et il ne s'applique qu'à un compte dont l'identité ACTIVE est « neon_bleu ».
+        permis = {"bleu_a6.py", "run.py", "controle_typo.py", "comptes_regles.py"}
         for f in sorted((RACINE / "musique").glob("*.py")):
-            if f.name != "bleu_a6.py":
+            if f.name not in permis:
                 self.assertNotIn("bleu_a6", f.read_text(), f.name)
+        from musique import run
+        cfg = {"identites": {"@a": {"profil": "calligraphie_rose", "actif": True}, "@b": {"profil": "neon_rouge", "variante": "A6", "actif": True}}}
+        self.assertEqual([run.identite_du_compte(cfg, n)["profil"] for n in ("@a", "@b", "")], ["calligraphie_rose", "neon_rouge", "calligraphie_rose"])
 
 
 if __name__ == "__main__":

@@ -93,12 +93,12 @@ function nettoyer() {
 process.on('exit', nettoyer);
 
 /** Dossier de données temporaire (copie vide du dépôt privé) + variables d'environnement de test. */
-function preparerDonnees({ auto = { actif: true, dry_run: true }, reglagesBruts } = {}) {
+function preparerDonnees({ auto = { actif: true, dry_run: true }, reglagesBruts, chaines } = {}) {
   const dir = fs.mkdtempSync(PREFIXE_TEMP);
   crees.add(dir);
   fs.mkdirSync(path.join(dir, 'config'));
   fs.mkdirSync(path.join(dir, 'data'));
-  const contenu = reglagesBruts !== undefined ? reglagesBruts : JSON.stringify(auto === null ? {} : { auto_2424: auto });
+  const contenu = reglagesBruts !== undefined ? reglagesBruts : JSON.stringify(auto === null ? {} : { auto_2424: auto, ...(chaines ? { chaines } : {}) });
   fs.writeFileSync(path.join(dir, 'config', 'reglages.json'), contenu);
   return dir;
 }

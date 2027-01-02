@@ -93,5 +93,11 @@
   ],
   "corrections": {},
   "part_extraits": 0.3,
-  "credit_sur_video": ""
+  "credit_sur_video": "",
+  "identites_note": "Écriture de chaque compte. Un compte sans identité active ne monte rien. Profils : calligraphie_rose, neon_rouge (variante A6), neon_bleu (teinte BLEU_A6_ELECTRIQUE).",
+  "identites": {
+    "@clipgamebybon4": {"profil": "calligraphie_rose", "actif": true, "reference_texte": "M0176"},
+    "@clipsgamebybon1": {"profil": "neon_rouge", "variante": "A6", "actif": true,
+                         "ancien_orange_kinetic": {"profil": "orange_kinetic", "actif": false}}
+  }
 }

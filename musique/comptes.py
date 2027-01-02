@@ -73,6 +73,42 @@ def cle_partagee(cfg: dict, a: dict, b: dict) -> bool:
             and bool(a.get("buffer_id")) and bool(b.get("buffer_id")) and a["buffer_id"] != b["buffer_id"])
 
 
+def decouvrir(cfg: dict, maintenant: datetime, client) -> dict:
+    """Comptes EN PRÉPARATION (`actif` autre que true, avec leur propre `buffer_cle`) : la clé est-elle acceptée, et la
+    chaîne TikTok du même nom est-elle dans ce compte Buffer, connectée ? Lecture seule. Le résultat, identifiant de la
+    chaîne compris, est destiné au dépôt PRIVÉ (data/comptes_a_connecter.json) : jamais imprimé (le journal est public).
+    Aucun compte en préparation = {} et aucun appel : rien ne change pour les comptes en place."""
+    le, out = maintenant.isoformat(timespec="seconds"), {}
+    ancien = client.CLE
+    try:
+        for ch in cfg.get("chaines", []):
+            if ch.get("actif") is True or not ch.get("buffer_cle") or not str(ch.get("nom") or "").startswith("@"):
+                continue
+            client.CLE = ch["buffer_cle"]
+            try:
+                canaux = lire_canaux(client)
+            except Exception as e:  # noqa: BLE001
+                refusee = any(x in str(e) for x in ("401", "403", "clé Buffer absente"))
+                out[ch["nom"]] = {"le": le, "etat": "cle_refusee" if refusee else "injoignable"}
+                continue
+            memes = [c for c in canaux if c.get("service") in (None, ch.get("service", "tiktok"))
+                     and nom_simple(c.get("name")) == nom_simple(ch["nom"])]
+            if len(memes) != 1:
+                out[ch["nom"]] = {"le": le, "etat": "introuvable" if not memes else "plusieurs_chaines", "chaines": len(canaux)}
+                continue
+            e = {"le": le, "etat": "trouve", "buffer_id": memes[0]["id"], "chaines": len(canaux),
+                 "deja_note": bool(ch.get("buffer_id")) and ch["buffer_id"] == memes[0]["id"]}
+            try:
+                x = client.etat_canal(memes[0]["id"])
+                e["connecte"] = not x.get("isDisconnected") and not x.get("isLocked")
+            except Exception:  # noqa: BLE001 — sans preuve, la connexion reste « non prouvée »
+                e["connecte"] = None
+            out[ch["nom"]] = e
+    finally:
+        client.CLE = ancien
+    return out
+
+
 def verifier(cfg: dict, precedent: dict, maintenant: datetime, client) -> dict:
     """Contrôle tous les comptes actifs. `depuis` = début de l'état actuel (une seule alerte par panne)."""
     le = maintenant.isoformat(timespec="seconds")

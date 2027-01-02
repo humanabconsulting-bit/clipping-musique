@@ -66,7 +66,8 @@ function controleStudio(id, lien, maintenant=new Date(), rev="", frais=false) {
      d.soumise_le||d.soumission_2424!=='A_SOUMETTRE'||numero(d.lien_tiktok)!==numero(lien)||
      d.chaine!==lien.split('/')[3]||d.lien_tiktok.split('/')[3]!==d.chaine)refuser();
   if(frais) C.verifierSuspension('soumissions', F.suspensions());     // arrêt arrivé pendant le passage : relu sur main
-  if(rev) F.modeValide(frais?F.distant('mode_soumission'):local('mode_soumission.json'),rev,d,maintenant);
+  if(rev) F.modeValide(frais?F.distant('mode_soumission'):local('mode_soumission.json'),rev,d,maintenant,
+    F.comptesMusique(frais?F.distant('reglages','config'):C.lireJSON(C.FICHIERS.reglages(),null)));
   return {...it, controle_le:[d.lien_controle_le,d.lien_verifie_le].filter(Boolean).sort((a,b)=>Date.parse(a)-Date.parse(b)).at(-1)};
 }
 

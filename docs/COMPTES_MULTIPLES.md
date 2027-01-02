@@ -145,3 +145,31 @@ l'autorisation de publication directe, mettre à jour la règle permanente sur l
 `performances.calculer` groupe déjà par compte, style, horaire, durée, mode et campagne. Manquent pour comparer natif
 et montage : la stratégie d'origine de chaque vidéo, la couleur de l'écriture, et le délai entre la détection de la
 campagne et la publication. Ces trois champs ne sont pas enregistrés aujourd'hui (non développé ici).
+
+## 9. Préparation du troisième compte (02/01) — ce qui a changé sur cette branche
+
+Plus aucune liste de comptes dans le code : tout vient des réglages (`musique/comptes_regles.py`).
+
+| Avant (en dur) | Maintenant |
+|---|---|
+| `suivi2424.COMPTES_MUSIQUE`, `finale.js COMPTES_MUSIQUE` | Comptes de `chaines` (réglages relus sur la branche principale des données au moment de l'envoi). Compte absent des réglages, ou réglages illisibles : rien n'est soumis. |
+| `controles.COMPTES_DU_STYLE` | `identites` : écriture actuelle du compte + ses anciennes écritures notées dans sa fiche. |
+| `controle_typo.REFERENCES`, preuve de `run.py` | Référence d'après l'écriture du compte (rose → M0176, orange → A6, bleu → sa teinte). |
+| Compte sans identité active → rose | **Montage refusé** avec le motif ; le chef ne commande rien pour lui (alerte « identité »). Sans compte demandé : style habituel, comme avant. |
+| `organisations()[0]` | `buffer.organisation_de` : une seule organisation = même appel qu'avant ; plusieurs = celle qui porte la chaîne. |
+| Horaire par défaut `[18]` de `publier.py` | `agence.HEURES_DEFAUT` (15:30, 18:30, 21:00), le même pour le planning et la publication. |
+| Deux noms de secrets dans cinq workflows | `BUFFER_API_KEY_COMPTE3` … `COMPTE10` réservés d'avance (secret absent = vide, sans effet). |
+
+Identité bleue : `{"profil": "neon_bleu", "variante": "A6", "teinte": "BLEU_A6_ELECTRIQUE", "actif": true}`. Même moteur et mêmes
+réglages que l'orange A6 ; référence figée (`tests/test_compte3.py`), preuve typographique et contrôle de l'export propres.
+Seule la teinte retenue est acceptée.
+
+Réglages nouveaux, tous facultatifs (absents = comportement d'avant) :
+- `chaines[].production_apres_les_autres: true` — à chaque passage, le chef sert d'abord les autres comptes (un compte neuf a
+  une réserve vide : sans cela son besoin prend tout le passage).
+- Compte inactif avec son `buffer_cle` : le contrôle horaire des comptes note dans `data/comptes_a_connecter.json` (dépôt privé)
+  si la clé est acceptée et l'identifiant de la chaîne du même nom. Rien de tel n'est écrit dans un journal public.
+
+Pourquoi pas une transmission automatique de tous les secrets (`toJSON(secrets)`) : elle donnerait à chaque tâche TOUS les
+secrets du dépôt (jeton des données compris), dans un dépôt dont les journaux sont publics. Des noms réservés d'avance donnent le
+même confort (aucun fichier à modifier pour un nouveau compte) sans élargir ce que chaque tâche reçoit.

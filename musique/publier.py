@@ -87,7 +87,7 @@ def planifier(cfg: dict, clips: list[dict], decisions: dict, maintenant_utc: dat
                                                                              lire(DATA / "empreintes_sources.json", {})))
     for ch in [c for c in cfg.get("chaines", []) if c.get("actif") and c["nom"] not in ag["comptes_en_pause"]]:
         # créneaux : 19 ou "15:30" (heure de France) → minutes depuis minuit
-        heures = sorted(_minutes(h) for h in (ch.get("heures") or [18]))
+        heures = sorted(_minutes(h) for h in (ch.get("heures") or agence.HEURES_DEFAUT))
         par_jour = ch.get("par_jour", len(heures))
         pris = {}  # jour → [heures prises]
         for d in decisions.values():
@@ -109,7 +109,7 @@ def planifier(cfg: dict, clips: list[dict], decisions: dict, maintenant_utc: dat
                 continue
             fiche = artiste(cfg, c["artiste"])
             dc = decisions.get(c["id"], {})
-            cible = str(c.get("compte_cible") or controles.compte_du_style(c) or "").lower().lstrip("@")
+            cible = str(c.get("compte_cible") or controles.compte_du_style(c, cfg) or "").lower().lstrip("@")
             if not dc.get("chaine_prevue") and cible and cible != ch["nom"].lower().lstrip("@"):
                 continue                      # faite pour l'autre compte : elle attend son tour, jamais bloquée ici
             if validation.refus_envoi(cfg, c, dc, ch["nom"], "programmation"):
@@ -261,7 +261,7 @@ def programmer(cfg: dict, clips: dict, decisions: dict, maintenant_utc: datetime
             pid, present = envois.envoyer(
                 code=c["code"], chaine=ch["nom"], canal=ch["buffer_id"], texte=texte, quand=quand,
                 maintenant=maintenant_utc, memoire=memoire, connus=connus, legende_unique=legendes[envois._texte(texte)] <= 1,
-                lire_posts=lambda: buffer.posts(buffer.organisations()[0]["id"], [ch["buffer_id"]]),
+                lire_posts=lambda: buffer.posts(buffer.organisation_de(ch["buffer_id"]), [ch["buffer_id"]]),
                 creer=lambda: buffer.programmer(ch["buffer_id"], "tiktok", texte, d["cloud_url"],
                                                 quand.strftime("%Y-%m-%dT%H:%M:%S.000Z")))
             if present:
@@ -314,7 +314,7 @@ def verifier_envoi(c: dict, d: dict, ch: dict, memoire, ordres: list, connus: di
         etat, pid = envois.resoudre(
             code=c["code"], chaine=ch["nom"], canal=ch["buffer_id"], texte=texte, memoire=memoire, maintenant=now, connus=connus,
             legende_unique=legendes[envois._texte(texte)] <= 1, reponse=envois.ordre(ordres, c["code"], doute.get("le")),
-            lire_posts=lambda: buffer.posts(buffer.organisations()[0]["id"], [ch["buffer_id"]]))
+            lire_posts=lambda: buffer.posts(buffer.organisation_de(ch["buffer_id"]), [ch["buffer_id"]]))
     except Exception as e:  # noqa: BLE001 — illisible : le doute reste
         print(f"⚠ {c['code']} : toujours à vérifier dans Buffer ({type(e).__name__})")
         return False
@@ -337,7 +337,7 @@ def nettoyer(cfg: dict, clips: list[dict], decisions: dict, maintenant_utc: date
     for ch in [c for c in cfg.get("chaines", []) if c.get("actif") and c.get("buffer_id")]:
         try:
             buffer.CLE = ch.get("buffer_cle", "BUFFER_API_KEY_MUSIQUE")
-            org = buffer.organisations()[0]["id"]
+            org = buffer.organisation_de(ch["buffer_id"])
             for p in buffer.posts(org, [ch["buffer_id"]]):
                 statuts[p["id"]] = p["status"]
                 tous[p["id"]] = p
@@ -423,7 +423,7 @@ def maintenant_code(code: str) -> None:
         pid, _ = envois.envoyer(
             code=c["code"], chaine=ch["nom"], canal=ch["buffer_id"], texte=texte, quand=instant, maintenant=instant,
             memoire=releves.Intentions(), connus=connus, legende_unique=legendes[envois._texte(texte)] <= 1, immediat=True,
-            lire_posts=lambda: buffer.posts(buffer.organisations()[0]["id"], [ch["buffer_id"]]),
+            lire_posts=lambda: buffer.posts(buffer.organisation_de(ch["buffer_id"]), [ch["buffer_id"]]),
             creer=lambda: buffer.programmer(ch["buffer_id"], "tiktok", texte, d["cloud_url"], None, notification=notif))
     except envois.AVerifier as e:
         d["envoi_a_verifier"] = {"motif": str(e), "le": maintenant(), "chaine": ch["nom"], "prevu": instant.isoformat()}
@@ -536,6 +536,13 @@ def verifier_comptes(cfg: dict, maintenant_utc: datetime, client=None) -> dict:
         if v.get("ok") is False:
             print(f"✘ {n} : {v.get('erreur')} → hors capacité et hors planning")
     ecrire(DATA / "comptes_buffer.json", etat)
+    try:                       # comptes en préparation (inactifs, avec leur clé) : relevé PRIVÉ, rien dans ce journal public
+        prep = comptes.decouvrir(cfg, maintenant_utc, client or buffer)
+        if prep or (DATA / "comptes_a_connecter.json").exists():
+            ecrire(DATA / "comptes_a_connecter.json", prep)
+            print(f"Comptes en préparation contrôlés : {len(prep)} (détail dans les données privées)")
+    except Exception as e:  # noqa: BLE001 — jamais un blocage pour les comptes en place
+        print(f"comptes en préparation non contrôlés : {type(e).__name__}")
     return {"nouvelles_pannes": [n for n, v in etat.items() if v.get("ok") is False and (
                 (avant.get(n) or {}).get("ok") is not False or (avant.get(n) or {}).get("etat", v.get("etat")) != v.get("etat"))],
             "reparés": [n for n, v in etat.items() if v.get("ok") is True and (avant.get(n) or {}).get("ok") is False]}

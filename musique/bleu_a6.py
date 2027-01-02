@@ -1,4 +1,5 @@
-"""BLEU_A6 — écriture du compte orange (variante A6) en BLEU. DÉMONSTRATION, rien n'est généralisé.
+"""BLEU_A6 — écriture du compte orange (variante A6) en BLEU. Identité de compte `neon_bleu` (teinte retenue le 02/01 :
+BLEU_A6_ELECTRIQUE). Ne s'applique qu'à un compte dont l'identité ACTIVE des réglages le demande.
 
 Choix du propriétaire après la première démonstration : le même TYPE d'écriture que le compte orange, pas la
 calligraphie. Ce style est donc l'écriture orange A6 (musique/neon.py) rendue par le MÊME code, avec les mêmes
@@ -7,7 +8,7 @@ couleurs du néon changent. Les petits mots restent blancs, comme en orange.
 
 Rien n'est modifié dans musique/neon.py ni musique/texte.py : le moteur accepte déjà des couleurs dans les réglages
 d'identité, on lui passe ici celles du bleu. L'orange A6 et le rose restent identiques (tests/test_bleu_a6.py).
-Ce module n'est appelé par aucun rendu de production. La calligraphie bleue de la première démonstration reste une
+Seul musique/run.py l'appelle, pour un compte dont l'identité est `neon_bleu`. La calligraphie bleue de la première démonstration reste une
 démonstration archivée : ce n'est plus le style proposé.
 """
 from __future__ import annotations
@@ -15,6 +16,8 @@ from __future__ import annotations
 from pathlib import Path
 
 VARIANTE = "A6"
+PROFIL = "neon_bleu"                    # nom de l'identité de compte (réglages `identites`)
+TEINTE_RETENUE = "BLEU_A6_ELECTRIQUE"    # choix du propriétaire (02/01)
 CLES_COULEUR = ("coeur", "orange", "neon", "halo2")      # les seules différences avec l'orange A6
 # Même construction que l'orange (#FF4D00 / #FF4D00 / #FF4000 / #FF3300) : lettre et liseré de la même couleur,
 # néon proche un peu plus profond, halo extérieur plus profond encore.

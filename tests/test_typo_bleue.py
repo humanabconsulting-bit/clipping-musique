@@ -75,7 +75,17 @@ class RoseEtOrangeIntacts(unittest.TestCase):
         if r.returncode != 0:
             self.skipTest("origin/main absent de cette copie")
         fichiers = ["musique/texte.py", "musique/rose_codex.py", "musique/neon.py", "musique/kinetique.py", "musique/montage.py",
-                    "musique/montage_beat.py", "musique/controle_typo.py", "docs/ROSE_BPLUS_CODEX_MASTER_V1.md"]
+                    "musique/montage_beat.py", "musique/rose_codex.py", "docs/ROSE_BPLUS_CODEX_MASTER_V1.md"]
+        # 02/01 : musique/controle_typo.py lit désormais la référence du compte dans les réglages (demande du propriétaire) ;
+        # ses diagnostics pour les deux comptes en place sont prouvés identiques dans tests/test_compte3.py. Son contrôle
+        # de la couleur rose, lui, ne doit pas avoir bougé d'un caractère :
+        avant = subprocess.run(["git", "show", "origin/main:musique/controle_typo.py"], cwd=RACINE, capture_output=True, text=True).stdout
+        apres = (RACINE / "musique/controle_typo.py").read_text()
+        debut = "# ---- 30/12 : CONTRÔLE COLORIMÉTRIQUE RÉEL APRÈS EXPORT"
+        self.assertIn(debut, avant)
+        self.assertEqual(avant[avant.index(debut):], apres[apres.index(debut):])
+        mil = lambda s: s[s.index("# ------------------------------------------------------------------ catégories"):s.index(debut)]  # noqa: E731
+        self.assertEqual(mil(avant), mil(apres))
         for f in fichiers:
             base = subprocess.run(["git", "show", f"origin/main:{f}"], cwd=RACINE, capture_output=True)
             if base.returncode != 0:

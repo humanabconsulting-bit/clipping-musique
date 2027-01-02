@@ -23,7 +23,7 @@ MONTAGE = "montage_personnalise"
 NATIVE = "bibliotheque_native"
 STRATEGIES = (MONTAGE, NATIVE)
 SECRET_DEFAUT = "BUFFER_API_KEY_MUSIQUE"       # même défaut que musique/publier.py et musique/comptes.py
-PROFIL_DEFAUT = "calligraphie_rose"            # même défaut que run.identite_du_compte (compte sans identité active)
+PROFIL_DEFAUT = None      # 02/01 : plus d'écriture par défaut. Sans identité active, run.identite_du_compte refuse le montage
 REF_SECRET = re.compile(r"^BUFFER_API_KEY_[A-Z0-9_]{1,40}$")
 NOM = re.compile(r"^@[A-Za-z0-9._]{2,24}$")
 HEURE = re.compile(r"^([01]?\d|2[0-3]):[0-5]\d$")
@@ -193,7 +193,7 @@ def ajouter(cfg: dict, f: dict) -> dict:
     out.setdefault("chaines", []).append(vers_chaine(f))
     d = f.get("direction") or {}
     if d.get("profil") and not d.get("par_defaut"):
-        # identité notée mais INACTIVE : le moteur garde son style habituel tant qu'elle n'est pas validée
+        # identité notée mais INACTIVE : aucun montage pour ce compte tant qu'elle n'est pas validée (plus de rose par défaut)
         out.setdefault("identites", {})[f["nom"]] = {"profil": d["profil"], "actif": False,
                                                     **({"variante": d["variante"]} if d.get("variante") else {})}
     return out

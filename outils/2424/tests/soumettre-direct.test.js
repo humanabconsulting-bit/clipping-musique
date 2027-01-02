@@ -17,7 +17,7 @@ async function essai(t, o, auCas) {
   const reel = { videos: [], ...o.reel };
   const site = await F.demarrer({ reel, session: o.session });
   try {
-    const dir = F.preparerDonnees({ auto: { actif: true, dry_run: false } });
+    const dir = F.preparerDonnees({ auto: { actif: true, dry_run: false }, chaines: o.chaines || [{ nom: '@clipgamebybon4', service: 'tiktok' }] });
     F.environnement(dir, site.base, { DRY_RUN: 'false', STUDIO_AUTO_REV: o.auto ? 'R' : '' });
     const jour = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Paris' }).format(new Date());
     const w = (n, d) => C.ecrireJSON(path.join(dir, 'data', `${n}.json`), d);
