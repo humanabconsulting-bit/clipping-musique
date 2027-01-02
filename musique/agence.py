@@ -1547,7 +1547,10 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
             bilan=production.bilan_lancements(en_cours, clips), filtrer=utilisables,
             trouver=lambda cid, cle, t: audio_campagne(reg or {}, cid, cle, t, sons), autres=jobs)
         jobs = chef.preparer(res["chef"]["jobs"], evals, ambiance, duree_cible()) if assets else []
+        prepares = chef.preparer(res["chef"]["jobs"], evals, ambiance, duree_cible())
         jobs = [j for j in jobs if not deja_livree(j, clips, inventaire["videos"])]
+        if chef.regles(cfg)["stock"].get("lancements_reels") is True:      # affichage seulement : montages réellement gardés
+            chef.lancements_reels(res["chef"], prepares, jobs, "" if assets else "liste des fichiers indisponible à ce passage")
     jobs = [] if v2 and not assets else jobs if v2 else retirer_echecs(jobs, evals, clips, passages or [], interruptions, moteur, images, maintenant_utc)
     if not v2:
         jobs = jobs[: a["montages_max_par_passage"]]
