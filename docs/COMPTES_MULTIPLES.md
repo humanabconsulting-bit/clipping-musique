@@ -41,7 +41,7 @@ en bout. Aucune n'est modifiée par cette branche.
 | `musique/controle_typo.py` → `REFERENCES` | Référence typographique des deux comptes | Pas de référence pour un troisième compte (diagnostic « compte à vérifier »). |
 | `musique/run.py` (preuve typographique) | Référence choisie d'après le nom des deux comptes | Aucune preuve typographique attachée pour un autre compte. |
 | `musique/run.py` → `identite_du_compte` | Compte sans identité ACTIVE → style rose | **Un nouveau compte sans entrée `identites` active monterait en rose.** |
-| `musique/texte.py`, `rose_codex.py`, `neon.py`, `kinetique.py` | Styles rose et orange seulement | Aucun style bleu dans le moteur de production (démonstration à part : `bleu_codex.py`). |
+| `musique/texte.py`, `rose_codex.py`, `neon.py`, `kinetique.py` | Styles rose et orange seulement | Aucun style bleu dans le moteur de production. Style proposé pour le montage bleu : `BLEU_A6` (`musique/bleu_a6.py`, écriture du compte orange A6, seule la couleur change ; trois teintes en démonstration, `outils/demo_bleu_a6.py`). `bleu_codex.py` (calligraphie bleue) : première démonstration, non retenue, gardée en archive. |
 | `musique/comptes.py` → `verifier` | Deux comptes actifs sur le même secret = erreur | Voir §4. |
 | `musique/buffer.py`, `publier.py`, `exploitation.py` | `organisations()[0]` | Un compte Buffer à plusieurs organisations : seule la première est lue. |
 | `musique/exploitation.py` → `audit_buffer` | `ch["buffer_cle"]` sans valeur par défaut | Un compte sans `buffer_cle` fait échouer l'audit (les autres fonctions ont un défaut). |
