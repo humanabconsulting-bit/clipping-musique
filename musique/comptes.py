@@ -63,6 +63,16 @@ def message(etat: dict) -> str:
     return m + (f" ({etat['detail']})" if etat.get("detail") else "")
 
 
+def cle_partagee(cfg: dict, a: dict, b: dict) -> bool:
+    """Un même compte Buffer peut porter plusieurs canaux : deux comptes configurés peuvent alors partager LE MÊME
+    secret, à condition d'avoir chacun son canal. Coupé par défaut (`comptes.cle_partagee` absent ou autre que true) :
+    une clé commune reste alors une erreur de configuration, comme avant. Le canal de chacun est de toute façon
+    recontrôlé (présent dans ce compte Buffer, bon nom, connecté) par `controler`."""
+    r = cfg.get("comptes")
+    return (isinstance(r, dict) and r.get("cle_partagee") is True
+            and bool(a.get("buffer_id")) and bool(b.get("buffer_id")) and a["buffer_id"] != b["buffer_id"])
+
+
 def verifier(cfg: dict, precedent: dict, maintenant: datetime, client) -> dict:
     """Contrôle tous les comptes actifs. `depuis` = début de l'état actuel (une seule alerte par panne)."""
     le = maintenant.isoformat(timespec="seconds")
@@ -74,7 +84,7 @@ def verifier(cfg: dict, precedent: dict, maintenant: datetime, client) -> dict:
         for ch in actifs:
             client.CLE = ch.get("buffer_cle") or "BUFFER_API_KEY_MUSIQUE"
             memes = [c["nom"] for c in actifs if c is not ch and (
-                (c.get("buffer_cle") or "BUFFER_API_KEY_MUSIQUE") == client.CLE
+                ((c.get("buffer_cle") or "BUFFER_API_KEY_MUSIQUE") == client.CLE and not cle_partagee(cfg, ch, c))
                 or (ch.get("buffer_id") and c.get("buffer_id") == ch["buffer_id"]))]
             e = {"ok": False, "etat": "mauvais_compte", "ouvre": memes[0]} if memes else controler(ch, client, attendus)
             avant = (precedent or {}).get(ch["nom"]) or {}
