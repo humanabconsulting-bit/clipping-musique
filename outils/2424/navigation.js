@@ -137,6 +137,17 @@ async function cartesCampagnes(page) {
   });
 }
 
+/** La page ouverte est-elle bien celle de CETTE campagne (offre ou campagne rejointe, onglets compris) ?
+ *  Un renvoi du site vers une autre page (liste, accueil, autre campagne) n'est jamais lu à sa place. */
+function estPageCampagne(url, id) {
+  try {
+    const m = new URL(url).pathname.match(/^\/clipper\/(?:offres|campaigns)\/([a-z0-9]{12,40})(?:\/|$)/i);
+    return !!m && m[1] === String(id);
+  } catch (e) {
+    return false;
+  }
+}
+
 async function liensExternes(page) {
   return page.$$eval('main a[href^="http"], body a[href^="http"]', (as) =>
     as.filter((a) => a.getClientRects().length).map((a) => ({ texte: (a.innerText || '').trim(), href: a.href })));
@@ -147,4 +158,4 @@ async function boutons(page) {
     .map((b) => (b.innerText || '').trim()).filter(Boolean));
 }
 
-module.exports = { RE_VOIR_PLUS, developperBrief, ONGLETS_AUTORISES, masquerFenetreBibliotheque, cliquerOnglet, texte, texteGains, cartesCampagnes, liensExternes, boutons };
+module.exports = { estPageCampagne, RE_VOIR_PLUS, developperBrief, ONGLETS_AUTORISES, masquerFenetreBibliotheque, cliquerOnglet, texte, texteGains, cartesCampagnes, liensExternes, boutons };
