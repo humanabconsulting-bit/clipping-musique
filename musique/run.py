@@ -230,6 +230,13 @@ def etape_recherche(params: dict) -> None:
         if choisis and choisis[0].get("doute"):
             props = ", ".join(f"{mmss(x['debut'])}→{mmss(x['fin'])} ({x['type']})" for x in choisis[0]["alternatives"])
             log(f"⚠ Passage incertain : à valider. Autres propositions : {props}", "alerte")
+    if choisis and mots:
+        # 02/01 : meilleure occurrence du refrain et fin sans paroles retirée (`choix_passage.actif`, coupé par défaut)
+        from . import passages_repetes
+        choisis = passages_repetes.ajuster_choisis(
+            choisis, mots, analyse, cfg, params.get("titre") or "", dmin, dmax,
+            deja=[(c["debut"], c["fin"]) for c in lire(CLIPS, []) if c.get("artiste") == fiche["cle"]
+                  and c.get("titre_son") == params.get("titre") and params.get("titre")], log=log)
     if choisis and len(choisis) < nb_voulu:
         distincts = len(choisis)
         choisis = completer_variantes(choisis, nb_voulu)
@@ -648,7 +655,7 @@ def _choix_football(c: dict, params: dict, cfg: dict, source: Path, segs_beat: l
 
 def _ouvrir_sur_artiste(c: dict, choix: list[dict], params: dict, cfg: dict, qmin: int, faits: list, log) -> list[dict]:
     """31/12 (chantier 4) : le 1er plan montre l'artiste, clairement. Le reste du montage n'est pas touché."""
-    from . import artistes_sources, ouverture
+    from . import artistes_sources, ecritures, ouverture, ouvertures_validees, validation
     if c.get("demo") or not choix or choix[0]["origine"] == "football" or cfg.get("ouverture_artiste", True) is not True:
         return choix
     memes = variantes.meme_son(faits, c["artiste"], c.get("titre_son", ""), c["code"])
@@ -663,6 +670,7 @@ def _ouvrir_sur_artiste(c: dict, choix: list[dict], params: dict, cfg: dict, qmi
             vue = ouverture.fenetres(ouverture.analyser(Path(visuels.chemin_plan(p0))), min(d, 1.5), max(0.0, t0 - 0.3), t0 + min(d, 1.5) + 0.3)
             if any(f["net"] for f in vue):
                 c["ouverture"] = {"exigee": True, "a_verifier": not vue[0]["seul"], "source": choix[0]["nom"], "visage": vue[0]["taille"],
+                                  "seul": vue[0]["seul"], "net": bool(vue[0]["net"]), "identite": "fournie" if vue[0]["seul"] else "a_confirmer",
                                   "motif": "" if vue[0]["seul"] else "confirmer que c'est bien l'artiste sur la première image"}
                 return choix
         except Exception as e:  # noqa: BLE001
@@ -684,7 +692,17 @@ def _ouvrir_sur_artiste(c: dict, choix: list[dict], params: dict, cfg: dict, qmi
     plans = [p for p in plans if not artistes_sources.exclu(artistes_sources.profil_fichier(
         p["nom"].split("#")[0], c["artiste"], clips, morceaux_, ann), permis)]
 
-    sures = ouverture.confirmees(clips, lire(DATA / "decisions.json", {}) or {})
+    decisions = lire(DATA / "decisions.json", {}) or {}
+    sures = ouverture.confirmees(clips, decisions)
+    # 01/01 : bibliothèque durable des passages validés / corrigés par le propriétaire (mise à jour ici en mémoire seulement :
+    # le fichier est écrit par `python -m musique.ouvertures_validees`, au passage du chef d'agence)
+    biblio = ouvertures_validees.lire_biblio()
+    ouvertures_validees.mettre_a_jour(biblio, clips, decisions, datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    for nom_, lot_ in ouvertures_validees.confirmes(biblio, c["artiste"]).items():
+        sures.setdefault(nom_, []).extend(lot_)
+    corriges = ouvertures_validees.exclus(biblio, c["artiste"])
+    for nom_ in list(sures):        # une correction passe avant une validation du même passage
+        sures[nom_] = [(a, b) for a, b in sures[nom_] if not any(a < y and x < b for x, y in corriges.get(nom_, []))]
     officielles = ouverture.officielles(lire(DATA / "medias.json", {}))
     plans = [dict(p, officiel=p["nom"].split("#")[0] in officielles) for p in plans]
 
@@ -707,17 +725,19 @@ def _ouvrir_sur_artiste(c: dict, choix: list[dict], params: dict, cfg: dict, qmi
         if not vue:
             raise RuntimeError(f"ouverture demandée : aucun visage assez visible à {t} s dans {nom}")
         c["ouverture"] = {"exigee": True, "a_verifier": not vue["net"], "source": p["nom"], "visage": vue["taille"], "gros_plan": vue["gros_plan"],
-                          "seul": vue["seul"], "choisie": True, "motif": "" if vue["net"] else "vérifier que le visage est assez visible sur la première image"}
+                          "seul": vue["seul"], "net": bool(vue["net"]), "choisie": True, "identite": "choisie", "motif": "" if vue["net"] else "vérifier que le visage est assez visible sur la première image"}
         log(f"   ouverture choisie : {nom} à {t} s (visage {vue['taille']})")
         return [{"nom": p["nom"], "plan": dict(p, centre_visage=vue["centre"]), "depart": round(t - float(p.get("debut") or 0), 2),
                  "duree": round(d, 3), "origine": "artiste"}] + choix[1:]
     neuf = ouverture.choisir(plans, d, visuels.chemin_plan, analyses, variantes.ouvertures(memes),
                              [(x.get("empreinte") or {}).get("debut") for x in tous], variantes.empreinte_source,
-                             seul, pris=dedans, log=log)
+                             seul, pris=dedans, log=log, exclus=ecritures.exclus_ouverture(plans, corriges),
+                             visage_min=validation.reglage(cfg, c.get("compte_cible"))["ouverture_visage_min"])
     ecrire(memoire, analyses)
     ecrire(TRAVAIL / memoire.name, analyses)         # la sauvegarde repart des données à jour : copie gardée à part
     if not neuf:
-        c["ouverture"] = {"exigee": True, "a_verifier": True, "motif": "aucune image claire et inédite de l'artiste dans sa banque"}
+        c["ouverture"] = {"exigee": True, "a_verifier": True, "epuisee": True, "identite": "a_confirmer",
+                          "motif": "aucune image claire et inédite de l'artiste dans sa banque"}
         log("   ouverture : aucune image claire de l'artiste → à vérifier dans Studio", "alerte")
         return choix
     c["ouverture"] = dict(neuf.pop("ouverture"), exigee=True, source=neuf["nom"])
@@ -766,7 +786,7 @@ def _choix_refaire(code: str, source: Path, log, remplacer: str = "", regles: di
         else:
             raise RuntimeError(f"{code} : extrait {p['nom']} introuvable dans les banques")
         choix.append({"nom": p["nom"], "plan": plan, "depart": p["depart"], "duree": p["duree"],
-                      "origine": p.get("origine", ""), **{k: p[k] for k in ("joueur", "action", "passage", "masques", "filtre") if p.get(k)}})
+                      "origine": p.get("origine", ""), **{k: p[k] for k in ("joueur", "action", "passage", "masques", "filtre", "cadre") if p.get(k)}})
         segs.append((round(t, 3), round(t + p["duree"], 3), 0.5))
         t += p["duree"]
     log(f"   correction de {code} : {len(choix)} plans, " + (f"{len(autres_plans)} remplacé(s), le reste à l'identique"
@@ -915,7 +935,32 @@ def _relever(c: dict, etat: dict, rapport: dict, signature: dict | None, echec: 
         r["suspendre"] = echec
 
 
-def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
+def _refus_avant_montage(c: dict, etat: dict, params: dict, cfg: dict, prevision: dict, essais: list, log) -> bool:
+    """Contrôle avant montage refusé pour ce passage. Note le refus dans le relevé du morceau, puis : autre passage
+    (True : `c` est déplacé, le calage est à refaire) ou attente de paroles (False : rien n'est monté ; le morceau est
+    suspendu avec sa cause, sauf si une autre vidéo du même passage de montage vient de réussir ou s'il s'agit d'une reprise)."""
+    from . import avant_montage
+    e = avant_montage.essai(c, prevision)
+    essais.append(e)
+    etat.setdefault("paroles_refusees", []).append(e)
+    log(f"   contrôle avant montage : {' ; '.join(prevision['motifs'][:3])}", "alerte")
+    releve = next((x for x in etat.get("morceaux") or [] if x["code"] == c["code"]), None)
+    if releve and releve["passages"]:
+        releve["passages"][-1]["rapport"]["refus"] = e
+    pre = avant_montage.reglage(cfg)
+    limite = dict(pre, passages_max=1) if etat.get("paroles_en_attente") else pre     # morceau déjà en attente : pas d'autre recherche
+    deja = [(x["debut"], x["fin"]) for x in etat["paroles_refusees"]]
+    if avant_montage.suite(prevision, essais, limite, True) == "autre_passage" and _autre_passage(c, etat, params, cfg, deja, log):
+        return True
+    motif = avant_montage.motif_attente(essais)
+    reussi = any(x.get("source") == c.get("source") and x.get("texte") in ("tout", "paroles") and not x.get("essai") for x in etat["prets"])
+    if releve and not reussi and not params.get("refaire"):
+        releve["suspendre"], releve["cause"] = motif, e["cause"]
+        etat["paroles_en_attente"] = {"cause": e["cause"], "du_morceau": prevision["du_morceau"], "motif": motif}
+    return False
+
+
+def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log, essais: list | None = None) -> Path:
     fiche = artiste(cfg, c["artiste"])
     source = Path(c["source_fichier"])
     analyse = lire(TRAVAIL / "analyse.json", {})
@@ -928,6 +973,12 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
     mots = []
     if c["texte"] in ("tout", "paroles"):
         f_paroles = None
+        # 01/01 : contrôle AVANT montage (coupé par défaut). Seuils = ceux de la validation du compte de destination.
+        from . import avant_montage, validation
+        a_prevoir = avant_montage.reglage(cfg)["actif"] and not (c.get("demo") or params.get("essai") or params.get("identite"))
+        seuils = validation.reglage(cfg, params.get("compte") or None) if a_prevoir else None
+        essais = list(essais or [])
+        ecoute_auto = False                   # paroles trouvées et calées par le moteur (pas un texte validé mot à mot)
         # paroles déjà notées pour ce son (réglage `paroles_par_son` : fichier du son → fichier de paroles)
         if not params.get("paroles"):
             connu = (cfg.get("paroles_par_son") or {}).get(Path(c.get("source", "")).name)
@@ -971,7 +1022,7 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
             origine, langue = "fichier_mot_a_mot", "fr"
             log(f"   paroles mot à mot prises telles quelles ({len(mots)} mots)")
         else:
-            rapport, refuses = {}, []
+            rapport, refuses, ecoute_auto = {}, [(e["debut"], e["fin"]) for e in etat.get("paroles_refusees") or []], True
             from . import morceaux
             try:
                 signature = morceaux.signature(source)
@@ -979,11 +1030,12 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
                 signature = None
             while True:
                 try:
+                    connues = None if f_paroles else _paroles_connues(c, a_recaler)
                     mots, langue, origine = paroles.paroles_passage(
                         audio_p, d, cfg, f_paroles, c["debut"], log=log, fiche=fiche, titre=c.get("titre_son", ""),
                         rapide=bool(params.get("rapide")), rapport=rapport,
-                        lignes_connues=None if f_paroles else _paroles_connues(c, a_recaler),
-                        duree_morceau=(signature or {}).get("duree"))
+                        lignes_connues=connues,
+                        duree_morceau=(signature or {}).get("duree"), accord_vise=seuils["accord_min"] if seuils else None)
                     _relever(c, etat, rapport, signature)
                     break
                 except paroles.ParolesDefectueuses as e:
@@ -1030,6 +1082,15 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
             c["controle_paroles"]["niveau"] = {"defectueux": "rouge", "avertissement": "orange"}.get(ctl["etat"], "orange" if bil["a_verifier"] else "vert")
             if ctl["etat"] == "defectueux":
                 raise RuntimeError("paroles défectueuses avant montage : " + " ; ".join(x["detail"] for x in ctl["anomalies"]))
+            if a_prevoir and ecoute_auto:
+                # mêmes définitions que la validation : une vidéo promise au rouge pour ses paroles n'est pas montée
+                prev = avant_montage.prevoir(dict(c, duree=duree), seuils, mots, ecoute.get("entendus"),
+                                             texte_connu=bool(f_paroles or connues))
+                c["prevision_paroles"] = {k: prev[k] for k in ("ok", "motifs", "avertissements", "cause", "mesures")}
+                if not prev["ok"]:
+                    if _refus_avant_montage(c, etat, params, cfg, prev, essais, log):
+                        return monter_un(c, params, cfg, etat, log, essais)      # autre passage : écoute et calage refaits
+                    raise RuntimeError("paroles non conformes avant montage, vidéo non montée — " + avant_montage.motif_attente(essais))
     # en mise en page react, le haut est le visage du streamer : pas d'accroche sauf si demandée exprès
     style = (cfg.get("styles_paroles") or {}).get(c["mode"], "neon" if c["mode"] in ("lifestyle", "base") else "karaoke")
     # react (visage du streamer en haut) et style néon (comme l'exemple) : pas d'accroche sauf demandée exprès
@@ -1160,7 +1221,7 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
         c["visuels_source"] = choix[0]["origine"] if choix else ""
         c["plans"] = [{"nom": x["nom"], "depart": x["depart"], "duree": x["duree"], "origine": x["origine"],
                        "debut_source": round(float((x.get("plan") or {}).get("debut") or 0) + float(x["depart"] or 0), 3),
-                       **{k: x[k] for k in ("joueur", "action", "passage", "masques", "filtre", "action_complete") if x.get(k)},
+                       **{k: x[k] for k in ("joueur", "action", "passage", "masques", "filtre", "action_complete", "cadre") if x.get(k)},
                        **{k: x["plan"][k] for k in ("univers", "serie") if (x.get("plan") or {}).get(k)}} for x in choix]
         credits = sorted({x["plan"].get("credit") for x in choix if x["plan"].get("credit")})
         if credits:
@@ -1263,6 +1324,10 @@ def etape_montage() -> None:
             break
         try:
             log(f"[{i + 1}/{len(etat['candidats'])}] {c['artiste_nom']} — {mmss(c['debut'])} → {mmss(c['fin'])}")
+            attente = etat.get("paroles_en_attente") or {}
+            if attente.get("du_morceau") and c.get("texte") in ("tout", "paroles") and not c.get("demo"):
+                # le défaut tient au morceau entier (ex. aucun texte de référence) : inutile de réécouter chaque variante
+                raise RuntimeError("paroles non conformes avant montage, vidéo non montée — " + attente["motif"])
             fini = monter_un(c, params, cfg, etat, log)
             pb = controles.son_et_duree(fini, min(dmin, c["duree"]) if c.get("type") in ("impose", "tiktok") else dmin)
             if pb:
@@ -1284,6 +1349,10 @@ def etape_montage() -> None:
                 # miniature en double : on remplace SEULEMENT l'ouverture (≈ 0,5 s), le reste du montage est gardé
                 fini = _corriger_ouverture(c, fini, deja_faits, log) or fini
                 c.update(fichier=fini.name, chemin=str(fini), taille_mo=round(fini.stat().st_size / 1e6, 2))
+                if c.get("ouverture_corrigee") and (c.get("ouverture") or {}).get("exigee"):
+                    # 01/01 : la première image n'est plus celle qui a été mesurée → jamais acceptée sans le propriétaire
+                    c["ouverture"].update(a_verifier=True, identite="a_confirmer",
+                                          motif="miniature remplacée après le montage : confirmer la première image")
             rendu = c.pop("_rendu", None) or {}
             if not c.get("demo") and c["mode"] != "react":
                 # contrôle du fichier RÉELLEMENT exporté, après un éventuel changement de miniature
@@ -1296,7 +1365,8 @@ def etape_montage() -> None:
                     for m in x["motifs"] + x["avertissements"]:
                         log(f"   contrôle du fichier exporté : {m}", "alerte")
                     if "artiste non confirmé sur les premières images" in x["avertissements"]:
-                        c["ouverture"].update(a_verifier=True, motif="artiste non confirmé sur les premières images de l'export")
+                        c["ouverture"].update(a_verifier=True, identite="a_confirmer",
+                                              motif="artiste non confirmé sur les premières images de l'export")
                 except Exception as e:  # noqa: BLE001
                     c["controle_export"] = {"ok": None, "motifs": [], "avertissements": [f"contrôle impossible ({type(e).__name__})"]}
             emp, autres = _registre(etat, c)      # contrôle APRÈS montage : ce qui reste commun impose un autre jour

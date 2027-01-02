@@ -99,5 +99,15 @@
     "@clipgamebybon4": {"profil": "calligraphie_rose", "actif": true, "reference_texte": "M0176"},
     "@clipsgamebybon1": {"profil": "neon_rouge", "variante": "A6", "actif": true,
                          "ancien_orange_kinetic": {"profil": "orange_kinetic", "actif": false}}
+  },
+  "ecritures": {
+    "actif": false,
+    "recadrage": false,
+    "doute": "exclure",
+    "quota": {
+      "fichiers": 10,
+      "minutes": 30
+    },
+    "note": "01/01 : passages des vidéos sources qui portent déjà du texte (musique/ecritures.py). actif=false : le montage ne change pas. L'analyse (python -m musique.ecritures analyser) ne dépend pas de ce réglage."
   }
 }

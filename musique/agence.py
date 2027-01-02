@@ -413,6 +413,11 @@ def trouver_artiste(c: dict, artistes: dict) -> dict | None:
         noms = {norm(a.get("nom", "")), norm(a.get("cle", "")), norm(a.get("nom", "")).replace(" ", "")}
         if principal in noms or principal.replace(" ", "") in noms or norm(a.get("nom", "")) == principal:
             return a
+    from . import fiches_artistes              # 3.2 : autre écriture du même artiste (tiret, accent, « feat. ») ou alias de sa fiche
+    vus = {simplifier(principal), simplifier(fiches_artistes.analyser(c)["principal"])} - {""}
+    for a in artistes.values():
+        if vus & {simplifier(x) for x in (a.get("nom"), a.get("cle"), *(a.get("alias") or []))}:
+            return a
     return None
 
 
@@ -423,6 +428,8 @@ def artiste_auto(c: dict, accord: dict) -> dict | None:
         return None
     brut = (c.get("artiste_ou_streamer") or c.get("titre", "").split(" - ")[0]).strip()
     nom = re.split(r" (?:ft|feat|featuring|x|et) | & ", brut, flags=re.I)[0].strip()
+    from . import fiches_artistes              # 3.2 : même lecture du titre que les fiches (« A feat. B », « A, B »)
+    nom = fiches_artistes.analyser(c)["principal"] or nom
     cle = re.sub(r"[^a-z0-9]", "", norm(nom))
     if not cle or len(cle) > 30:
         return None
@@ -1120,10 +1127,105 @@ def retirer_suspendus(jobs, evals, base, moteur) -> list[dict]:
     return out
 
 
+def faits_prealables(j: dict, *, campagnes: dict, base: dict, moteur: str, banque: dict | None, sons: list[str] | None,
+                     registre_extraits: dict | None, lectures: dict | None, maintenant_utc: datetime, ouvertures=None,
+                     verifiees: dict | None = None) -> dict:
+    """Faits du contrôle préalable (`avant_montage.controle_prealable`) pour UN montage à commander, relevés dans ce que
+    nous avons déjà : aucun réseau, aucune écriture, aucun montage. Ce qui ne peut pas être su ici (le passage n'est choisi
+    qu'au montage) reste absent : le contrôle le note « non mesuré »."""
+    from . import morceaux, recherche_paroles, registre
+    cle, titre, version = j["artiste"], j["titre"], Path(j.get("source") or "").name
+    f = (base.get("morceaux") or {}).get(morceaux.identifiant(cle, titre)) or {}
+    faits: dict = {"audio": {"present": bool(j.get("source")) and (sons is None or j.get("mode") == "base" or j["source"] in sons or version in sons),
+                             "duree": (f.get("versions") or {}).get(version, {}).get("duree")}}
+    if banque is not None:
+        faits["visuels"] = {"extraits": sum(len(banque.get(k) or {}) for k in (f"banque-{cle}", "banque-generale")), "minimum": avant_montage_extraits()}
+    if ouvertures is not None:
+        try:
+            faits["ouverture"] = {"exigee": True, "restantes": ouvertures(cle, titre)}
+        except Exception:  # noqa: BLE001 — bibliothèque illisible : non mesuré, jamais un refus
+            faits["ouverture"] = {"exigee": True, "restantes": None}
+    camp = campagnes.get(j.get("campagne")) or {}
+    brief = norm(camp.get("brief") or "")
+    faits["brief"] = {"exige": "refrain" if re.search(r"\brefrain\b", brief) and not re.search(r"(pas|sans|hors) (le |du |de )?refrain", brief) else "",
+                      "couvre": None}
+    textes = [{"source": t["source"], "lignes": [{"debut": h, "texte": x} for h, x in t["lignes"]], "proprietaire": t["source"] == "proprietaire"}
+              for t in sorted(f.get("textes") or [], key=lambda t: morceaux.RANG.get(t["source"], 9))]
+    valide = any(k.startswith(morceaux.identifiant(cle, titre) + "|") and e.get("zones_valides") for k, e in (verifiees or {}).items())
+    cales = [p.get("accord") for p in f.get("passages") or [] if p.get("version") == version and p.get("accord") is not None
+             and p.get("source") not in (None, "whisper") and p.get("etat") != "defectueux"]
+    statut = "proprietaire" if valide else recherche_paroles.rapprocher(textes)["statut"]
+    if statut == "reference_seule" and any(a >= recherche_paroles.ACCORD_ECOUTE for a in cales):
+        statut = "reference_concordante"                       # le texte a déjà tenu contre l'écoute sur un passage de cette version
+    faits["paroles"] = {"statut": statut, "cherchees": bool(f.get("cherche_le") or f.get("textes")),
+                        "suspendu": bool(f) and morceaux.suspendu(f, version, moteur), "motif": (f.get("suspension") or {}).get("motif")}
+    faits["synchro"] = {}                  # mesurée au calage du passage choisi (`avant_montage.prevoir`), jamais déduite d'un autre passage
+    if j.get("compte") and registre_extraits is not None:
+        jour = maintenant_utc.astimezone(ZoneInfo("Europe/Paris")).date().isoformat()
+        autres = registre.concurrentes(registre_extraits, j["compte"], cle, titre, version, jour)
+        faits["repetitions"] = {"meme_jour_autre_compte": any(registre.jour(x.get("publie")) == jour for x in autres)}
+    if not camp:
+        faits["campagne"] = {"hors_campagne": True}
+    else:
+        etat_fin, motif = fin_campagne(camp, (lectures or {}).get(j.get("campagne")), maintenant_utc)
+        fin = _date(camp.get("date_fin"))
+        faits["campagne"] = {"terminee": etat_fin == "certain", "doute": etat_fin == "doute" or bool(camp.get("budget_a_confirmer")),
+                             "motif": motif or camp.get("budget_a_confirmer") or "", "budget_restant": camp.get("budget_restant"),
+                             "fin_dans_heures": None if fin is None else (fin - maintenant_utc).total_seconds() / 3600 + 24}
+    return faits
+
+
+def _ouvertures_restantes(cfg: dict):
+    """Lecture seule de la bibliothèque des ouvertures (jamais modifiée ici)."""
+    def f(cle, titre):
+        from . import ouvertures_validees
+        return ouvertures_validees.restantes(cle, titre, cfg)
+    return f
+
+
+def avant_montage_extraits() -> int:
+    from . import avant_montage
+    return avant_montage.EXTRAITS_MIN
+
+
+def retirer_prealable(jobs: list[dict], evals: dict, cfg: dict, etat: dict, maintenant_utc: datetime, *, compter: bool = False,
+                      bilans: list | None = None, **contexte) -> list[dict]:
+    """Contrôle préalable en trois niveaux (`controle_avant_montage.actif`, COUPÉ par défaut → rien ne change). Rouge : le
+    montage n'est pas commandé pour CETTE piste (morceau + compte) ; les autres morceaux et l'autre compte continuent ; les
+    résolutions sont notées dans l'ordre. Orange : commandé, incertitudes notées. `compter` : montage évité compté une fois
+    par jour et par cause dans l'état de l'agence."""
+    from . import avant_montage, validation
+    if not avant_montage.reglage(cfg)["prealable"]:
+        return jobs
+    out = []
+    for j in jobs:
+        try:
+            faits = faits_prealables(j, maintenant_utc=maintenant_utc, **contexte)
+            piste = {k: j.get(k) for k in ("campagne", "compte", "artiste", "titre")}
+            c = avant_montage.controle_prealable(dict(piste, texte=j.get("texte", "tout")), faits,
+                                                 validation.reglage(cfg, j.get("compte") or None, {}))
+        except Exception as e:  # noqa: BLE001 — un contrôle défectueux ne bloque jamais la production : comportement d'avant
+            c = {"niveau": "vert", "motifs": [], "incertitudes": [f"contrôle préalable indisponible ({type(e).__name__})"], "resolutions": [],
+                 "cause": "", "piste": {k: j.get(k) for k in ("campagne", "compte", "artiste", "titre")}}
+        if bilans is not None:
+            bilans.append({k: c[k] for k in ("niveau", "motifs", "incertitudes", "resolutions", "cause", "piste")})
+        if c["niveau"] != "rouge":
+            out.append(j)
+            continue
+        ev = evals[j["campagne"]] if j.get("campagne") in evals else {}
+        ev.setdefault("motifs", []).append(f"« {j['titre']} »" + (f" ({j['compte']})" if j.get("compte") else "")
+                                           + " : montage suspendu avant de commencer — " + " ; ".join(c["motifs"])[:240])
+        ev["statut_production"] = "SUSPENDU_AVANT_MONTAGE"
+        if compter:
+            avant_montage.noter_evite(etat, c["piste"], c["cause"], maintenant_utc.isoformat(timespec="seconds"))
+    return out
+
+
 def suspendus_studio(base: dict, moteur: str) -> list[dict]:
     """Morceaux en attente des paroles du propriétaire, pour « Mes interventions » de Studio."""
     from . import morceaux
-    return [{"id": k, "artiste": f.get("artiste", ""), "titre": f.get("titre", ""), "motif": f["suspension"]["motif"], "le": f["suspension"]["le"]}
+    return [{"id": k, "artiste": f.get("artiste", ""), "titre": f.get("titre", ""), "motif": f["suspension"]["motif"], "le": f["suspension"]["le"],
+             **({"cause": f["suspension"]["cause"]} if f["suspension"].get("cause") else {})}
             for k, f in sorted((base.get("morceaux") or {}).items())
             if f.get("suspension") and morceaux.suspendu(f, f["suspension"].get("version", ""), moteur)][:30]
 
@@ -1425,7 +1527,12 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
     actif = vrai(a["actif"]) and ecrire
     artistes = {x["cle"]: x for x in cfg.get("artistes", [])} if isinstance(cfg.get("artistes"), list) \
         else (cfg.get("artistes") or {})
-    from . import albums, chef, registre
+    from . import albums, chef, fiches_artistes, registre
+    try:                                   # 3.2 : alias connus des fiches artistes (lecture seule ; absent = rien ne change)
+        fiches = fiches_artistes.lire_registre()
+        artistes = fiches_artistes.pour_agence(artistes, fiches)
+    except Exception:  # noqa: BLE001 — fiches illisibles : on continue comme avant
+        fiches = None
     res = {"participer": [], "a_examiner": [], "produire": [], "arreter": [], "montages": [], "approuvees": [],
            "comptes": [], "erreurs": []}
     evals = {}
@@ -1434,8 +1541,8 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
         try:
             if c.get("statut") not in ("TERMINEE", "IGNOREE") and not trouver_artiste(c, artistes):
                 nouv = artiste_auto(c, cfg.get("accords_artistes"))
-                if nouv and nouv["cle"] not in artistes:
-                    artistes[nouv["cle"]] = nouv
+                if nouv and nouv["cle"] not in artistes and (fiches is None or fiches_artistes.creation_permise(c, artistes, fiches)):
+                    artistes[nouv["cle"]] = nouv          # écriture proche d'une fiche ou principal pas clair : question, pas de doublon
                     res["artistes_ajoutes"].append(nouv)
         except Exception:  # noqa: BLE001 — fiche illisible : traitée (à examiner) juste après
             pass
@@ -1534,20 +1641,27 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
         except ValueError:
             base_morceaux = {}
 
+        registre_extraits = registre.construire(clips, dec_v2, empreintes, inventaire["videos"], lire(DATA / "reservations_extraits.json", []),
+                                                maintenant_utc)
+        prealable = dict(campagnes=campagnes, base=base_morceaux, moteur=moteur, banque=banque, sons=sons, registre_extraits=registre_extraits,
+                         lectures=etat.get("lectures_budget"), ouvertures=_ouvertures_restantes(cfg), verifiees=paroles_v)
+
         def utilisables(js):
             js = retirer_echecs(js, evals, clips, passages or [], interruptions, moteur, images, maintenant_utc)
             js = retirer_suspendus(js, evals, base_morceaux, moteur)
+            js = retirer_prealable(js, evals, cfg, etat, maintenant_utc, compter=actif, bilans=res.setdefault("prealable", []), **prealable)
             etat["morceaux_suspendus"] = suspendus_studio(base_morceaux, moteur)
             return filtrer_attentes(js, evals, clips, decisions, paroles_v) if a.get("attendre_paroles_studio") is True else js
         res["chef"] = chef.passage(
             cfg, campagnes, evals, clips, dec_v2, etat, inventaire,
-            registre.construire(clips, dec_v2, empreintes, inventaire["videos"], lire(DATA / "reservations_extraits.json", []),
-                                maintenant_utc),
+            registre_extraits,
             sons, banque or {}, listes, maintenant_utc, perf=_perf(), en_cours=en_cours,
             bilan=production.bilan_lancements(en_cours, clips), filtrer=utilisables,
             trouver=lambda cid, cle, t: audio_campagne(reg or {}, cid, cle, t, sons), autres=jobs)
         jobs = chef.preparer(res["chef"]["jobs"], evals, ambiance, duree_cible()) if assets else []
         jobs = [j for j in jobs if not deja_livree(j, clips, inventaire["videos"])]
+        # 2e passage, compte connu : même extrait le même jour sur l'autre compte (seule la piste morceau + compte est retenue)
+        jobs = retirer_prealable(jobs, evals, cfg, etat, maintenant_utc, compter=actif, bilans=res.setdefault("prealable", []), **prealable)
     jobs = [] if v2 and not assets else jobs if v2 else retirer_echecs(jobs, evals, clips, passages or [], interruptions, moteur, images, maintenant_utc)
     if not v2:
         jobs = jobs[: a["montages_max_par_passage"]]
@@ -1924,6 +2038,11 @@ def main(argv=None) -> int:
             from .commun import CONFIG
             cfg["artistes"] += res["artistes_ajoutes"]
             ecrire(CONFIG, cfg)
+        try:                                   # 3.2 : fiches artistes (provisoire → active), seul data/artistes.json est écrit
+            from . import fiches_artistes
+            fiches_artistes.synchroniser(cfg, camp_fichier["campagnes"])
+        except Exception as e:  # noqa: BLE001
+            print("fiches artistes non mises à jour :", type(e).__name__)
         ecrire(DATA / "performances.json", perf)
         if EMPREINTES:
             ecrire(DATA / "empreintes_sources.json", {**(lire(DATA / "empreintes_sources.json", {}) or {}), **EMPREINTES})

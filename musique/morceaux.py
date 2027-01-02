@@ -20,7 +20,7 @@ from . import paroles_verifiees as pv
 from .commun import CLIPS, DATA, ecrire, lire, maintenant
 
 FICHIER = DATA / "morceaux.json"
-RANG = {"proprietaire": 0, "2424": 1, "lrclib": 2, "fichier": 3, "lyrics.ovh": 4}
+RANG = {"proprietaire": 0, "2424": 1, "fichier_local": 1, "lrclib": 2, "fichier": 3, "lyrics.ovh": 4}
 MEME_VERSION, AUTRE_VERSION, INCONNUE = "meme", "autre", "inconnue"
 
 
@@ -143,9 +143,11 @@ def noter_passage(f: dict, version: str, debut: float, fin: float, code: str, ra
     x = {"version": version, "debut": round(debut, 2), "fin": round(fin, 2), "code": code, "le": maintenant(),
          "methode": rapport.get("methode"), "source": rapport.get("source"), "ecart": rapport.get("ecart"),
          "accord": rapport.get("accord"), "etat": ctl.get("etat"), "anomalies": ctl.get("anomalies") or [], "entendus": entendus}
+    if rapport.get("refus"):                 # contrôle avant montage : passage calé mais refusé, aucune vidéo montée
+        x["refus"] = rapport["refus"]
     f["passages"] = [p for p in f["passages"] if not (p["version"] == version and abs(p["debut"] - x["debut"]) < 0.1
                                                       and abs(p["fin"] - x["fin"]) < 0.1)][-19:] + [x]
-    if code and ctl.get("etat") != "defectueux" and code not in f["videos"]:
+    if code and ctl.get("etat") != "defectueux" and not rapport.get("refus") and code not in f["videos"]:
         f["videos"].append(code)
 
 
@@ -162,8 +164,9 @@ def suspendu(f: dict | None, version: str, moteur: str = "") -> bool:
     return not any(t["recu_le"] > s["le"] for t in f["textes"])
 
 
-def suspendre(f: dict, version: str, motif: str, moteur: str = "") -> None:
-    f["suspension"] = {"le": maintenant(), "version": version, "motif": motif, "moteur": moteur}
+def suspendre(f: dict, version: str, motif: str, moteur: str = "", cause: str = "") -> None:
+    """`cause` (contrôle avant montage) : sans_texte, synchronisation, chant_sans_paroles, mots_caches — pour le chef et Studio."""
+    f["suspension"] = {"le": maintenant(), "version": version, "motif": motif, "moteur": moteur, **({"cause": cause} if cause else {})}
 
 
 def fusionner(base: dict, relevé: dict) -> None:
@@ -178,10 +181,10 @@ def fusionner(base: dict, relevé: dict) -> None:
         ajouter_texte(f, t["source"], t["lignes"], version=t.get("version"), **(t.get("infos") or {}))
     for p in relevé.get("passages") or []:
         noter_passage(f, nom, p["debut"], p["fin"], p.get("code", ""), p["rapport"])
-        if (p["rapport"].get("controle") or {}).get("etat") != "defectueux":
+        if (p["rapport"].get("controle") or {}).get("etat") != "defectueux" and not p["rapport"].get("refus"):
             f.pop("suspension", None)
     if relevé.get("suspendre"):
-        suspendre(f, nom, relevé["suspendre"], relevé.get("moteur", ""))
+        suspendre(f, nom, relevé["suspendre"], relevé.get("moteur", ""), relevé.get("cause", ""))
 
 
 # ---------------------------------------------------------------- amorçage et préparation
@@ -270,6 +273,12 @@ def main(argv=None) -> int:
     base = lire_base()
     analyses = {f.stem: json.loads(f.read_text(encoding="utf-8")) for f in sorted((DATA / "analyses").glob("*.json"))}
     n = amorcer(base, lire(CLIPS, []), analyses, lire(pv.FICHIER, {}))
+    from . import recherche_paroles as rp
+    locaux = rp.integrer_fichiers_locaux(base, DATA.parent / "paroles")      # .lrc / .txt déposés pour un morceau connu
+    n += sum(1 for x in locaux if x["ajoute"])
+    if locaux:                                                               # journal public : compteurs seulement
+        print("Fichiers de paroles déposés : " + ", ".join(f"{k} {v}" for k, v in sorted(
+            __import__("collections").Counter(x["etat"] for x in locaux).items())))
     if a.commande == "preparer":
         from . import albums, recherche_paroles, strategie
         from .commun import reglages
@@ -288,9 +297,17 @@ def main(argv=None) -> int:
         cles = {k: v for k, v in cles.items() if v}
         maximum = a.max or int((cfg.get("agence") or {}).get("paroles_preparees", 5))
         lot = a_preparer(base, listes, cles, noms, maximum)
-        n += preparer(base, lot, noms, lambda x, t: recherche_paroles.en_ligne(x, t, log=lambda *_: None),
+        # 02/01 : variantes du nom d'artiste, trace et historique des requêtes (aucune requête refaite avant le délai réglé)
+        import requests
+        hist = lire(DATA / "recherches_paroles.json", {}) or {}
+        avant = len(hist.get("recherches") or {}), max([x.get("le", "") for x in (hist.get("recherches") or {}).values()] or [""])
+        delai = recherche_paroles.reglage_recherche(cfg)["delai_heures"]
+        n += preparer(base, lot, noms, lambda x, t: recherche_paroles.en_ligne_tracee(x, t, None, requests, hist, maintenant(), delai)[0],
                       medias=lire(DATA / "medias.json", {}) or {},
                       briefs={(v, t): actives[k].get("brief") or "" for k, v in cles.items() for t in listes.get(k, [])[:1]})
+        apres = len(hist.get("recherches") or {}), max([x.get("le", "") for x in (hist.get("recherches") or {}).values()] or [""])
+        if apres != avant:
+            ecrire(DATA / "recherches_paroles.json", hist)
     if n:
         base["maj"] = maintenant()
         ecrire(FICHIER, base)

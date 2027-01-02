@@ -141,3 +141,28 @@ validation ») ; ses décisions restent toujours prioritaires.
   publication sans soumission confirmée, montage en cours, passage à conserver pas encore extrait, fichier absent ou empreinte non prouvée.
 - Vue privée pour Studio : `python -m musique.bibliotheque --ecrire` → `data/bibliotheque_vue.json` (branchée sur aucun workflow
   tant que le propriétaire n'a pas validé la mise en service). Journaux : compteurs seulement.
+- Conditions STRICTES (01/01 au soir, `validation.ouverture_refus`), toutes exigées : une seule personne ; visage ≥ 0,20 de la
+  hauteur au montage (`ouverture_visage_min`) ; `net` vrai dans la fiche (fiche ancienne sans `net` = non prouvé) ; visage ≥ 0,12
+  sur la PREMIÈRE image du fichier exporté (`ouverture_visage_export_min`) ; miniature non remplacée après le montage ; passage
+  jamais corrigé par le propriétaire. Ces seuils ont un plancher : on peut les durcir dans les réglages, jamais les baisser.
+- Identité : « confirmee » (validée par le propriétaire, ou annotation) n'est jamais confondue avec « probable » (acceptée par la
+  règle) : écrit dans `niveau()["ouverture"]`, `controle_auto.ouverture` et `validation_auto.ouverture` de la décision.
+- Bibliothèque durable `data/ouvertures_validees.json` (dépôt PRIVÉ, `musique/ouvertures_validees.py`) : passages validés
+  personnellement par le propriétaire et passages qu'il a corrigés (« ce n'est pas l'artiste »), jamais retirés, jamais
+  alimentés par une validation automatique. Mise à jour : `python -m musique.ouvertures_validees`.
+- Au montage, une ouverture propre est cherchée dans TOUTE la matière de l'artiste avant d'en rendre une incertaine ; s'il n'en
+  reste aucune, la fiche porte `ouverture.epuisee` (jamais de correction automatique en boucle). `ouvertures_validees.restantes(clé)`
+  donne le nombre maximum d'ouvertures propres encore libres (None = inconnu).
+
+## Avant tout montage : contrôle préalable, paroles, passages répétés (02/01/2027)
+- `avant_montage.controle_prealable` : vert / orange / rouge pour (campagne, compte, morceau, passage) avec contrôles, motifs et
+  résolutions dans l'ordre. Branché dans l'agence (`agence.retirer_prealable`) derrière `controle_avant_montage.actif` (COUPÉ par
+  défaut ; `prealable: false` le coupe seul). Rouge = montage non commandé pour CETTE piste seulement ; compteur persistant
+  `montages_evites` dans `data/agence.json` (total, par cause, une fois par jour et par piste).
+- Recherche de paroles tracée : `recherche_paroles.rechercher` ; sites interrogés ou non et pourquoi : `docs/SOURCES_PAROLES.md` ;
+  historique `data/recherches_paroles.json` (`paroles_recherche.delai_heures`, 24 h). Les `.lrc` / `.txt` du dossier `paroles/` des
+  données sont branchés sur la bibliothèque des morceaux (source `fichier_local`) après vérification du morceau et de la version.
+  Une transcription à l'écoute seule porte le statut `ecoute_seule` : jamais « vérifiée ».
+- `musique/passages_repetes.py` : sections répétées d'une transcription du morceau entier, consensus par ligne, question unique
+  (lignes divergentes seulement), comparaison des occurrences du refrain, fin sans paroles retirée. Dans `run.py` derrière
+  `choix_passage.actif` (COUPÉ par défaut ; `fin_sans_paroles_max` 4 s).

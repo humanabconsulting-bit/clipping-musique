@@ -177,7 +177,18 @@ def plans_banque(cle_artiste: str, sources: list[str], tags: list[str] | None = 
             if t == "reacts" and f.get("streamer"):
                 p["credit"] = f"react @{f['streamer']}"
             plans.append(p)
-    return plans
+    return _sans_ecritures(plans, index)
+
+
+def _sans_ecritures(plans: list[dict], index: dict) -> list[dict]:
+    """01/01 : passages portant déjà du texte (titre, sous-titres, paroles incrustées…) retirés des plans, d'après l'analyse
+    gardée dans la fiche de chaque ressource. Réglage `ecritures.actif` coupé (défaut) ou ressource sans analyse : inchangé."""
+    from . import ecritures
+    from .commun import DATA, reglages
+    regl = ecritures.reglage(reglages())
+    if not regl["actif"]:
+        return plans
+    return ecritures.appliquer(plans, index, lire(DATA / "medias.json", {}), regl)
 
 
 def plans_pexels(mots: list[str] | None, combien: int = 12, log=print) -> list[dict]:
@@ -322,6 +333,9 @@ def _placer(plans, coupes, graine, paroles, themes, recents, ouvertures_interdit
     from . import variantes
     # `reservees` (31/12) : moments déjà pris par l'AUTRE compte pour ce morceau, interdits ici
     choix, utilises, ref, fenetres = [], {}, None, {k: list(v) for k, v in (reservees or {}).items()}
+    for p in plans:                 # 01/01 : passages où la source porte déjà du texte (musique/ecritures.py), jamais choisis
+        if p.get("ecritures_exclues"):
+            fenetres.setdefault(p["nom"], []).extend(p["ecritures_exclues"])
     interdites = ouvertures_interdites or {}
     for (a, b, energie) in coupes:
         d = b - a
@@ -394,4 +408,9 @@ def _placer(plans, coupes, graine, paroles, themes, recents, ouvertures_interdit
         utilises[p["nom"]] = n + 1
         choix.append({"nom": p["nom"], "plan": p, "depart": round(depart, 2), "duree": round(d, 3),
                       "origine": p["origine"]})
+        if p.get("ecritures_cadres"):      # texte au bord de l'image : cadrage un peu resserré, validé à l'analyse
+            from . import ecritures
+            cadre = ecritures.cadre_du_moment(p, depart, d)
+            if cadre:
+                choix[-1]["cadre"] = cadre
     return choix
