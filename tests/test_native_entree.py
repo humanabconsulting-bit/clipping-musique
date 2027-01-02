@@ -163,5 +163,64 @@ class Validation(unittest.TestCase):
         self.assertIn("contrôle qualité absent ou en échec", n["motifs"])
 
 
+
+class ToleranceParoles(unittest.TestCase):
+    """Règle du 02/01 (portée de 20 à 25 % le jour même par le propriétaire) : jusqu'à 25 % d'erreurs sur les mots affichés, la vidéo native reste acceptable."""
+
+    def test_seuil(self):
+        c = cfg(auto=True)
+        self.assertEqual(ne.erreurs_paroles_max(c), 0.25)
+        self.assertTrue(prep(c, v=video(paroles_controle={"mots": 40, "erreurs": 10}))["ok"])           # 25 % : accepté
+        m = prep(c, v=video(paroles_controle={"mots": 40, "erreurs": 11}))["motifs"]                    # 27,5 %
+        self.assertTrue(any("27 % d'erreurs" in x or "28 % d'erreurs" in x for x in m), m)
+        self.assertTrue(prep(c, v=video(paroles_controle={"mots": 40, "erreurs": 11}, paroles_ok=True))["ok"])   # validée par lui
+        self.assertTrue(prep(c, v=video())["ok"])                                                        # non comparées : pas de refus ici
+
+    def test_sens_change_toujours_soumis(self):
+        m = prep(v=video(paroles_controle={"mots": 40, "erreurs": 1, "sens_change": True}))["motifs"]
+        self.assertTrue(any("change gravement le sens" in x for x in m))
+        self.assertTrue(prep(v=video(paroles_controle={"mots": 40, "erreurs": 1, "sens_change": True}, paroles_ok=True))["ok"])
+
+    def test_seuil_modifiable_et_valeurs_invalides(self):
+        c = cfg()
+        c["comptes"]["bibliotheque_native"]["erreurs_paroles_max"] = 0.1
+        self.assertFalse(prep(c, v=video(paroles_controle={"mots": 40, "erreurs": 6}))["ok"])
+        for x in ("beaucoup", True, -1, 3):
+            c["comptes"]["bibliotheque_native"]["erreurs_paroles_max"] = x
+            self.assertEqual(ne.erreurs_paroles_max(c), 0.25)
+        self.assertFalse(prep(v=video(paroles_controle={"mots": 0, "erreurs": 0}))["ok"])
+        self.assertFalse(prep(v=video(paroles_controle={"mots": "x"}))["ok"])
+
+    def test_validation_relit_le_controle(self):
+        c = cfg(auto=True)
+        p = prep(c, v=video(paroles_controle={"mots": 40, "erreurs": 4}))
+        n = validation.niveau(p["clip"], p["decision"], c, camp(), C3, jour=JOUR)
+        self.assertEqual(n["niveau"], "orange")
+        self.assertTrue(any("4 erreur(s) sur 40" in a for a in n["avertissements"]))
+        clip = {**p["clip"], "controle_natif": {**p["clip"]["controle_natif"], "paroles": {"mots": 40, "erreurs": 20}}}
+        self.assertEqual(validation.niveau(clip, p["decision"], c, camp(), C3, jour=JOUR)["niveau"], "rouge")
+        self.assertEqual(validation.niveau(clip, {**p["decision"], "paroles_ok": True}, c, camp(), C3, jour=JOUR)["niveau"], "orange")
+
+
+class BoucleTikTok(unittest.TestCase):
+    """Règle du 02/01 : une boucle seulement proposée ne bloque pas ; une obligation explicite renvoie à la main."""
+
+    def niveau(self, d=None, g=None, c=None):
+        c = c or cfg(auto=True)
+        p = prep(c)
+        return validation.niveau(p["clip"], {**p["decision"], **(d or {})}, c, g or camp(), C3, jour=JOUR)
+
+    def test_boucle_proposee_publication_automatique(self):
+        g = camp(ressources=[{"nom": "BOUCLE TIKTOK A UTILISER", "url": "https://exemple.invalid/son"}])
+        self.assertEqual(self.niveau(g=g)["niveau"], "orange")
+        self.assertEqual(self.niveau({"son_tiktok": "https://exemple.invalid/son", "son_tiktok_obligatoire": False}, g)["niveau"], "orange")
+
+    def test_obligation_explicite(self):
+        self.assertEqual(self.niveau(g=camp(son_tiktok_obligatoire=True))["niveau"], "rouge")
+        self.assertEqual(self.niveau({"son_tiktok_ok": True}, camp(son_tiktok_obligatoire=True))["niveau"], "orange")
+        self.assertEqual(self.niveau({"son_tiktok": "x"})["niveau"], "rouge")
+        self.assertEqual(self.niveau(c={**cfg(auto=True), "son_tiktok_obligatoire": True})["niveau"], "rouge")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -43,6 +43,39 @@ def artiste_et_titre(cfg: dict, campagne: dict) -> tuple[dict, str]:
     return fiche_artiste(cfg, str(cle).strip()), str(campagne.get("titre_son") or t or "").strip()
 
 
+ERREURS_PAROLES_MAX = 0.25     # règle du propriétaire (02/01) ; réglage `comptes.bibliotheque_native.erreurs_paroles_max`
+
+
+def erreurs_paroles_max(cfg: dict) -> float:
+    c = cfg.get("comptes") if isinstance(cfg.get("comptes"), dict) else {}
+    r = c.get("bibliotheque_native") if isinstance(c.get("bibliotheque_native"), dict) else {}
+    x = r.get("erreurs_paroles_max")
+    return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) and 0 <= x <= 1 else ERREURS_PAROLES_MAX
+
+
+def motifs_paroles(cfg: dict, paroles: dict | None, valide: bool = False) -> list[str]:
+    """Sous-titres d'origine comparés aux paroles de référence : `paroles` = {mots: mots AFFICHÉS dans l'extrait,
+    erreurs: mots faux, sens_change: une erreur change gravement le sens}. Jusqu'au seuil (25 %) la vidéo est
+    acceptée ; au-delà, ou si le sens change : une autre vidéo, ou la validation du propriétaire (`valide`).
+    Sans comparaison faite (None) : aucun motif ici, l'incertitude reste un avertissement de la validation."""
+    if not isinstance(paroles, dict) or valide:
+        return []
+    pb = []
+    try:
+        mots, erreurs = int(paroles.get("mots") or 0), int(paroles.get("erreurs") or 0)
+    except (TypeError, ValueError):
+        return ["contrôle des paroles illisible"]
+    seuil = erreurs_paroles_max(cfg)
+    if mots <= 0:
+        return ["contrôle des paroles sans mot affiché"]
+    if erreurs / mots > seuil:
+        pb.append(f"paroles : {round(100 * erreurs / mots)} % d'erreurs sur les mots affichés (plus de {round(100 * seuil)} %) : "
+                  "autre vidéo ou validation du propriétaire")
+    if paroles.get("sens_change"):
+        pb.append("paroles : une erreur change gravement le sens : validation du propriétaire")
+    return pb
+
+
 def reglage_auto(cfg: dict) -> bool:
     """Validation automatique des vidéos natives : seulement si `comptes.bibliotheque_native.validation_auto` est
     exactement true. Absent = chaque vidéo native attend la validation du propriétaire."""
@@ -109,6 +142,7 @@ def controler(cfg: dict, compte: str, cid: str, campagne: dict, video: dict, inf
     d = float(info.get("duree") or 0)
     if not dmin <= d <= dmax:
         pb.append(f"durée {d:.0f} s hors {dmin:.0f}–{dmax:.0f} s")
+    pb += motifs_paroles(cfg, video.get("paroles_controle"), bool(video.get("paroles_ok")))
     if son is not None and not son.get("trouve"):
         pb.append("le son de la vidéo n'est pas retrouvé dans le morceau de la campagne")
     sha = video.get("sha256")
@@ -166,6 +200,7 @@ def preparer(cfg: dict, compte: str, cid: str, campagne: dict, video: dict, info
         "nudite": bool(info.get("nudite")), "nudite_doute": bool(info.get("nudite_doute")), "silence_max": info.get("silence_max") or 0,
         "controle_natif": {"ok": True, "le": maintenant, "publication_directe": "autorisee",
                            "son": son if son is not None else {"trouve": None},
+                           **({"paroles": video["paroles_controle"]} if isinstance(video.get("paroles_controle"), dict) else {}),
                            "classe": bibliotheque.classer(info, video.get("onglet") or "")},
         "controle_qualite": {"ok": True, "motifs": [], "origine": "controle_natif"},
         "cree_le": maintenant,
@@ -211,10 +246,13 @@ def niveau(c: dict, d: dict, cfg: dict, campagne: dict | None, compte: str | Non
     rouges += controles.publiable(c, fa, dict(d, paroles_ok=True, ouverture_ok=True))
     if fa.get("contenu_de_marque"):
         rouges.append("contenu de marque : option à cocher à la main dans TikTok")
-    if d.get("son_tiktok"):
+    # 02/01 : une boucle TikTok seulement proposée par la campagne ne bloque rien (publication automatique, son
+    # intégré) ; seule une obligation EXPLICITE (décision, campagne ou réglage général) renvoie à la main.
+    if d.get("son_tiktok") and d.get("son_tiktok_obligatoire") is not False:
         rouges.append("son TikTok imposé : publication à la main")
-    if cfg.get("son_tiktok_obligatoire") and not d.get("son_tiktok_ok"):
+    if (cfg.get("son_tiktok_obligatoire") or (campagne or {}).get("son_tiktok_obligatoire") is True) and not d.get("son_tiktok_ok"):
         rouges.append("son TikTok à choisir dans l'appli")
+    rouges += motifs_paroles(cfg, ctl.get("paroles"), bool(d.get("paroles_ok")))
     if campagne is not None:
         from . import exploitation
         if not compte:
@@ -225,7 +263,13 @@ def niveau(c: dict, d: dict, cfg: dict, campagne: dict | None, compte: str | Non
             rouges.append("publication directe non autorisée explicitement par la campagne")
     if (ctl.get("son") or {}).get("trouve") is None:
         oranges.append("son de la vidéo non comparé au morceau de la campagne")
-    oranges.append("début avec l'artiste et paroles d'origine non vérifiés par le moteur (vidéo fournie par la campagne)")
+    if isinstance(ctl.get("paroles"), dict):
+        p = ctl["paroles"]
+        if p.get("erreurs"):
+            oranges.append(f"paroles d'origine : {p.get('erreurs')} erreur(s) sur {p.get('mots')} mots affichés (toléré)")
+        oranges.append("début avec l'artiste non vérifié par le moteur (vidéo fournie par la campagne)")
+    else:
+        oranges.append("début avec l'artiste et paroles d'origine non vérifiés par le moteur (vidéo fournie par la campagne)")
     rouges, oranges = list(dict.fromkeys(rouges)), list(dict.fromkeys(oranges))
     return {"niveau": "rouge" if rouges else "orange", "motifs": rouges, "avertissements": oranges,
             "preuves": {"export": False, "natif": ctl.get("ok") is True, "paroles_source": "origine", "accord": None}}
