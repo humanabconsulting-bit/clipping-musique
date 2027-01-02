@@ -208,6 +208,11 @@ def correction(cols: list[dict], impose: bool = False) -> str:
 def images_communes(a: dict, b: dict) -> float:
     """Part des plans de `a` déjà montrés dans `b` (quel que soit le morceau)."""
     ea, eb = a.get("extraits") or [], b.get("extraits") or []
+    if min(len(ea), len(eb)) == 1:
+        # 02/01 : vidéo d'un seul tenant (native) : compter des plans donnait 200 % → part de TEMPS commune, jamais plus de 100 %
+        s = sum(max((commun(x["a"], x["b"], y["a"], y["b"]) for y in eb if x["source"] == y["source"]), default=0.0) for x in ea)
+        total = min(sum(x["b"] - x["a"] for x in ea), sum(x["b"] - x["a"] for x in eb))
+        return min(1.0, s / total) if total > 0 else 0.0
     n = sum(any(x["source"] == y["source"] and commun(x["a"], x["b"], y["a"], y["b"]) > MARGE_IMAGE for y in eb) for x in ea)
     return n / min(len(ea), len(eb)) if ea and eb else 0.0
 
