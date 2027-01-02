@@ -752,6 +752,9 @@ def main(planning_seul: bool = False) -> None:
             print(f"✘ annulation {code} : {e}")
     reprendre_retraits(decisions, reglages().get("chaines", []))
     etat["commandes_appliquees"] = sorted(deja)[-2000:]
+    ag = agence.regl(cfg, agence.charger_commandes())      # pauses et arrêts demandés dans l'application : pour TOUT le passage
+    cfg = agence.avec_arrets(cfg, ag)
+    etat["arrets"] = agence.arrets_vus(ag, maintenant_utc.isoformat(timespec="seconds"), "publication")
     campagnes = (lire(DATA / "campagnes.json", {}) or {}).get("campagnes") or {}
     agence.noter_lectures(etat, campagnes)
     ecrire(DATA / "agence.json", etat)
