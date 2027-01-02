@@ -147,6 +147,9 @@ def avant_salle(c: dict, cfg: dict | None = None) -> dict:
         motifs += artistes_sources.controle(c)
     except Exception:  # noqa: BLE001 — données absentes (tests) : pas de blocage
         pass
+    if c.get("interprete"):      # 02/01 : noté par le montage seulement si le réglage `images_interprete` est ouvert
+        from . import interprete
+        motifs += interprete.controle(c)
     for interdit in c.get("contraintes_brief") or []:
         if interdit == "texte" and c.get("texte") not in ("aucun", None):
             motifs.append("le brief interdit le texte sur la vidéo")

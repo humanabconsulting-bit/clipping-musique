@@ -342,11 +342,15 @@ def _visuels_pour(c: dict, params: dict, cfg: dict, fiche: dict, log, faits: lis
         titre = c.get("titre_son") or ""
         from . import univers   # 28/12 : une seule série par vidéo, jamais celle d'une autre variante du morceau
         tous = visuels.plans_banque(fiche["cle"], sources, invites=invites, titre=titre)
+        tous = _images_interprete(c, tous, fiche, invites, titre, cfg, log)      # coupé par défaut : liste inchangée
         plans = tous
         demandee = ""
         if tags:
             # 31/12 : l'ambiance demandée est une PRÉFÉRENCE. Trop peu de plans → toute la banque, ambiance en tête.
             voulus = visuels.plans_banque(fiche["cle"], sources, tags, invites, titre)
+            if c.get("interprete"):
+                gardes = {p["nom"] for p in tous}
+                voulus = [p for p in voulus if p["nom"] in gardes]
             # demandée par son NOM (« snow,fall »), pas parce que l'analyse d'image y voit « nuit » ou « voiture »
             demandee = next((univers.categorie(p)[6:] for p in voulus if univers.categorie(p).startswith("serie:")
                              and {t.lower() for t in tags} & set(p.get("tags", []))), "")
@@ -646,6 +650,34 @@ def _choix_football(c: dict, params: dict, cfg: dict, source: Path, segs_beat: l
     return choix, segs
 
 
+def _banque_du_plan(c: dict, x: dict) -> dict:
+    """Banque d'origine notée sur chaque plan, seulement quand l'interprète du passage a été noté (contrôle avant la salle)."""
+    b = (x.get("plan") or {}).get("banque")
+    return {"banque": b} if c.get("interprete") and b else {}
+
+
+def _images_interprete(c: dict, plans: list[dict], fiche: dict, invites: list[str], titre: str, cfg: dict, log) -> list[dict]:
+    """02/01 — les images suivent l'interprète (musique/interprete.py). Réglage coupé : plans rendus tels quels."""
+    from . import interprete
+    if not interprete.actif(cfg):
+        return plans
+    from . import morceaux as biblio
+    try:
+        fm = (biblio.lire_base().get("morceaux") or {}).get(biblio.identifiant(fiche["cle"], titre))
+    except Exception:  # noqa: BLE001 — fiche illisible : on ne sait pas, donc incertain
+        fm = None
+    analyse = lire(DATA / "analyses" / (Path(str(c.get("source") or "x")).stem + ".json"), {}) or {}
+    info = interprete.du_passage(fiche["cle"], titre, float(c.get("debut") or 0), float(c.get("fin") or 0), fm, invites, analyse)
+    plans, info = interprete.appliquer(plans, info, lambda a: interprete.ressources(a, fiche["cle"], titre, invites))
+    c["interprete"] = {k: info[k] for k in ("etat", "interpretes", "debut", "source", "motif", "retires", "manque")}
+    if info["etat"] == "certain":
+        log(f"   interprète du passage : {', '.join(info['interpretes'])} ({info['source']})"
+            + "".join(f" ; {n} plan(s) de {a} retiré(s) : ne chante pas ce passage" for a, n in info["retires"].items()))
+    if interprete.signalement(info):
+        log("   " + interprete.signalement(info) + " → à vérifier dans Studio", "alerte")
+    return plans
+
+
 def _ouvrir_sur_artiste(c: dict, choix: list[dict], params: dict, cfg: dict, qmin: int, faits: list, log) -> list[dict]:
     """31/12 (chantier 4) : le 1er plan montre l'artiste, clairement. Le reste du montage n'est pas touché."""
     from . import artistes_sources, ouverture
@@ -667,11 +699,16 @@ def _ouvrir_sur_artiste(c: dict, choix: list[dict], params: dict, cfg: dict, qmi
                 return choix
         except Exception as e:  # noqa: BLE001
             log(f"   ouverture de la base non mesurée ({type(e).__name__})", "alerte")
+    from . import interprete
+    debut_sur = interprete.ouverture(c.get("interprete"), c["artiste"])     # sans réglage : l'artiste principal, comme avant
+    autre = [debut_sur] if debut_sur != artistes_sources.slug(c["artiste"]) else None
     try:
-        plans = visuels.filtrer_qualite(visuels.plans_banque(c["artiste"], ["artiste"], titre=c.get("titre_son") or ""), qmin,
+        plans = visuels.filtrer_qualite(visuels.plans_banque(c["artiste"], ["artiste"], invites=autre, titre=c.get("titre_son") or ""), qmin,
                                         lambda *a: None, regles_qualite(params, cfg))
     except visuels.VisuelsRefuses:
         plans = []
+    if autre:                               # ouverture sur l'interprète du début : sa banque, lue sur place
+        plans = [p for p in plans if interprete.artiste_du_plan(p) == debut_sur]
     # jamais un moment déjà montré plus loin dans la même vidéo
     dedans = {}
     for x in choix[1:]:
@@ -1138,7 +1175,8 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
                     c["corrige_de"] = params["refaire"]
                 choix = _ouvrir_sur_artiste(c, choix, params, cfg, qmin, faits, log)
             c["plans"] = [{"nom": x["nom"], "depart": x["depart"], "duree": x["duree"], "origine": x["origine"],
-                           "debut_source": round(float((x.get("plan") or {}).get("debut") or 0) + float(x["depart"] or 0), 3)} for x in choix]
+                           "debut_source": round(float((x.get("plan") or {}).get("debut") or 0) + float(x["depart"] or 0), 3),
+                           **_banque_du_plan(c, x)} for x in choix]
             if params.get("refaire") and params.get("remplacer_plans") and not params.get("images_neuves") and emp is not None:
                 # 01/01 : les extraits neufs sont réservés aussi, sinon deux remplacements lancés ensemble prennent les mêmes
                 c.pop("reservation_absente", None)
@@ -1160,6 +1198,7 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
         c["visuels_source"] = choix[0]["origine"] if choix else ""
         c["plans"] = [{"nom": x["nom"], "depart": x["depart"], "duree": x["duree"], "origine": x["origine"],
                        "debut_source": round(float((x.get("plan") or {}).get("debut") or 0) + float(x["depart"] or 0), 3),
+                       **_banque_du_plan(c, x),
                        **{k: x[k] for k in ("joueur", "action", "passage", "masques", "filtre", "action_complete") if x.get(k)},
                        **{k: x["plan"][k] for k in ("univers", "serie") if (x.get("plan") or {}).get(k)}} for x in choix]
         credits = sorted({x["plan"].get("credit") for x in choix if x["plan"].get("credit")})
