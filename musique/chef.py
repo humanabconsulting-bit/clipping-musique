@@ -34,7 +34,12 @@ DEFAUT = {
                                                   # y est mis en attente pour cette raison (ex. plus d'ouverture propre)
               "attente_max_par_compte": 0,   # 0 = pas de plafond (décision du 01/01 au soir : des vidéos qui attendent le
                                              # propriétaire n'arrêtent jamais un compte entier) ; > 0 = plafond voulu
-              "reprises": []},             # « artiste/morceau » ou « artiste/morceau@compte » : un nouvel essai autorisé
+              "reprises": [],              # « artiste/morceau » ou « artiste/morceau@compte » : un nouvel essai autorisé
+              # 02/01 (audit de la réserve) : false = comme avant, une vidéo bloquée (paroles à relire, extraits communs)
+              # réduit le besoin de production de TOUT son compte. true = elle ne compte plus comme couverture : seul son
+              # morceau est freiné (mise en attente après des échecs répétés), les autres morceaux, artistes et campagnes
+              # peuvent être commandés. Aucun seuil de qualité n'est touché. Coupé par défaut.
+              "bloquees_hors_besoin": False},
 }
 NEUTRE = 0.5
 DELAI_MIN = timedelta(minutes=40)
@@ -214,7 +219,11 @@ def besoins_comptes(cfg: dict, tableau: dict, plan: dict, en_production: dict, n
                      and (tableau["videos"].get(x["code"]) or {}).get("niveau") == "rouge")
         # 01/01 au soir : une vidéo rouge ne compte JAMAIS dans la réserve (avant : au-delà de 15, elles la gonflaient).
         # Ce qui empêche de commander sans fin, c'est la mise en attente des morceaux qui échouent et le plafond du compte.
-        couvert = validees + n["examiner"] - rouges + prod + relire
+        # 02/01 (audit) : avec `stock.bloquees_hors_besoin`, seules les corrections DÉJÀ décidées gardent leur place ; les
+        # vidéos bloquées ne couvrent plus rien (58 vidéos bloquées couvraient 55 créneaux sur 60 : plus aucune commande).
+        hors_besoin = regles(cfg)["stock"].get("bloquees_hors_besoin") is True
+        garde = sum(1 for v in tableau["videos"].values() if v.get("correction_prevue") and v["compte"] == nom) if hors_besoin else relire
+        couvert = validees + n["examiner"] - rouges + prod + garde
         plus = sum(x for x in (r.get(k) for k in ("disponibles", "preparation")) if type(x) is int and x >= 0)
         total = obj72 + plus
         if plus:      # réserve au-delà des créneaux : le stock validé ou à examiner qui n'a pas trouvé de créneau compte aussi
@@ -238,6 +247,7 @@ def besoins_comptes(cfg: dict, tableau: dict, plan: dict, en_production: dict, n
                     "attente_humaine": attente, "plafond_attente": plein,
                     "programmees": n["buffer"], "confirmees": k.get("confirmees", 0), "validees": n["planifie"] + n["pret"],
                     "a_examiner": n["examiner"], "en_production": prod, "a_relire": relire,
+                    **({"bloquees_hors_besoin": relire - garde} if hors_besoin else {}),
                     "couvert_48h": sum(1 for x in lignes if x["etat"] != "examiner" and x["quand"] < now + timedelta(hours=48)),
                     "a_valider": max(0, obj48 - validees) if ouvert else 0,
                     "objectif": total, "horizon_h": r["couverture_heures"], "bloquees": rouges,
