@@ -24,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import agence, buffer, chef, cloud, comptes, controles, envois, exploitation, registre, releves, suivi, suspensions, validation
+from . import agence, buffer, chef, cloud, comptes, controles, envois, exploitation, registre, releves, retraits, suivi, suspensions, validation
 from .commun import CLIPS, DATA, DECISIONS, artiste, ecrire, lire, maintenant, reglages
 
 ALERTE_MARQUE = ("⚠ {code} : {artiste} est en « contenu de marque » : l'API Buffer ne permet pas (à notre "
@@ -491,6 +491,68 @@ def annuler_codes(codes: str, raison: str = "", clips_l: list | None = None, dec
         ecrire(DECISIONS, decisions)
 
 
+def remplacer_code(nouvelle: str, ancienne: str, client=None) -> None:
+    """La vidéo `nouvelle`, prête et conforme, prend le créneau de `ancienne`, qui reste validée et reçoit le prochain
+    créneau libre. Rien n'est retiré de Buffer avant que la nouvelle ait passé TOUS les contrôles ; si elle n'entre
+    finalement pas dans Buffer, l'ancienne reprend sa place."""
+    cfg = agence.comptes_utilisables(validation.appliquer_reserve(reglages()))
+    clips_l, decisions, now = lire(CLIPS, []), lire(DECISIONS, {}), datetime.now(timezone.utc)
+    par_code = {c.get("code"): c for c in clips_l}
+    n, a = par_code.get(nouvelle), par_code.get(ancienne)
+    if not n or not a:
+        raise SystemExit("vidéo introuvable")
+    v = exploitation.vue(cfg, clips_l, decisions, now)
+    validation.passer(cfg, clips_l, decisions, v["camps"], v["tableau"], maintenant())
+    dn, da = decisions.setdefault(n["id"], {}), decisions.get(a["id"]) or {}
+    nom = da.get("chaine")
+    ch = next((x for x in cfg.get("chaines", []) if x["nom"] == nom and x.get("actif") and x.get("buffer_id")), None)
+    info = (da.get("buffer") or {}).get((ch or {}).get("buffer_id")) or {}
+    creneau = datetime.fromisoformat(da["prevu_le"]) if da.get("prevu_le") else None
+    pb = []
+    if not ch or not info.get("post") or not creneau or creneau < now + timedelta(minutes=20):
+        pb.append(f"{ancienne} n'est pas programmée dans Buffer, ou sort dans moins de 20 minutes")
+    else:
+        if dn.get("statut") != "approuve" or dn.get("buffer"):
+            pb.append(f"{nouvelle} n'est pas validée, ou est déjà programmée")
+        pb += validation.refus_envoi(cfg, n, dn, nom, "publication", v["camps"].get(dn.get("campagne"))) or []
+        pb += controles.publiable(n, artiste(cfg, n["artiste"]), dict(dn, chaine=nom))
+        if str(dn.get("chaine_prevue") or n.get("compte_cible") or nom) != nom:
+            pb.append(f"{nouvelle} est faite pour un autre compte")
+        fiches = registre.construire(clips_l, decisions, registre.empreintes_sources(
+            lire(DATA / "medias.json", {}), lire(DATA / "empreintes_sources.json", {})))
+        if registre.du_jour({**fiches[nouvelle], "compte": nom}, registre.jour(creneau), fiches):
+            pb.append(f"{nouvelle} est trop proche d'une vidéo du même jour")
+    if pb:
+        raise SystemExit("remplacement refusé, rien n'a été touché : " + " ; ".join(pb))
+    buffer.CLE = ch.get("buffer_cle", "BUFFER_API_KEY_MUSIQUE")
+    r = retraits.retirer(info["post"], ch["buffer_id"], client)
+    if r["etat"] != "confirme":
+        raise SystemExit(f"{ancienne} : retrait non prouvé ({r['etat']}), rien n'a été remplacé")
+    releves.Intentions().noter(envois.cle(ancienne, nom), etat="annulee", post=info["post"])
+    print(f"✔ {ancienne} : retirée de Buffer, vérifié")
+
+    def placer(c, d):
+        d.update(statut="approuve", chaine=nom, son=f"{c['artiste']}/{c.get('titre_son', '')}", maj=maintenant(),
+                 prevu_le=creneau.isoformat(timespec="seconds"), legende=d.get("legende") or c.get("legende", ""))
+    da["buffer"].pop(ch["buffer_id"])
+    for k in ("prevu_le", "publie_le", "chaine", "buffer"):
+        if k != "buffer" or not da["buffer"]:
+            da.pop(k, None)
+    da["statut"] = "approuve"
+    placer(n, dn)
+    ecrire(DECISIONS, decisions)              # le retrait est enregistré même si la suite échoue
+    par_id = {c["id"]: c for c in clips_l}
+    programmer(cfg, par_id, decisions, now)
+    if not dn.get("buffer") and not dn.get("envoi_a_verifier"):
+        print(f"✘ {nouvelle} n'est pas entrée dans Buffer : {ancienne} reprend son créneau")
+        dn.pop("prevu_le", None)
+        placer(a, da)
+        programmer(cfg, par_id, decisions, now)
+    else:
+        planifier(cfg, clips_l, decisions, now)
+    ecrire(DECISIONS, decisions)
+
+
 def reprendre_retraits(decisions: dict, chaines: list[dict], supprimer=None, lire_post=None) -> list[str]:
     """Retraits Buffer refusés ou en erreur (`buffer_a_retirer`) : réessayés à chaque passage, jusqu'à preuve.
     Le post est relu d'abord : déjà parti → signalé (jamais dit « retiré ») ; encore en file → supprimé. Une erreur
@@ -597,6 +659,8 @@ def main(planning_seul: bool = False) -> None:
     # ordres du centre de contrôle (refus, approbation, annulation d'un post pas encore publié)
     etat = lire(DATA / "agence.json", {"version": 1})
     deja = set(etat.get("commandes_appliquees", []))
+    for code in retraits.appliquer(clips_l, decisions, lire(DATA / retraits.FICHIER, {}) or {}):
+        print(f"✔ {code} : retrait immédiat de Buffer déjà prouvé, sortie du planning")
     for code in agence.appliquer_commandes(agence.charger_commandes(), clips_l, decisions, deja):
         try:
             annuler_codes(code, "annulée depuis le centre de contrôle", clips_l, decisions)
@@ -662,6 +726,8 @@ if __name__ == "__main__" and sys.argv[1:2] == ["comptes"]:
 if __name__ == "__main__":
     if sys.argv[1:2] == ["maintenant"]:
         maintenant_code(sys.argv[2])
+    elif sys.argv[1:2] == ["remplacer"]:
+        remplacer_code(sys.argv[2].strip().upper(), sys.argv[3].strip().upper())
     elif sys.argv[1:2] == ["annuler"]:
         annuler_codes(sys.argv[2], " ".join(sys.argv[3:]))
     else:

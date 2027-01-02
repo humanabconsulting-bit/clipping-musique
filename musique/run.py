@@ -597,7 +597,7 @@ def _choix_base(c: dict, source: Path, segs: list, params: dict, cfg: dict, fich
                 mots: list | None = None, faits: list | None = None, autres: list | None = None, emp: dict | None = None) -> list[dict]:
     """Mode `base` : la vidéo fournie est la BASE (son et images synchronisés), avec de petits extraits
     (vidéos de l'artiste / lifestyle) glissés sur certaines mesures. Réglage `part_extraits` (0,3 = 30 %)."""
-    from . import banque as bq
+    from . import banque as bq, registre
     fiche_base = dict(bq.analyser(source), nom=source.name, chemin=str(source), origine="base")
     info = montage.infos_video(source)
     if min(info["largeur"], info["hauteur"]) < qmin:
@@ -610,12 +610,22 @@ def _choix_base(c: dict, source: Path, segs: list, params: dict, cfg: dict, fich
     a_texte = _plans_base_a_texte(c, source, segs, cfg, log, fiche_base.get("centre_visage"))
     # première image choisie à la main dans la vidéo de base : ce moment n'est jamais remontré plus loin
     nom_ouv, _, t_ouv = str(params.get("ouverture_a") or "").rpartition("@")
+    repris = set()
     if nom_ouv == source.name:
         t_ouv, d_ouv = float(t_ouv), segs[0][1] - segs[0][0]
-        a_texte = set(a_texte) | {k for k, (x, y, _) in enumerate(segs)
-                                  if k and c["debut"] + x < t_ouv + d_ouv + 0.2 and t_ouv - 0.2 < c["debut"] + y}
+        repris = {k for k, (x, y, _) in enumerate(segs)
+                  if k and c["debut"] + x < t_ouv + d_ouv + 0.25 and t_ouv - 0.25 < c["debut"] + y}
+    # … ni un moment déjà montré par une vidéo du même morceau PROGRAMMÉE sur un autre compte (jamais les mêmes images le même jour)
+    base = registre.source(source.name, emp)
+    vus = [(x["a"], x["b"]) for f in autres or [] if f.get("prevu") for x in f.get("extraits") or [] if x["source"] == base]
+    montres = {k for k, (x, y, _) in enumerate(segs)
+               if k and any(registre.commun(c["debut"] + x, c["debut"] + y, u, v) > registre.MARGE_IMAGE for u, v in vus)}
+    if montres:
+        log(f"   {len(montres)} plan(s) de la base déjà montré(s) par une vidéo programmée sur un autre compte : extraits à leur place")
+    repris |= montres
+    a_texte = set(a_texte) | repris
     if a_texte:
-        candidats = [k for k in candidats if k in a_texte] + [k for k in candidats if k not in a_texte]
+        candidats = sorted(candidats, key=lambda k: (k not in repris, k not in a_texte))     # tri stable : l'énergie départage
         n_ext = max(n_ext, len(a_texte))
     # … SAUF si l'ouverture de la base a déjà servi pour ce son (règle 10 : jamais la même 1re image) :
     # la vidéo commence alors par un extrait
@@ -623,13 +633,14 @@ def _choix_base(c: dict, source: Path, segs: list, params: dict, cfg: dict, fich
                                                    c.get("titre_son", ""), c["code"]))
     ouvre_extrait = source.name in deja
     if ouvre_extrait:
-        candidats, n_ext = [0] + candidats, n_ext + 1
+        candidats, n_ext = [0] + candidats, n_ext + 1     # remplacée ensuite par l'ouverture choisie, s'il y en a une
         log("   ouverture de la base déjà utilisée pour ce son : la vidéo commence par un extrait")
     inserts, pris = [], set()
     for k in candidats:
         if len(inserts) >= n_ext:
             break
-        if k - 1 in pris or k + 1 in pris:  # jamais deux extraits de suite : la base reste le fil conducteur
+        # jamais deux extraits de suite : la base reste le fil conducteur (sauf aux 2–3 plans qui remontreraient l'ouverture choisie)
+        if k not in repris and (k - 1 in pris or k + 1 in pris):
             continue
         inserts.append(k)
         pris.add(k)

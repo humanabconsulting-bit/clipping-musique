@@ -14,7 +14,13 @@ on:
         description: "Code à publier TOUT DE SUITE (ex. M0017), vide = normal"
         default: ""
       annuler:
-        description: "Codes à ANNULER (post Buffer supprimé), ex. M0047,M0049 ; vide = rien"
+        description: "Codes à ANNULER (post Buffer supprimé), ex. M0047,M0049 ; vide = rien (urgence : « Contrôle des comptes Buffer » → retirer)"
+        default: ""
+      raison:
+        description: "Raison de l'annulation"
+        default: "retirée de Buffer"
+      remplacer:
+        description: "M0289>M0225 : la première prend le créneau de la seconde, qui est replacée plus tard"
         default: ""
 
 permissions:
@@ -45,6 +51,8 @@ env:
   PLANNING_SEUL: ${{ inputs.planning_seul }}
   MAINTENANT: ${{ inputs.maintenant }}
   ANNULER: ${{ inputs.annuler }}
+  RAISON: ${{ inputs.raison }}
+  REMPLACER: ${{ inputs.remplacer }}
 
 jobs:
   publier:
@@ -59,7 +67,8 @@ jobs:
       - uses: ./.github/actions/consolider     # 29/12 : décisions de la salle reportées AVANT le planning
       - name: "📅 Planning + 📤 programmation Buffer + 🧹 nettoyage"
         run: |
-          if [ -n "$ANNULER" ]; then python -m musique.publier annuler "$ANNULER" "remplacée : passage « Bounce Music Saison 2 » retiré (demande du propriétaire le 16/12)"
+          if [ -n "$ANNULER" ]; then python -m musique.publier annuler "$ANNULER" "$RAISON"
+          elif [ -n "$REMPLACER" ]; then python -m musique.publier remplacer "${REMPLACER%%>*}" "${REMPLACER##*>}"
           elif [ -n "$MAINTENANT" ]; then python -m musique.publier maintenant "$MAINTENANT"
           elif [ "$PLANNING_SEUL" = "true" ]; then python -m musique.publier planning; else python -m musique.publier; fi
       - name: "📊 Sauvegarde"

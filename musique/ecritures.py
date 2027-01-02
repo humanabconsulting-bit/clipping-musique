@@ -293,7 +293,9 @@ def _pas_a_pas(p: dict, i: int, z: dict, r: dict) -> None:
     if p["genre"] == "mobile":
         # ligne vue dans ce qui ne suit pas le décor : elle glisse si l'un de ses bords avance (l'autre peut être hors image)
         mx = max((z["x"] - a["x"], (z["x"] + z["l"]) - (a["x"] + a["l"])), key=abs)
-        if float(np.hypot(mx, my)) >= 2.0 and 0.7 <= z["h"] / a["h"] <= 1.4:
+        if nd >= 3.0 and float(np.hypot(mx - dx, my - dy)) <= max(2.5, 0.35 * nd):
+            e["decor"] += 1                                # elle avance exactement comme le décor : enseigne, panneau, vêtement
+        elif float(np.hypot(mx, my)) >= 2.0 and 0.7 <= z["h"] / a["h"] <= 1.4:
             e["autre"] += 1
             p["relatifs"].append((mx - dx, my - dy))
         else:

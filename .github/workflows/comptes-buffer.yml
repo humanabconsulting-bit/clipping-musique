@@ -8,6 +8,13 @@ on:
   schedule:
     - cron: "27 * * * *"
   workflow_dispatch:
+    inputs:
+      retirer:
+        description: "RETRAIT IMMÉDIAT de Buffer, ex. M0047,M0049 : supprimé puis vérifié par relecture ; vide = contrôle habituel"
+        default: ""
+      raison:
+        description: "Raison du retrait"
+        default: "retirée de Buffer"
 
 permissions:
   contents: read
@@ -15,6 +22,8 @@ permissions:
 env:
   DEPOT_DONNEES: humanabconsulting-bit/clipping-musique-donnees
   DONNEES: donnees
+  RETIRER: ${{ inputs.retirer }}
+  RAISON: ${{ inputs.raison }}
   BUFFER_API_KEY_MUSIQUE: ${{ secrets.BUFFER_API_KEY_MUSIQUE }}
   BUFFER_API_KEY_BON1: ${{ secrets.BUFFER_API_KEY_BON1 }}
   # Comptes suivants : noms réservés d'avance (secret absent = vide, sans effet). Ajouter un compte = créer le secret
@@ -29,7 +38,37 @@ env:
   BUFFER_API_KEY_COMPTE10: ${{ secrets.BUFFER_API_KEY_COMPTE10 }}
 
 jobs:
+  # retrait urgent demandé par l'application : ce workflow n'a pas de file d'attente, il part donc tout de suite
+  retirer:
+    if: ${{ inputs.retirer != '' && inputs.retirer != null }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/preparer
+        with:
+          jeton: ${{ secrets.DONNEES_TOKEN }}
+          lourd: "false"
+      - name: "⛔ Retrait de Buffer, puis relecture"
+        run: python -m musique.retraits "$RETIRER" "$RAISON"
+      - name: "📊 Résultat enregistré"
+        run: |
+          cd donnees
+          git config user.name "clipping-musique-bot"
+          git config user.email "clipping-musique-bot@users.noreply.github.com"
+          for i in 1 2 3 4 5 6; do
+            git fetch -q origin main && git reset -q --hard origin/main
+            (cd .. && python -m musique.retraits noter) || exit 1
+            git add data/retraits_buffer.json
+            git diff --cached --quiet && exit 0
+            git commit -q -m "Retrait immédiat de Buffer"
+            git push -q origin HEAD:main && exit 0
+            sleep $((i * 2))
+          done
+          exit 1
+
   comptes:
+    if: ${{ inputs.retirer == '' || inputs.retirer == null }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
