@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
+from . import strategie_prod
 from .commun import DATA, lire
 
 # Séries / films connus : préfixe du nom de fichier → (série, personnages)
@@ -131,13 +132,22 @@ def choisir_variante(plans: list[dict], artiste: str, titre: str, paroles: str, 
     de_artiste = [p for p in plans if categorie(p) == "artiste"]
     dispo = sorted({categorie(p)[6:] for p in plans if categorie(p).startswith("serie:")})
     prises = series_prises(artiste, titre, clips) if titre else {}
-    libres = [s for s in dispo if s not in prises]
+    nouvelle = strategie_prod.active("compositions")
+    # 02/01 : une même série peut resservir pour le morceau avec d'autres extraits (une seule série par montage)
+    libres = sorted(dispo, key=lambda s: s in prises) if nouvelle else [s for s in dispo if s not in prises]
     if demandee in libres and not force:      # série demandée explicitement (--tags snow,fall) : elle passe avant le lexique
         libres, force = [demandee], "A"
     mots = paroles_sombres(paroles)
     r = {"serie": None, "mots": mots, "rang": rang}
     if force and force not in VARIANTES:
         raise ValueError(f"composition « {force} » inconnue ({', '.join(VARIANTES)})")
+    if nouvelle and not force and (de_artiste or base):
+        clip = re.sub(r"[^a-z0-9]+", "-", _cle_morceau(artiste, titre).split("|")[1]).strip("-")
+        force, r["serie"] = composition_suivante(de_artiste, libres, prises, mots, faits, duree, clip)
+        if force == "F":
+            r["clip"] = clip
+        r["variante"] = force
+        return r
     # toutes les compositions du propriétaire contiennent l'artiste : pas de série sans image de l'artiste
     # (mode base : la vidéo de base montre déjà l'artiste)
     if libres and (de_artiste or base) and (force in ("A", "C", "D") or (not force and mots and rang % 2 == 0)):
@@ -153,6 +163,22 @@ def choisir_variante(plans: list[dict], artiste: str, titre: str, paroles: str, 
     return r
 
 
+def composition_suivante(de_artiste: list[dict], series: list[str], prises: dict, mots: list[str], faits: list[dict],
+                         duree: float, titre_clip: str = "") -> tuple[str, str | None]:
+    """02/01 : parmi les compositions que la matière permet, la moins utilisée pour ce morceau (A à F ; G = moteur
+    football). Une composition peut revenir avec d'autres images. Séries : seulement si les paroles s'y prêtent."""
+    riche = sum(p.get("duree", 0) for p in de_artiste) >= duree and len(de_artiste) >= 6
+    clip = [p for p in de_artiste if titre_clip and titre_clip in str(p.get("nom") or "").lower()]      # clip de CE morceau
+    possibles = ["B"] + (["E"] if de_artiste else [])
+    if series and mots:
+        possibles += ["A"] + (["D"] if riche else []) + (["C"] if prises and series[0] not in prises else [])
+    if sum(p.get("duree", 0) for p in clip) >= 1.5 * duree:
+        possibles.append("F")
+    usage = [(c.get("composition") or {}).get("variante") or "B" for c in faits]
+    v = min(possibles, key=lambda x: (usage.count(x), possibles.index(x)))
+    return v, (series[0] if v in ("A", "C", "D") else None)
+
+
 def appliquer_variante(plans: list[dict], v: dict) -> list[dict]:
     """Plans permis par la composition ; une seule série au plus, mise en avant (`vedette`)."""
     out = []
@@ -163,6 +189,8 @@ def appliquer_variante(plans: list[dict], v: dict) -> list[dict]:
                 continue
             p = dict(p, vedette=True)
         elif cat == "lifestyle" and v["variante"] in ("D", "F"):
+            continue
+        elif cat == "artiste" and v.get("clip") and v["clip"] not in str(p.get("nom") or "").lower():
             continue
         out.append(p)
     return out
@@ -176,7 +204,7 @@ def controle(c: dict, clips: list[dict] | None = None) -> list[str]:
         return m                                  # mêmes plans que l'original, volontairement (paroles corrigées)
     for s in (x[6:] for x in cats if x.startswith("serie:")):
         autre = series_prises(c.get("artiste", ""), c.get("titre_son", ""), clips, sauf=c.get("code", "")).get(s)
-        if autre and not c.get("essai"):
+        if autre and not c.get("essai") and not strategie_prod.active("compositions"):
             m.append(f"série {SERIES.get(s, {}).get('nom', s)} déjà utilisée pour ce morceau ({autre})")
     return m
 

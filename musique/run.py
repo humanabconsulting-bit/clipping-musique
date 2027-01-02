@@ -31,7 +31,7 @@ import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import (analyse_audio, rallonge, cadrage, controles, entrees, legende, montage, montage_beat, paroles, passages, react,
+from . import (albums, analyse_audio, strategie_prod, rallonge, cadrage, controles, entrees, legende, montage, montage_beat, paroles, passages, react,
                texte, variantes, visuels)
 from .commun import (CLIPS, DATA, EN_DIRECT, ETAT, PASSAGES, PREFIXE_CODE, SORTIE, TRAVAIL, Journal, artiste,
                      ecrire, lire, maintenant, reglages, sur_github)
@@ -218,7 +218,22 @@ def etape_recherche(params: dict) -> None:
     if not choisis:
         deja = [(c["debut"], c["fin"]) for c in lire(CLIPS, [])
                 if c.get("artiste") == fiche["cle"] and c.get("titre_son") == params.get("titre") and params.get("titre")]
-        choisis = passages.choisir(analyse, mots, nb_voulu, dmin, dmax, deja=deja)
+        if strategie_prod.active("cycle_passages"):
+            from . import registre
+            # 02/01 : 3 vidéos sur un passage fort, puis 1 alternatif (toutes chaînes confondues, vidéos écartées non comptées)
+            faits = [(c["debut"], c["fin"]) for c in lire(CLIPS, []) if c.get("artiste") == fiche["cle"] and c.get("fin")
+                     and albums.cle_titre(c.get("titre_son") or "", fiche["cle"]) == albums.cle_titre(params.get("titre") or "", fiche["cle"])
+                     and not (c.get("ecartee") or c.get("remplacee_par") or c.get("essai"))]
+            codes = {c.get("code") for c in lire(CLIPS, [])}      # montages lancés en même temps : déjà réservés
+            faits += [(x["debut"], x["fin"]) for x in registre.actives(lire(DATA / "reservations_extraits.json", []), datetime.now(timezone.utc))
+                      if x.get("code") not in codes and x.get("artiste") == fiche["cle"] and x.get("fin")
+                      and x.get("morceau") == albums.cle_titre(params.get("titre") or "", fiche["cle"])]
+            choisis = strategie_prod.choisir_cycle(
+                lambda n, pris: passages.choisir(analyse, mots, n, dmin, dmax, deja=pris), nb_voulu, faits)
+            for p in choisis:
+                log(f"   stratégie 3 + 1 : passage {p['place_cycle']} {mmss(p['debut'])}–{mmss(p['fin'])}")
+        else:
+            choisis = passages.choisir(analyse, mots, nb_voulu, dmin, dmax, deja=deja)
         if not choisis and deja:
             # tous les bons passages ont déjà été montés : nouvelles variantes sur les meilleurs passages,
             # avec d'autres images (1re image, extraits et ressemblance contrôlés au montage)
@@ -447,7 +462,9 @@ def reserver_passages(etat: dict, params: dict, cfg: dict, log) -> None:
             if emp is None:
                 break
             pris = registre.passages_pris(autres)
-            gene = [x for x in pris if registre.commun(c["debut"], c["fin"], *x) > registre.MARGE_AUDIO]
+            # 02/01 : un passage peut resservir sur un autre compte ; ce sont les images qui doivent être nouvelles
+            gene = [] if strategie_prod.active("reutilisation") else [
+                x for x in pris if registre.commun(c["debut"], c["fin"], *x) > registre.MARGE_AUDIO]
             if gene and c.get("source_passage") not in ("impose", "campagne") and not params.get("refaire"):
                 siens = [(x["debut"], x["fin"]) for x in etat["candidats"] if x is not c]
                 neuf = passages.choisir(analyse, mots, 1, dmin, dmax, deja=pris + siens) \
@@ -468,6 +485,25 @@ def reserver_passages(etat: dict, params: dict, cfg: dict, log) -> None:
     sauver_etat(etat)
 
 
+def _meme_passage(a: dict, b: dict) -> bool:
+    return None not in (a.get("debut"), a.get("fin"), b.get("debut"), b.get("fin")) \
+        and strategie_prod.meme_passage((a["debut"], a["fin"]), (b["debut"], b["fin"]))
+
+
+def _plans_du_choix(choix: list[dict]) -> list[dict]:
+    return [{"nom": x["nom"], "depart": x["depart"], "duree": x["duree"], "origine": x["origine"],
+             "debut_source": round(float((x.get("plan") or {}).get("debut") or 0) + float(x["depart"] or 0), 3)} for x in choix]
+
+
+def _trop_proche(c: dict, autres: list[dict], emp: dict | None) -> tuple[str, float] | None:
+    """(code, part d'images communes) de la vidéo la plus proche, si elle dépasse la part permise pour un même passage."""
+    from . import registre
+    f = registre.fiche(c, {}, emp)
+    lot = [(registre.images_communes(f, g), x.get("code")) for x in autres for g in [registre.fiche(x, {}, emp)]]
+    part, code = max(lot, default=(0.0, ""))
+    return (code, part) if part > strategie_prod.part_commune_max() + 1e-6 else None
+
+
 def _choix_son(c: dict, params: dict, cfg: dict, fiche: dict, segs: list, qmin: int, mots: list, faits: list, log,
                autres: list | None = None, emp: dict | None = None) -> list[dict]:
     """Choix des plans (mode son). 31/12 : un manque de matière simplifie la composition au lieu d'échouer :
@@ -480,8 +516,13 @@ def _choix_son(c: dict, params: dict, cfg: dict, fiche: dict, segs: list, qmin: 
         for nom in {p["nom"] for p in x.get("plans") or [] if p.get("origine") != "base"}:
             recents[nom] = recents.get(nom, 0) + 1
     evites = [{}]
-    if params.get("images_neuves"):       # correction avec d'autres images : aucun MOMENT déjà montré par ce compte, si la banque suffit
-        params = dict(params, composition=params.get("composition") or "B")
+    reutilise = [x for x in memes if strategie_prod.active("reutilisation") and _meme_passage(c, x)
+                 and not (x.get("essai") or x.get("ecartee") or x.get("remplacee_par"))]
+    if reutilise and not params.get("images_neuves"):
+        log(f"   passage déjà utilisé par {len(reutilise)} vidéo(s) : images nouvelles exigées")
+    if params.get("images_neuves") or reutilise:       # correction avec d'autres images : aucun MOMENT déjà montré par ce compte, si la banque suffit
+        if params.get("images_neuves"):
+            params = dict(params, composition=params.get("composition") or "B")
         miens = [x for x in faits if x.get("artiste") == c["artiste"] and x.get("compte_cible") == c.get("compte_cible")
                  and not (x.get("essai") or x.get("ecartee") or x.get("remplacee_par"))]
         def moments(lot):
@@ -495,7 +536,7 @@ def _choix_son(c: dict, params: dict, cfg: dict, fiche: dict, segs: list, qmin: 
             for nom in moments([x]):
                 recents[nom] = recents.get(nom, 0) + 1
         # banque trop petite : on relâche d'abord les vidéos les plus anciennes, celles du même son en dernier
-        ordre = [x for x in miens if x not in memes] + [x for x in miens if x in memes]
+        ordre = [x for x in miens if x not in memes] + [x for x in miens if x in memes and x not in reutilise] + reutilise
         evites = [moments(ordre[k:]) for k in range(len(ordre) + 1)]
     essais = [params]
     if params.get("tags") or not params.get("composition"):
@@ -509,6 +550,8 @@ def _choix_son(c: dict, params: dict, cfg: dict, fiche: dict, segs: list, qmin: 
             pb = univers.motifs({univers.categorie(dict(x.get("plan") or {}, nom=x["nom"], origine=x["origine"])) for x in choix})
             if pb:
                 raise visuels.VisuelsRefuses(" ; ".join(pb))
+            if reutilise and (trop := _trop_proche(dict(c, plans=_plans_du_choix(choix)), reutilise, emp)):
+                raise visuels.VisuelsRefuses(f"passage déjà utilisé par {trop[0]} et {trop[1]:.0%} d'images communes (20 % au plus)")
             if (c.get("composition") or {}).get("variante") == "E" and choix[0]["origine"] != "artiste":
                 c["composition"]["variante"] = "B"      # pas d'ouverture inédite de l'artiste : alternance
             return choix
@@ -1442,8 +1485,7 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log, essais: list | 
                 if params.get("refaire"):
                     c["corrige_de"] = params["refaire"]
                 choix = _ouvrir_sur_artiste(c, choix, params, cfg, qmin, faits, log)
-            c["plans"] = [{"nom": x["nom"], "depart": x["depart"], "duree": x["duree"], "origine": x["origine"],
-                           "debut_source": round(float((x.get("plan") or {}).get("debut") or 0) + float(x["depart"] or 0), 3)} for x in choix]
+            c["plans"] = _plans_du_choix(choix)
             if params.get("refaire") and params.get("remplacer_plans") and not params.get("images_neuves") and emp is not None:
                 # 01/01 : les extraits neufs sont réservés aussi, sinon deux remplacements lancés ensemble prennent les mêmes
                 c.pop("reservation_absente", None)
@@ -1591,6 +1633,14 @@ def etape_montage() -> None:
             remplacees = variantes.lignee(c, deja_faits)       # jamais comparée aux versions qu'elle remplace
             deja_faits = [x for x in deja_faits if x.get("code") not in remplacees]
             c.update(variantes.controler(fini, c["duree"], c, deja_faits, log))
+            if strategie_prod.active("reutilisation") and not c.get("quasi_doublon"):
+                # 02/01 : même passage musical que n'importe quelle vidéo déjà faite → 80 % de plans différents, quel que soit le mode
+                from . import registre
+                memes = [x for x in variantes.meme_son(deja_faits, c["artiste"], c.get("titre_son", ""), c["code"])
+                         if _meme_passage(c, x) and x.get("plans") and not (x.get("ecartee") or x.get("remplacee_par"))]
+                if trop := _trop_proche(c, memes, registre.empreintes_sources(lire(DATA / "medias.json", {}),
+                                                                              lire(DATA / "empreintes_sources.json", {}))):
+                    c["quasi_doublon"], c["ressemblance"] = trop[0], round(trop[1], 2)
             if c.get("meme_debut") and c.get("_rendu"):
                 # miniature en double : on remplace SEULEMENT l'ouverture (≈ 0,5 s), le reste du montage est gardé
                 fini = _corriger_ouverture(c, fini, deja_faits, log) or fini

@@ -18,7 +18,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import albums, strategie, variantes
+from . import albums, strategie, variantes, strategie_prod
 
 PARIS = ZoneInfo("Europe/Paris")
 MARGE_AUDIO = 0.5          # s de musique commune tolérées (bord de mesure)
@@ -129,6 +129,8 @@ def collisions(a: dict, b: dict) -> list[dict]:
     out = []
     if not meme_morceau(a, b):
         return out
+    if strategie_prod.active("reutilisation"):
+        return _collisions_reutilisation(a, b)
     if None not in (a.get("debut"), a.get("fin"), b.get("debut"), b.get("fin")):
         s = commun(a["debut"], a["fin"], b["debut"], b["fin"])
         if s > MARGE_AUDIO:
@@ -152,6 +154,39 @@ def collisions(a: dict, b: dict) -> list[dict]:
         if proches >= variantes.PART_DOUBLON * len(ia):
             out.append({"type": "enchainement", "images": proches})
     return out
+
+
+def _collisions_reutilisation(a: dict, b: dict) -> list[dict]:
+    """02/01 (décision du propriétaire) : le même passage musical peut resservir. Ce qui compte : au moins 80 % de plans
+    différents (mêmes moments des mêmes fichiers, reconnus par leur CONTENU : une couleur, un filtre ou un recadrage n'y
+    change rien), une première image différente et pas le même enchaînement d'images."""
+    out = []
+    part = max(images_communes(a, b), images_communes(b, a))
+    plans = plans_communs(a, b)
+    if part > strategie_prod.part_commune_max() + 1e-6:
+        out.append({"type": "images", "plans": plans, "part": round(min(part, 1), 2)})
+    oa, ob = a.get("ouverture") or {}, b.get("ouverture") or {}
+    if (oa.get("image") and ob.get("image") and variantes.distance(oa["image"], ob["image"]) <= variantes.SEUIL_DEBUT) \
+            or 0 in plans and any(x["source"] == ob.get("source") and x["i"] == 0 for x in a.get("extraits") or []):
+        out.append({"type": "premiere_image"})
+    ia, ib = a.get("images") or [], b.get("images") or []
+    if ia and len(ia) == len(ib) and not any(x["type"] == "images" for x in out):
+        proches = sum(variantes.distance(x, y) <= variantes.SEUIL_IMAGE for x, y in zip(ia, ib))
+        if proches >= variantes.PART_DOUBLON * len(ia):
+            out.append({"type": "enchainement", "images": proches})
+    return out
+
+
+def meme_passage(a: dict, b: dict) -> bool:
+    v = [a.get("debut"), a.get("fin"), b.get("debut"), b.get("fin")]
+    return None not in v and strategie_prod.meme_passage((v[0], v[1]), (v[2], v[3]))
+
+
+def seuil_jumelles(a: dict, b: dict) -> float:
+    """Même compte : moitié des images au plus ; même passage musical (02/01) : 20 % au plus."""
+    if strategie_prod.active("reutilisation") and meme_morceau(a, b) and meme_passage(a, b):
+        return strategie_prod.part_commune_max() + 1e-6
+    return PART_JUMELLES
 
 
 def verifiable(f: dict) -> bool:
@@ -269,7 +304,7 @@ def du_jour(f: dict, le_jour: str, registre: dict, dates: dict | None = None) ->
             continue
         if autre["compte"] == f.get("compte"):
             part = images_communes(f, autre)
-            if part >= PART_JUMELLES:
+            if part >= seuil_jumelles(f, autre):
                 out.append({"avec": code, "compte": autre["compte"], "communs": [{"type": "jumelles", "part": round(part, 2)}],
                             "correction": "autre_jour"})
             continue

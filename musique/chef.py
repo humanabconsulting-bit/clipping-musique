@@ -12,7 +12,7 @@ import math
 from collections import Counter
 from datetime import datetime, timedelta
 
-from . import albums, exploitation, hybride, registre, strategie, validation
+from . import albums, exploitation, hybride, registre, strategie, validation, strategie_prod
 
 PARIS = exploitation.PARIS
 DEFAUT = {
@@ -98,6 +98,9 @@ def planning(cfg: dict, tableau: dict, clips: list[dict], decisions: dict, camps
     etats = ("pret", "examiner") if avec_examiner else ("pret",)
     libres = [k for k, v in tableau["videos"].items() if v["etat"] in etats and not v.get("double") and v["compte"] in comptes and k in reg]
     jour_son = Counter((dates[k], reg[k]["compte"], reg[k]["morceau"]) for k in dates)
+    priorites, regle_prod = strategie_prod.active("priorites", cfg), strategie_prod.regles(cfg)
+    campagne_de = lambda code: (decisions.get((par_code.get(code) or {}).get("id")) or {}).get("campagne")  # noqa: E731
+    jour_camp = Counter((dates[k], reg[k]["compte"], campagne_de(k)) for k in dates)
     slots = sorted((t, n) for n, k in comptes.items() for t in exploitation.creneaux(k, now, horizon))
     for t, nom in slots:
         if (nom, t) in prises:
@@ -125,6 +128,8 @@ def planning(cfg: dict, tableau: dict, clips: list[dict], decisions: dict, camps
             note = (scores or {}).get(d.get("campagne"), 50) + (1000 if voulu and voulu.astimezone(PARIS) == t else 0)
             note += 500 if etat == "pret" else 0      # une vidéo déjà validée passe avant une vidéo à examiner
             note -= 15 * jour_son[(jour, nom, f["morceau"])]                              # diversité : préférence
+            if priorites and d.get("campagne") and jour_camp[(jour, nom, d["campagne"])] >= regle_prod["par_compte_et_jour"]:
+                note -= 2000                          # 02/01 : une campagne occupe deux des trois créneaux ; le 3e seulement à défaut
             note += 10 * max(0, 5 - (datetime.fromisoformat(fin[:10]).date() - t.date()).days) if fin else 0
             choix.append((note, code))
         if not choix:
@@ -134,6 +139,7 @@ def planning(cfg: dict, tableau: dict, clips: list[dict], decisions: dict, camps
         libres.remove(code)
         dates[code] = jour
         jour_son[(jour, nom, reg[code]["morceau"])] += 1
+        jour_camp[(jour, nom, campagne_de(code))] += 1
         lignes.append({"compte": nom, "quand": t, "code": code, "etat": tableau["videos"][code]["etat"], "nouveau": True})
     places = {x["code"] for x in lignes}
     return {"lignes": lignes, "manquants": manquants, "collisions": {k: v for k, v in ecartees.items() if k not in places},
@@ -403,7 +409,8 @@ def pistes(camps: dict, evals: dict, sons: list[str], banque: dict, listes: dict
 def plafond(p: dict, c: dict, r: dict, deja: int, vues_moyennes: float, hors_matiere: int = 0) -> int:
     """Variantes possibles pour CE morceau maintenant : matière (≈ 13 s de l'artiste par vidéo), budget restant.
     `hors_matiere` : vidéos comptées dans `deja` mais qui ne consomment pas la matière (bloquées par décision)."""
-    matiere = max(1, int(p["secondes_artiste"] // 13)) - max(0, deja - hors_matiere)
+    par_video = 13 * (strategie_prod.regles()["images_differentes_min"] if strategie_prod.active("reutilisation") else 1)
+    matiere = max(1, int(p["secondes_artiste"] // par_video)) - max(0, deja - hors_matiere)
     tarif = par_1000(c)
     budget = math.ceil(float(c.get("budget_restant") or 0) / tarif * 1000 / max(vues_moyennes, 1000)) if tarif else 1
     if p.get("max"):
@@ -431,11 +438,12 @@ def repartir(besoins: dict, lot: list[dict], camps: dict, scores: dict, stock: C
         return places[id(p)] > faits[id(p)] and (not ok or nom in ok) and n < r["videos_max_par_montage"] \
             and (cle(p), nom) not in (suspendues or ()) and (p.get("artiste"), nom) not in (suspendues or ()) \
             and (n or len(jobs) < r["montages_max_par_cycle"]) \
-            and (not secours or nom not in secours or p["campagne"] in secours[nom])      # compte hybride : secours permis ici ?
+            and (not secours or nom not in secours or p["campagne"] in secours[nom]) \
+            and (not besoins[nom].get("lancement_seul") or p["campagne"] in besoins[nom]["lancement_seul"])      # compte hybride : secours permis ici ?
 
     def valeur(p, nom):
         note = scores[p["campagne"]]["note"]
-        if now is not None:         # priorité aux campagnes récentes, pour les comptes qui la demandent (absente = × 1)
+        if now is not None and not strategie_prod.active("priorites", cfg):         # priorité aux campagnes récentes, pour les comptes qui la demandent (absente = × 1)
             note *= hybride.bonus_nouveaute(cfg, nom, camps[p["campagne"]], now)
         ici = stock[(cle(p), nom)] + jobs.get((id(p), nom), {}).get("nb", 0)
         # chaque vidéo de plus sur un même morceau vaut 15 % de moins ; regrouper dans un montage déjà ouvert aide un peu
@@ -457,7 +465,7 @@ def repartir(besoins: dict, lot: list[dict], camps: dict, scores: dict, stock: C
     limite_decouverte = min(limite, sum(reste[n] for n in avant)) if apres and avant else limite
     if r["decouverte"] and limite_decouverte >= 4:     # découverte : le meilleur morceau jamais essayé a une place
         nom = max(avant or reste, key=reste.get)
-        bonus = lambda p: 1.0 if now is None else hybride.bonus_nouveaute(cfg, nom, camps[p["campagne"]], now)  # noqa: E731
+        bonus = lambda p: 1.0 if now is None or strategie_prod.active("priorites", cfg) else hybride.bonus_nouveaute(cfg, nom, camps[p["campagne"]], now)  # noqa: E731
         neufs = [(scores[p["campagne"]]["note"] * bonus(p), -i, p) for i, p in enumerate(lot) if not total(p)]
         neufs = [x for x in neufs if permis(x[2], nom)]
         if neufs:
@@ -494,6 +502,30 @@ def en_production(en_cours: dict, bilan: dict) -> tuple[dict, Counter]:
     return dict(par_compte), par_son
 
 
+def lancements_prioritaires(cfg: dict, besoins: dict, camps: dict, lot: list[dict], tableau: dict, decisions: dict, clips: list[dict],
+                            prod: dict, now: datetime) -> None:
+    """02/01 : une réserve déjà pleine n'empêche pas de se positionner sur une campagne nouvelle ou rendue prioritaire.
+    Chaque compte en place reçoit de quoi faire ses premières vidéos (`par_compte_et_jour`), pas davantage."""
+    if not strategie_prod.active("priorites", cfg):
+        return
+    ids = {c.get("code"): c.get("id") for c in clips}
+    vivantes = Counter((v["compte"], (decisions.get(ids.get(k)) or {}).get("campagne")) for k, v in tableau["videos"].items()
+                       if v["etat"] in ("pret", "planifie", "buffer", "examiner", "paroles", "publie", "soumise", "a_confirmer"))
+    visees = {p["campagne"] for p in lot if strategie_prod.niveau(p["campagne"], camps[p["campagne"]], now, cfg)[0] <= 1}
+    for nom, b in besoins.items():
+        if not b.get("operationnel") or not visees:
+            continue
+        manque = {cid: strategie_prod.regles(cfg)["par_compte_et_jour"] - vivantes[(nom, cid)] for cid in visees
+                  if not camps[cid].get("comptes_compatibles") or nom in camps[cid]["comptes_compatibles"]}
+        manque = {k: v for k, v in manque.items() if v > 0}
+        deja = b.get("en_production") or 0
+        n = sum(manque.values()) - (deja if isinstance(deja, int) else 0)
+        if n > b["a_produire"]:
+            if b["a_produire"] == 0:
+                b["lancement_seul"] = sorted(manque)
+            b.update(a_produire=n, lancement_prioritaire=sorted(manque))
+
+
 def passage(cfg: dict, camps: dict, evals: dict, clips: list[dict], decisions: dict, etat: dict, tableau: dict, reg: dict,
             sons: list[str], banque: dict, listes: dict, now: datetime, *, medias=None, perf=None, en_cours=None,
             bilan=None, trouver=None, filtrer=None, autres=(), bibliotheques=None, registre_natif=None) -> dict:
@@ -520,8 +552,14 @@ def passage(cfg: dict, camps: dict, evals: dict, clips: list[dict], decisions: d
             cle = (evals.get(cid) or {}).get("artiste") or ""
             sec = secondes_artiste(banque, cle)
             matiere = (0.5 if siennes else 0) + 0.5 * min(1.0, sec / 120)
-            scores[cid] = {**noter(cid, c, etat, now, r["poids"], matiere, historique_artiste(perf, cle), r["vues_jour_reference"]),
+            nouvelle = strategie_prod.active("priorites", cfg)
+            poids = strategie_prod.regles(cfg)["poids"] if nouvelle else r["poids"]
+            scores[cid] = {**noter(cid, c, etat, now, poids, matiere, historique_artiste(perf, cle), r["vues_jour_reference"]),
                            "titre": c.get("titre"), "eligible": bool(siennes), "motif": refus.get(cid, "")}
+            if nouvelle:      # 02/01 : nouvelle campagne d'abord, puis budget restant, puis campagnes en cours, puis résultats
+                n, pourquoi = strategie_prod.niveau(cid, c, now, cfg)
+                scores[cid].update(note=round(scores[cid]["note"] * strategie_prod.facteur(cid, c, now, cfg), 1),
+                                   niveau=n, justification=pourquoi)
     prod, prod_son = en_production(en_cours, bilan or {})
     notes = {k: v["note"] for k, v in scores.items()}
     valide = planning(cfg, tableau, clips, decisions, camps, reg, now, r["objectifs"]["couverture_heures"], False, notes, True)
@@ -531,6 +569,7 @@ def passage(cfg: dict, camps: dict, evals: dict, clips: list[dict], decisions: d
     # 02/01 : compte à stratégie « bibliothèque native » → natives d'abord, montage seulement en secours (musique/hybride.py).
     # Aucun compte de ce type = rien n'est lu ni modifié.
     jour = now.astimezone(PARIS).date().isoformat()
+    lancements_prioritaires(cfg, besoins, camps, lot, tableau, decisions, clips, prod, now)
     secours = hybride.appliquer(cfg, besoins, camps, lambda nom: [
         cid for cid, c in camps.items() if exploitation.campagne_ok(c, jour)
         and (not c.get("comptes_compatibles") or nom in c["comptes_compatibles"])], now, bibliotheques, registre_natif)
