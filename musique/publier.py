@@ -1163,16 +1163,36 @@ if __name__ == "__main__" and sys.argv[1:2] == ["comptes"]:
         sys.exit(2)
     print("Comptes Buffer : contrôle fait")
     sys.exit(0)
+def rafraichir_etat() -> None:
+    """Après chaque commande qui change une décision (planning, envoi, annulation, remplacement) : l'application voit l'état à jour.
+    Jamais un blocage : une panne ici n'annule ni ne masque le résultat de la publication."""
+    try:
+        now = datetime.now(timezone.utc)
+        cfg = agence.comptes_utilisables(validation.appliquer_reserve(reglages()))
+        cfg = agence.avec_arrets(cfg, agence.regl(cfg, agence.charger_commandes()))
+        ok = exploitation.rafraichir(cfg, lire(CLIPS, []), lire(DECISIONS, {}), now)
+        print("État des vidéos mis à jour pour l'application" if ok else "État des vidéos gardé tel quel (inventaire incomplet)")
+    except Exception as e:  # noqa: BLE001
+        print(f"état des vidéos non mis à jour : {type(e).__name__}")
+
+
+def commande(args: list[str]) -> None:
+    try:
+        if args[:1] == ["maintenant"]:
+            maintenant_code(args[1])
+        elif args[:1] == ["remplacer"]:
+            remplacer_code(args[1].strip().upper(), args[2].strip().upper())
+        elif args[:1] == ["annuler"]:
+            annuler_codes(args[1], " ".join(args[2:]))
+        else:
+            main(planning_seul=args[:1] == ["planning"])
+    finally:      # même après un échec : ce qui a déjà changé (ancien post retiré…) doit se voir
+        rafraichir_etat()
+
+
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["maintenant"]:
-        maintenant_code(sys.argv[2])
-    elif sys.argv[1:2] == ["remplacer"]:
-        remplacer_code(sys.argv[2].strip().upper(), sys.argv[3].strip().upper())
-    elif sys.argv[1:2] == ["alerte"]:         # après la sauvegarde : le passage échoue → GitHub prévient par e-mail
+    if sys.argv[1:2] == ["alerte"]:         # après la sauvegarde : le passage échoue → GitHub prévient par e-mail
         for x_ in (l_ := remplacements.du_passage(lire(DATA / remplacements.FICHIER, {}), os.environ.get("GITHUB_RUN_ID", ""))):
             print(f"::error::{remplacements.phrase(x_)}")
         sys.exit(1 if l_ else 0)
-    elif sys.argv[1:2] == ["annuler"]:
-        annuler_codes(sys.argv[2], " ".join(sys.argv[3:]))
-    else:
-        main(planning_seul=sys.argv[1:2] == ["planning"])
+    commande(sys.argv[1:])
