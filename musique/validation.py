@@ -199,6 +199,12 @@ def niveau(c: dict, d: dict, cfg: dict, campagne: dict | None = None, compte: st
         rouges.append("une autre version de cette vidéo est déjà planifiée")
     if conflit:
         rouges.append("extraits trop proches de " + str(conflit.get("avec") or "une autre vidéo du même morceau"))
+    # 02/01 : vidéo NATIVE d'une bibliothèque de clips (jamais montée par le moteur) → ses propres preuves
+    if c.get("mode") == "native":
+        from . import native_entree
+        res = native_entree.niveau(c, d, cfg, campagne, compte, rouges, jour or (_jour(cfg) if campagne is not None else None))
+        res["preuves"]["regles"] = REGLES
+        return res
     # ---- preuves du fichier exporté : absentes = contrôle obligatoire indisponible
     if (c.get("controle_qualite") or {}).get("ok") is not True:
         rouges.append("contrôle qualité absent ou en échec")
