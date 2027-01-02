@@ -368,3 +368,27 @@ class PlansDeLaBaseATexte(unittest.TestCase):
         cfg = {"cadrage_intelligent": {"actif": True, "ecritures": True}}
         with mock.patch.object(run, "_ecritures_base", side_effect=OSError("x")):
             self.assertEqual(run._plans_base_a_texte({"debut": 0.0}, Path("base.mp4"), [(0, 1, 1.0), (1, 2, 1.0)], cfg, lambda *a: None), set())
+
+
+class TexteDuBasAutorise(unittest.TestCase):
+    """Autorisation du propriétaire, source par source : le texte incrusté du BAS reste, celui du milieu est toujours traité."""
+    BAS = {"debut": 0.0, "fin": 2.0, "zones": [{"x": 0.35, "y": 0.91, "l": 0.3, "h": 0.03}]}
+    MILIEU = {"debut": 0.0, "fin": 2.0, "zones": [{"x": 0.35, "y": 0.45, "l": 0.3, "h": 0.05}]}
+    MIXTE = {"debut": 0.0, "fin": 2.0, "zones": [{"x": 0.35, "y": 0.91, "l": 0.3, "h": 0.03}, {"x": 0.2, "y": 0.4, "l": 0.2, "h": 0.1}]}
+
+    def test_coupe_par_defaut(self):
+        self.assertEqual(ci.reglage({"cadrage_intelligent": {"actif": True}})["textes_bas_autorises"], [])
+        for regl in (None, {}, ci.reglage({}), {"textes_bas_autorises": "a.mp4"}, {"textes_bas_autorises": ["autre.mp4"]}):
+            self.assertEqual(ci.textes_genants(regl, "a.mp4", [self.BAS, self.MILIEU]), [self.BAS, self.MILIEU])
+
+    def test_source_autorisee_bas_garde_milieu_traite(self):
+        regl = {"textes_bas_autorises": ["a.mp4"], "zone_basse": 0.75}
+        self.assertEqual(ci.textes_genants(regl, "a.mp4", [self.BAS]), [])
+        self.assertEqual(ci.textes_genants(regl, "a.mp4", [self.MILIEU]), [self.MILIEU])
+        reste = ci.textes_genants(regl, "a.mp4", [self.MIXTE])
+        self.assertEqual([z["y"] for z in reste[0]["zones"]], [0.4])
+
+    def test_zone_basse_jamais_au_dessus_du_milieu(self):
+        regl = {"textes_bas_autorises": ["a.mp4"], "zone_basse": 0.1}
+        self.assertEqual(ci.textes_genants(regl, "a.mp4", [self.MILIEU]), [self.MILIEU])
+        self.assertEqual(ci.textes_genants({"textes_bas_autorises": ["a.mp4"], "zone_basse": "x"}, "a.mp4", [self.BAS]), [self.BAS])

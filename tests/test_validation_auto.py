@@ -337,3 +337,24 @@ def test_son_fourni_en_ressource_reste_automatique():
     assert n["niveau"] == "vert" and not any("son TikTok" in m for m in n["motifs"])
     impose = validation.niveau(clip(), {"son_tiktok": "https://vm.tiktok.com/x/"}, ON, camp, "@a", jour="2027-01-02")
     assert any("son TikTok imposé" in m for m in impose["motifs"])
+
+
+def test_tolerance_erreurs_paroles():
+    """Jusqu'à 20 % d'erreurs sur les mots affichés : acceptable (signalé) ; au-delà, ou erreur grave : jamais automatique."""
+    assert validation.DEFAUT["erreurs_paroles_max"] == 0.20
+    m = validation.erreurs_paroles("un deux trois quatre cinq six sept huit neuf dix".split(), "un deux troie quatre cinq six sept huit neuf dix onze".split())
+    assert (m["affiches"], m["erreurs"], m["taux"]) == (10, 1, 0.1) and m["exemples"][0] == {"affiche": "trois", "reference": "troie"}
+    assert validation.erreurs_paroles([], ["a"])["taux"] is None
+    assert niv(clip())["niveau"] == "vert"                                      # aucune mesure : rien ne change
+    ok = niv(clip(paroles_erreurs={"taux": 0.2}))
+    assert ok["niveau"] == "orange" and "toléré" in ok["avertissements"][0]
+    assert niv(clip(paroles_erreurs={"taux": 0.0}))["niveau"] == "vert"
+    trop = niv(clip(paroles_erreurs={"taux": 0.21}))
+    assert trop["niveau"] == "rouge" and any("21 %" in x for x in trop["motifs"])
+    assert niv(clip(paroles_erreurs={"taux": 0.05, "graves": ["x"]}))["niveau"] == "rouge"
+    assert niv(clip(paroles_erreurs={"taux": None}))["niveau"] == "rouge"
+    assert not any("erreur" in x for x in niv(clip(paroles_erreurs={"taux": 0.5}), {"paroles_ok": True})["motifs"])
+    severe = dict(ON, validation_auto=dict(ON["validation_auto"], erreurs_paroles_max=0.05))
+    assert niv(clip(paroles_erreurs={"taux": 0.1}), cfg=severe)["niveau"] == "rouge"
+    large = dict(ON, validation_auto=dict(ON["validation_auto"], erreurs_paroles_max=0.9))
+    assert validation.reglage(large, "@a")["erreurs_paroles_max"] == 0.5          # plafond : jamais plus de la moitié

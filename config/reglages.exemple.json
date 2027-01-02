@@ -125,6 +125,8 @@
     "marge_texte": 0.02,
     "ouverture_libre": true,
     "visage_strict": true,
+    "textes_bas_autorises": [],
+    "zone_basse": 0.75,
     "part_visage_min": 0.9,
     "note": "01/01 : recadrage 9:16 qui suit le sujet (musique/cadrage_intelligent.py). actif=false : recadrage centré, comme avant ; les sous-réglages (ecritures, ouverture_libre, visage_strict) ne comptent que si actif=true. zoom_max et hauteur_min_px bornent le resserrage qui sort un texte incrusté du cadre ; sinon le passage est signalé, jamais masqué."
   }

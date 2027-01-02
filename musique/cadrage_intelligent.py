@@ -46,6 +46,8 @@ DEFAUT = {
     "marge_texte": 0.02,          # part de la hauteur gardée entre le bord du cadre et le texte
     "ouverture_libre": True,      # mode base : le 1er plan peut venir d'un autre moment du clip (voir run._ouverture_libre)
     "visage_strict": True,        # ouverture : vérification fine des visages candidats (musique/visage_verifie.py)
+    "textes_bas_autorises": [],   # noms de fichiers SOURCE dont le texte incrusté du bas est autorisé par le propriétaire (vide = aucun)
+    "zone_basse": 0.75,           # un texte qui commence sous cette part de la hauteur est « en bas » (autorisation ci-dessus)
     "part_visage_min": 0.9,       # contrôle d'export : avertissement si moins de visages conservés que prévu
 }
 BANDE_BAS, BANDE_HAUT = 0.72, 0.28        # un texte qui commence sous 72 % (ou finit au-dessus de 28 %) peut sortir du cadre
@@ -314,6 +316,25 @@ def conserve_centre(mesure: dict, centre: float | None = None, ratio: float = 9 
 
 
 # ------------------------------------------------------------------ rendu
+def textes_genants(regl: dict | None, source: str, textes: list[dict]) -> list[dict]:
+    """Écritures à traiter pour cette source : toutes, sauf — source listée dans `textes_bas_autorises` — celles qui restent
+    en bas de l'image (début sous `zone_basse`). Un texte plus haut reste traité et signalé. Réglage absent = tout traiter."""
+    regl = regl or {}
+    permis = regl.get("textes_bas_autorises")
+    if not isinstance(permis, list) or source not in permis:
+        return textes
+    try:
+        bas = min(max(float(regl.get("zone_basse", DEFAUT["zone_basse"])), 0.5), 1.0)      # jamais plus haut que le milieu
+    except (TypeError, ValueError):
+        return textes
+    out = []
+    for e in textes or []:
+        zones = [z for z in e.get("zones") or [] if float(z["y"]) < bas]
+        if zones:
+            out.append(dict(e, zones=zones))
+    return out
+
+
 def textes_relatifs(analyse_ecritures: dict | None, debut: float, duree: float) -> list[dict]:
     """Analyse gardée de musique/ecritures.py → écritures du passage [debut, debut + duree], en temps relatifs."""
     out = []
@@ -408,6 +429,7 @@ def pour_segment(source: Path, depart: float, duree: float, suivi: dict, centre:
     if m["temps"][-1] < duree - 0.5:
         return None                       # source plus courte que le plan (le rendu reboucle) : recadrage habituel
     textes = textes_relatifs((suivi.get("ecritures") or {}).get(Path(source).name), depart, duree) if regl.get("ecritures") else []
+    textes = textes_genants(regl, Path(source).name, textes)
     p = planifier(m, regl, textes, centre, ratio)
     p["ips_source"] = m["ips_source"]
     if isinstance(suivi.get("journal"), list):

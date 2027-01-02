@@ -20,6 +20,7 @@ ETAPES = ("production", "controle_qualite", "validation", "programmation", "publ
 DEFAUT = {"actif": False, "arret": False, "humaine_obligatoire": False,
           "production": True, "controle_qualite": True, "validation": True, "programmation": True, "publication": True,
           "correction": False, "tentatives_correction": 2, "niveaux_publiables": ["vert", "orange"],
+          "erreurs_paroles_max": 0.20,   # part d'erreurs tolérée sur les mots AFFICHÉS de l'extrait (mesure `paroles_erreurs` de la vidéo)
           "ouverture_artiste": True,     # la vidéo doit commencer par l'artiste, preuve exigée sur le fichier exporté
           "ouverture_artiste_seul": False,   # 01/01 : 1re image non confirmée acceptée si une seule personne, sur une source du seul artiste
           # conditions strictes de cette acceptation (01/01 au soir) — planchers : on peut durcir, jamais assouplir
@@ -60,7 +61,7 @@ def reglage(cfg: dict, compte: str | None = None, choix: dict | None = None) -> 
                 out[k] = v
             else:
                 abime = True
-    for k, bas, haut in (("accord_min", 0.5, 1.0), ("paroles_visibles_min", 0.5, 1.0), ("chant_visible_min", 0.5, 1.0),
+    for k, bas, haut in (("erreurs_paroles_max", 0.0, 0.5), ("accord_min", 0.5, 1.0), ("paroles_visibles_min", 0.5, 1.0), ("chant_visible_min", 0.5, 1.0),
                          ("ouverture_visage_min", DEFAUT["ouverture_visage_min"], 0.6),
                          ("ouverture_visage_export_min", DEFAUT["ouverture_visage_export_min"], 0.6)):
         out[k] = min(haut, max(bas, float(out[k])))   # un seuil ne peut pas être abaissé sous le plancher
@@ -271,6 +272,17 @@ def motifs_paroles(c: dict, d: dict, r: dict) -> tuple[list[str], list[str]]:
         rouges.append("paroles mal synchronisées : " + defaut[:120])
     if c.get("revision_paroles_requise") and not d.get("paroles_ok"):
         rouges.append("paroles corrigées depuis le montage : nouvelle version requise")
+    mes = c.get("paroles_erreurs") if isinstance(c.get("paroles_erreurs"), dict) else None
+    if mes and not d.get("paroles_ok"):       # texte affiché comparé au texte de référence (mesure faite par qui fabrique la vidéo)
+        taux = mes.get("taux")
+        if mes.get("graves"):
+            rouges.append("erreur de paroles qui change le sens : ta validation est demandée")
+        if not isinstance(taux, (int, float)) or isinstance(taux, bool):
+            rouges.append("erreurs de paroles non mesurées")
+        elif taux > r["erreurs_paroles_max"] + 1e-9:
+            rouges.append(f"{int(round(taux * 100))} % d'erreurs sur les paroles affichées ({int(round(r['erreurs_paroles_max'] * 100))} % tolérés)")
+        elif taux > 0:
+            oranges.append(f"{int(round(taux * 100))} % d'erreurs sur les paroles affichées (toléré)")
     if c.get("passage_doute") and not d.get("paroles_ok"):
         rouges.append("passage du morceau incertain")
     if not d.get("paroles_ok") and (c.get("paroles_mots") or c.get("paroles") or c.get("texte") in ("paroles", "tout")):
@@ -293,6 +305,25 @@ def motifs_paroles(c: dict, d: dict, r: dict) -> tuple[list[str], list[str]]:
                                + (f", {int(acc * 100)} % des mots au bon moment" if acc is not None else ""))
             oranges += [str(a.get("detail"))[:100] for a in legeres]
     return rouges, oranges
+
+
+def erreurs_paroles(affiches: list[str], reference: list[str]) -> dict:
+    """Mots AFFICHÉS comparés au texte de référence du même passage → {affiches, erreurs, taux, exemples}. Une erreur = un
+    mot affiché qui n'est pas à sa place dans la référence (remplacé ou en trop). Les mots de la référence non affichés ne
+    comptent pas ici (c'est le contrôle des paroles visibles). Aucun mot affiché : taux None (rien à juger)."""
+    import difflib
+    a = [calage.norm(m) for m in affiches or []]
+    a = [m for m in a if m]
+    b = [m for m in (calage.norm(m) for m in reference or []) if m]
+    if not a:
+        return {"affiches": 0, "erreurs": 0, "taux": None, "exemples": []}
+    bons, exemples = 0, []
+    for op, i0, i1, j0, j1 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if op == "equal":
+            bons += i1 - i0
+        elif i1 > i0 and len(exemples) < 12:
+            exemples.append({"affiche": " ".join(a[i0:i1]), "reference": " ".join(b[j0:j1])})
+    return {"affiches": len(a), "erreurs": len(a) - bons, "taux": round((len(a) - bons) / len(a), 3), "exemples": exemples}
 
 
 def du_proprietaire_texte(d: dict) -> bool:
