@@ -34,7 +34,22 @@ DEFAUT = {
                                                   # y est mis en attente pour cette raison (ex. plus d'ouverture propre)
               "attente_max_par_compte": 0,   # 0 = pas de plafond (décision du 01/01 au soir : des vidéos qui attendent le
                                              # propriétaire n'arrêtent jamais un compte entier) ; > 0 = plafond voulu
-              "reprises": []},             # « artiste/morceau » ou « artiste/morceau@compte » : un nouvel essai autorisé
+              "reprises": [],              # « artiste/morceau » ou « artiste/morceau@compte » : un nouvel essai autorisé
+              # 02/01 (audit de la réserve) : false = comme avant, une vidéo bloquée (paroles à relire, extraits communs)
+              # réduit le besoin de production de TOUT son compte. true = elle ne compte plus comme couverture : seul son
+              # morceau est freiné (mise en attente après des échecs répétés), les autres morceaux, artistes et campagnes
+              # peuvent être commandés. Aucun seuil de qualité n'est touché. Coupé par défaut.
+              "bloquees_hors_besoin": False,
+              # 02/01 (suite de l'audit), chacun coupé par défaut = comportement d'avant :
+              # une vidéo arrêtée au contrôle qualité (états « qualite », « duree ») compte dans le numéro de variante et dans
+              # le frein par morceau. Sans cela la même demande est recalculée à chaque passage puis retirée (« déjà livrée »).
+              "controle_dans_variantes": False,
+              # un défaut de PAROLES tient au morceau, pas au compte : le morceau attend sur tous les comptes.
+              "paroles_tous_comptes": False,
+              # une vidéo bloquée par décision du propriétaire ne consomme plus la matière de l'artiste (plafond par morceau).
+              "decision_hors_matiere": False,
+              # l'écran « lancements » ne montre que les montages réellement gardés, et l'alerte dit la vraie raison.
+              "lancements_reels": False},
 }
 NEUTRE = 0.5
 DELAI_MIN = timedelta(minutes=40)
@@ -128,6 +143,8 @@ CAUSES = (("controle_indisponible", ("contrôle du fichier exporté indisponible
           ("nudite", ("nudité",)), ("extraits", ("extraits trop proches", "autre version de cette vidéo")),
           ("decision", ("refusée par", "bloquée", "vérification demandée", "modification demandée", "validation personnelle")))
 CORRIGEABLES = {"ouverture", "synchronisation", "paroles_absentes"}      # une correction automatique existe (si elle est allumée)
+PAROLES = ("paroles_absentes", "paroles_incertaines")       # défauts qui tiennent au morceau, quel que soit le compte
+ARRETEES = ("qualite", "duree")                             # vidéo arrêtée au contrôle qualité avant la salle
 EN_VIE = {"pret": "publiables", "planifie": "publiables", "buffer": "programmees", "a_verifier": "programmees",
           "a_confirmer": "publiees", "publie": "publiees", "soumise": "publiees"}
 
@@ -169,6 +186,13 @@ def sante(cfg: dict, tableau: dict, clips: list[dict], decisions: dict, reg: dic
                 p["causes"].update(fam)
         else:
             k["inutilisables"] += 1
+            if st.get("controle_dans_variantes") is True and v["etat"] in ARRETEES and code in reg and c.get("artiste"):
+                # arrêtée au contrôle : un échec du morceau sur ce compte, compté par le frein comme une vidéo rouge
+                fam = ["duree"] if v["etat"] == "duree" else causes((c.get("controle_qualite") or {}).get("motifs")) or (
+                    ["ouverture"] if (c.get("ouverture") or {}).get("a_verifier") else ["controle_qualite"])
+                p = pistes.setdefault(((c["artiste"], reg[code]["morceau"]), nom), {"codes": [], "causes": Counter()})
+                p["codes"].append(code)
+                p["causes"].update(fam)
     libres = {str(x).lower() for x in st.get("reprises") or []}
     for ((artiste, morceau), nom), p in pistes.items():
         cause, n = max(p["causes"].items(), key=lambda x: x[1])
@@ -181,7 +205,12 @@ def sante(cfg: dict, tableau: dict, clips: list[dict], decisions: dict, reg: dic
     for (artiste, nom, cause), n in par_artiste.items():
         if n >= st["morceaux_meme_cause_artiste"] and f"{artiste}@{nom}".lower() not in libres and artiste.lower() not in libres:
             artistes[(artiste, nom)] = {"cause": cause, "morceaux": n}
-    return {"comptes": {n: dict(k) for n, k in comptes.items()}, "pistes": pistes, "artistes": artistes}
+    partout = {}
+    if st.get("paroles_tous_comptes") is True:      # paroles en défaut sur un compte : le même morceau attend partout
+        for ((artiste, morceau), nom), p in pistes.items():
+            if p["suspendue"] and p["cause"] in PAROLES and f"{artiste}/{morceau}".lower() not in libres:
+                partout.setdefault((artiste, morceau), {"cause": p["cause"], "comptes": []})["comptes"].append(nom)
+    return {"comptes": {n: dict(k) for n, k in comptes.items()}, "pistes": pistes, "artistes": artistes, "partout": partout}
 
 
 def besoins_comptes(cfg: dict, tableau: dict, plan: dict, en_production: dict, now: datetime, etat_stock: dict | None = None) -> dict:
@@ -214,7 +243,11 @@ def besoins_comptes(cfg: dict, tableau: dict, plan: dict, en_production: dict, n
                      and (tableau["videos"].get(x["code"]) or {}).get("niveau") == "rouge")
         # 01/01 au soir : une vidéo rouge ne compte JAMAIS dans la réserve (avant : au-delà de 15, elles la gonflaient).
         # Ce qui empêche de commander sans fin, c'est la mise en attente des morceaux qui échouent et le plafond du compte.
-        couvert = validees + n["examiner"] - rouges + prod + relire
+        # 02/01 (audit) : avec `stock.bloquees_hors_besoin`, seules les corrections DÉJÀ décidées gardent leur place ; les
+        # vidéos bloquées ne couvrent plus rien (58 vidéos bloquées couvraient 55 créneaux sur 60 : plus aucune commande).
+        hors_besoin = regles(cfg)["stock"].get("bloquees_hors_besoin") is True
+        garde = sum(1 for v in tableau["videos"].values() if v.get("correction_prevue") and v["compte"] == nom) if hors_besoin else relire
+        couvert = validees + n["examiner"] - rouges + prod + garde
         plus = sum(x for x in (r.get(k) for k in ("disponibles", "preparation")) if type(x) is int and x >= 0)
         total = obj72 + plus
         if plus:      # réserve au-delà des créneaux : le stock validé ou à examiner qui n'a pas trouvé de créneau compte aussi
@@ -238,6 +271,7 @@ def besoins_comptes(cfg: dict, tableau: dict, plan: dict, en_production: dict, n
                     "attente_humaine": attente, "plafond_attente": plein,
                     "programmees": n["buffer"], "confirmees": k.get("confirmees", 0), "validees": n["planifie"] + n["pret"],
                     "a_examiner": n["examiner"], "en_production": prod, "a_relire": relire,
+                    **({"bloquees_hors_besoin": relire - garde} if hors_besoin else {}),
                     "couvert_48h": sum(1 for x in lignes if x["etat"] != "examiner" and x["quand"] < now + timedelta(hours=48)),
                     "a_valider": max(0, obj48 - validees) if ouvert else 0,
                     "objectif": total, "horizon_h": r["couverture_heures"], "bloquees": rouges,
@@ -360,9 +394,10 @@ def pistes(camps: dict, evals: dict, sons: list[str], banque: dict, listes: dict
     return out, refus
 
 
-def plafond(p: dict, c: dict, r: dict, deja: int, vues_moyennes: float) -> int:
-    """Variantes possibles pour CE morceau maintenant : matière (≈ 13 s de l'artiste par vidéo), budget restant."""
-    matiere = max(1, int(p["secondes_artiste"] // 13)) - deja
+def plafond(p: dict, c: dict, r: dict, deja: int, vues_moyennes: float, hors_matiere: int = 0) -> int:
+    """Variantes possibles pour CE morceau maintenant : matière (≈ 13 s de l'artiste par vidéo), budget restant.
+    `hors_matiere` : vidéos comptées dans `deja` mais qui ne consomment pas la matière (bloquées par décision)."""
+    matiere = max(1, int(p["secondes_artiste"] // 13)) - max(0, deja - hors_matiere)
     tarif = par_1000(c)
     budget = math.ceil(float(c.get("budget_restant") or 0) / tarif * 1000 / max(vues_moyennes, 1000)) if tarif else 1
     if p.get("max"):
@@ -371,7 +406,8 @@ def plafond(p: dict, c: dict, r: dict, deja: int, vues_moyennes: float) -> int:
 
 
 def repartir(besoins: dict, lot: list[dict], camps: dict, scores: dict, stock: Counter, cfg: dict, perf: dict | None = None,
-             suspendues: set | None = None, secours: dict | None = None, now: datetime | None = None) -> list[dict]:
+             suspendues: set | None = None, secours: dict | None = None, now: datetime | None = None,
+             hors_matiere: Counter | None = None) -> list[dict]:
     """Attribue les vidéos UNE PAR UNE à la piste la plus utile à cet instant : le nombre de variantes découle de la
     note, de ce qui existe déjà et de la matière ; aucun nombre fixé d'avance. `stock` : {(morceau, compte): vidéos en vie}."""
     r = regles(cfg)
@@ -380,7 +416,7 @@ def repartir(besoins: dict, lot: list[dict], camps: dict, scores: dict, stock: C
     moy = sum(v.get("vues") or 0 for v in vids.values()) / len(vids) if vids else 0
     cle = lambda p: (p["artiste"], p["morceau"])  # noqa: E731
     total = lambda p: sum(n for (m, _), n in stock.items() if m == cle(p))  # noqa: E731
-    places = {id(p): plafond(p, camps[p["campagne"]], r, total(p), moy) for p in lot}
+    places = {id(p): plafond(p, camps[p["campagne"]], r, total(p), moy, (hors_matiere or {}).get(cle(p), 0)) for p in lot}
     faits, jobs = Counter(), {}
 
     def permis(p, nom):
@@ -493,18 +529,27 @@ def passage(cfg: dict, camps: dict, evals: dict, clips: list[dict], decisions: d
         cid for cid, c in camps.items() if exploitation.campagne_ok(c, jour)
         and (not c.get("comptes_compatibles") or nom in c["comptes_compatibles"])], now, bibliotheques, registre_natif)
     suspendues = {k for k, p in etat_stock["pistes"].items() if p["suspendue"]} | set(etat_stock["artistes"])
-    stock = Counter(prod_son)
+    suspendues |= {(m, nom) for m in etat_stock.get("partout") or {} for nom in tableau["comptes"]}
+    st = r["stock"]
+    stock, hors_matiere = Counter(prod_son), Counter()
     par_code = {c["code"]: c for c in clips if c.get("code")}
+    comptees = ("pret", "planifie", "buffer", "examiner", "paroles") + (ARRETEES if st.get("controle_dans_variantes") is True else ())
     for code, v in tableau["videos"].items():
-        if v["etat"] in ("pret", "planifie", "buffer", "examiner", "paroles") and code in par_code:
+        if v["etat"] in comptees and code in par_code and code in reg:
             stock[((par_code[code].get("artiste"), reg[code]["morceau"]), v["compte"])] += 1
-    jobs = repartir(besoins, lot, camps, scores, stock, cfg, perf, suspendues, secours, now)
+            if st.get("decision_hors_matiere") is True and (decisions.get(par_code[code].get("id")) or {}).get("statut") == "bloque":
+                hors_matiere[(par_code[code].get("artiste"), reg[code]["morceau"])] += 1
+    jobs = repartir(besoins, lot, camps, scores, stock, cfg, perf, suspendues, secours, now, hors_matiere)
     alertes = []
     for ((artiste, morceau), nom), p in sorted(etat_stock["pistes"].items(), key=lambda x: str(x[0])):
         if p["suspendue"]:
             alertes.append({"type": "morceau_suspendu", "compte": nom, "artiste": artiste, "morceau": morceau, "cause": p["cause"],
                             "codes": sorted(p["codes"]),
                             "texte": f"{nom} : {morceau} en attente, {len(p['codes'])} vidéo(s) bloquée(s) ({p['cause']})"})
+    for (artiste, morceau), x in sorted((etat_stock.get("partout") or {}).items()):
+        alertes.append({"type": "morceau_suspendu_partout", "artiste": artiste, "morceau": morceau, "cause": x["cause"],
+                        "texte": f"{morceau} en attente sur tous les comptes : paroles à régler ({x['cause']}), vu sur "
+                                 + ", ".join(sorted(x["comptes"]))})
     for (artiste, nom), a in sorted(etat_stock["artistes"].items()):
         alertes.append({"type": "artiste_suspendu", "compte": nom, "artiste": artiste, "cause": a["cause"],
                         "texte": f"{nom} : {artiste} en attente ({a['morceaux']} morceaux bloqués : {a['cause']})"})
@@ -533,6 +578,8 @@ def passage(cfg: dict, camps: dict, evals: dict, clips: list[dict], decisions: d
         lance = sum(j["nb"] for j in jobs if j["compte"] == nom)
         if b["a_produire"] > lance:
             pourquoi = "limite de ce passage atteinte" if jobs else "aucune campagne utilisable : " + ("; ".join(sorted(set(refus.values()))) or "aucune campagne active")
+            if st.get("lancements_reels") is True and jobs:
+                pourquoi = raison_du_manque(nom, jobs, r, suspendues)
             alertes.append({"type": "production", "compte": nom, "nombre": b["a_produire"] - lance,
                             "texte": f"{nom} : {b['a_produire'] - lance} vidéo(s) encore à trouver ({pourquoi})"})
     for code, x in complet["collisions"].items():
@@ -557,6 +604,36 @@ def preparer(jobs: list[dict], evals: dict, ambiance, duree: str) -> list[dict]:
     return out
 
 
+def raison_du_manque(nom: str, jobs: list[dict], r: dict, suspendues: set) -> str:
+    """Pourquoi un compte n'a pas tout son besoin dans ce passage : la limite du passage seulement si elle est atteinte."""
+    if sum(j["nb"] for j in jobs) >= r["videos_max_par_cycle"] or len(jobs) >= r["montages_max_par_cycle"]:
+        return "limite de ce passage atteinte"
+    morceaux = sum(1 for k in suspendues if k[1] == nom and isinstance(k[0], tuple))
+    artistes = sum(1 for k in suspendues if k[1] == nom and not isinstance(k[0], tuple))
+    if morceaux or artistes:
+        return " et ".join(x for x in (f"{morceaux} morceau(x) en attente" if morceaux else "",
+                                       f"{artistes} artiste(s) en attente" if artistes else "") if x) + " sur ce compte"
+    return "plus de morceau disponible pour ce compte (matière ou budget des campagnes)"
+
+
+def lancements_reels(p: dict, prepares: list[dict], gardes: list[dict], motif: str = "") -> None:
+    """Après les garde-fous de l'agence : note les montages réellement gardés et, pour les autres, la raison.
+    Ne change aucun calcul ; `pour_studio` n'affiche alors que les montages gardés."""
+    cle = lambda j: (j.get("campagne"), j.get("titre"), j.get("compte"))  # noqa: E731
+    tenus = Counter(cle(j) for j in gardes)
+    p["lancements"], p["lancements_retires"] = [], []
+    for j in prepares:
+        ligne = {k: j.get(k) for k in ("campagne", "titre", "compte", "nb", "note")}
+        if tenus[cle(j)] > 0:
+            tenus[cle(j)] -= 1
+            p["lancements"].append(ligne)
+        else:
+            p["lancements_retires"].append({**ligne, "raison": motif or "demande identique déjà livrée : la vidéo existe, elle n'est pas relancée"})
+    for x in p["lancements_retires"]:
+        p["alertes"].append({"type": "lancement_retire", "compte": x["compte"], "campagne": x["campagne"],
+                             "texte": f"{x['compte']} : {x['titre']} non lancé ({x['raison']})"})
+
+
 def pour_studio(p: dict) -> dict:
     """Vue enregistrée dans data/agence.json (privé), lue par Studio."""
     lignes = lambda x: [{"compte": l["compte"], "quand": l["quand"].isoformat(), "code": l["code"], "etat": l["etat"]}  # noqa: E731
@@ -566,4 +643,6 @@ def pour_studio(p: dict) -> dict:
             "a_couvrir": [{"compte": x["compte"], "quand": x["quand"].isoformat()} for x in p["planning_avec_examen"]["manquants"]],
             "classement": [{"campagne": k, **{x: v[x] for x in ("titre", "note", "detail", "incertitude", "eligible", "motif", "jours_utiles")}}
                            for k, v in p["classement"].items()],
-            "lancements": [{k: j[k] for k in ("campagne", "titre", "compte", "nb", "note")} for j in p["jobs"]]}
+            "lancements": p["lancements"] if "lancements" in p else
+            [{k: j[k] for k in ("campagne", "titre", "compte", "nb", "note")} for j in p["jobs"]],
+            **({"lancements_retires": p["lancements_retires"]} if "lancements_retires" in p else {})}
