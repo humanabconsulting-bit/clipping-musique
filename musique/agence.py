@@ -1417,6 +1417,12 @@ def alertes(clips: list[dict], decisions: dict, campagnes: dict, etat: dict, mai
     annulées automatiquement (campagne terminée), cas douteux à décider."""
     from .commun import DATA, lire
     l = []
+    try:      # incidents du chef (coupé par défaut) : apparition, relance si l'urgence monte, résolution, jamais répétés
+        from . import incidents
+        from .commun import reglages
+        l += incidents.lignes(reglages(), etat, maintenant_utc)
+    except Exception:  # noqa: BLE001 — une ligne d'incident ne bloque jamais la notification
+        pass
     vus = etat.setdefault("alertes_buffer", {})
     for nom, e in (lire(DATA / "comptes_buffer.json", {}) or {}).items():
         cle_etat = "ko" if e.get("ok") is False else "ok"
@@ -1681,9 +1687,12 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
             bilan=production.bilan_lancements(en_cours, clips), filtrer=utilisables,
             trouver=lambda cid, cle, t: audio_campagne(reg or {}, cid, cle, t, sons), autres=jobs)
         jobs = chef.preparer(res["chef"]["jobs"], evals, ambiance, duree_cible()) if assets else []
+        prepares = chef.preparer(res["chef"]["jobs"], evals, ambiance, duree_cible())
         jobs = [j for j in jobs if not deja_livree(j, clips, inventaire["videos"])]
         # 2e passage, compte connu : même extrait le même jour sur l'autre compte (seule la piste morceau + compte est retenue)
         jobs = retirer_prealable(jobs, evals, cfg, etat, maintenant_utc, compter=actif, bilans=res.setdefault("prealable", []), **prealable)
+        if chef.regles(cfg)["stock"].get("lancements_reels") is True:      # affichage seulement : montages réellement gardés
+            chef.lancements_reels(res["chef"], prepares, jobs, "" if assets else "liste des fichiers indisponible à ce passage")
     jobs = [] if v2 and not assets else jobs if v2 else retirer_echecs(jobs, evals, clips, passages or [], interruptions, moteur, images, maintenant_utc)
     if not v2:
         jobs = jobs[: a["montages_max_par_passage"]]
@@ -1831,6 +1840,8 @@ def cycle(cfg: dict, campagnes: dict, clips: list[dict], decisions: dict, etat: 
             etat["exploitation"] = bilan
             if v2:
                 etat["chef"] = chef.pour_studio(res["chef"])
+                from . import incidents      # coupé par défaut : rien n'est écrit sans `agence.chef.incidents.actif`
+                incidents.appliquer(cfg, etat, res["chef"], campagnes, clips, decisions, maintenant_utc)
                 for x in res["chef"]["planning_avec_examen"]["lignes"]:     # horaire PROPOSÉ (rien n'est programmé ici)
                     d = decisions.setdefault(next(c["id"] for c in clips if c.get("code") == x["code"]), {})
                     if x.get("nouveau") and not (d.get("reporte_le") and (d.get("horaire_propose") or "") > maintenant_utc.isoformat()):
