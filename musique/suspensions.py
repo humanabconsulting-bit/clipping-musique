@@ -17,6 +17,9 @@ from pathlib import Path
 
 COMPOSANTS = ("participation", "ressources", "production", "programmation", "publications", "soumissions")
 ENSEMBLE = "ensemble"
+# 02/01 : interrupteurs de confort, chacun à part. Jamais compris dans « ensemble » ni dans la prudence d'un fichier perdu :
+# lire le site et le Drive ne publie, ne produit et ne soumet rien. Seul un arrêt demandé explicitement les coupe.
+FACULTATIFS = ("drive", "campagnes", "statistiques")
 
 
 def initialise(nom: str, data: Path | None = None) -> bool:
@@ -45,6 +48,17 @@ def charger(data: Path | None = None) -> set[str]:
     except (ValueError, KeyError, TypeError, AttributeError, OSError):
         return set(COMPOSANTS)
     return set(COMPOSANTS) if ENSEMBLE in out else out & set(COMPOSANTS)
+
+
+def facultatifs(data: Path | None = None) -> set[str]:
+    """Interrupteurs de confort coupés explicitement. Fichier absent ou illisible : aucun (`charger` gère la prudence)."""
+    if data is None:
+        from .commun import DATA as data
+    try:
+        c = json.loads((Path(data) / "suspensions.json").read_text(encoding="utf-8"))["composants"]
+        return {k for k in FACULTATIFS if isinstance(c.get(k), dict) and c[k].get("suspendu") is True}
+    except (ValueError, KeyError, TypeError, AttributeError, OSError):
+        return set()
 
 
 def commandes(data: Path | None = None) -> list[dict]:

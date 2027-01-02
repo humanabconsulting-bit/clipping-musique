@@ -37,6 +37,7 @@ async function executer(nom, travail, { argv, env = process.env, sortie, sortir 
   try {
     const reglages = C.reglages2424();
     C.verifierActif(reglages);
+    C.verifierLecture(nom);
     if (opts['session-renouvelee']) {
       C.leverVerrouSession(cheminJournal);
       journal('verrou_session_leve', { par: 'proprietaire' });

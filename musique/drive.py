@@ -772,6 +772,9 @@ def main(argv=None) -> int:
     if "ressources" in suspensions.charger(DATA):
         print("Récupération des ressources suspendue dans Clipping Studio : rien n'est importé")
         return 0
+    if "drive" in suspensions.facultatifs(DATA):
+        print("Importation Drive suspendue dans l'application : rien n'est importé")
+        return 0
     api = Drive.depuis_env()
     if api is None:
         print("Dépôt Drive pas encore connecté : secret GDRIVE_SA_JSON absent")

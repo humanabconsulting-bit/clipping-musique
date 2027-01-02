@@ -307,6 +307,8 @@ def services(cfg: dict, d: dict, now: datetime) -> dict:
                        "publications": ("publications",), "soumissions": ("soumissions",)}.items():
         for k in cles if comp in arrets else ():
             out[k] = {**out[k], "etat": "pause", "info": "Suspendu dans Clipping Studio"}
+    if "drive" in suspensions.facultatifs(d.get("DATA")) and "drive" in out:
+        out["drive"] = {**out["drive"], "etat": "pause", "info": "Importation suspendue dans l'application"}
     return out
 
 

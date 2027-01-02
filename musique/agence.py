@@ -109,8 +109,11 @@ def avec_arrets(cfg: dict, a: dict) -> dict:
 
 def arrets_vus(a: dict, le: str, par: str) -> dict:
     """Preuve relue par l'application : arrêts réellement pris en compte par CE passage, et quand."""
+    from . import suspensions
+    from .commun import DATA
     return {"le": le, "par": par, "pause": vrai(a["pause"]), "comptes": list(a["comptes_en_pause"]),
-            "campagnes": list(a["campagnes_en_pause"]), "composants": list(a["suspendus"])}
+            "campagnes": list(a["campagnes_en_pause"]), "composants": list(a["suspendus"]),
+            "facultatifs": sorted(suspensions.facultatifs(DATA))}
 
 
 # ------------------------------------------------------------------------------------------ commandes

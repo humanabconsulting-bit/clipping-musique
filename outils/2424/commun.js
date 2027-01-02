@@ -111,6 +111,16 @@ function verifierSuspension(composant, doc) {
   }
 }
 
+/** Lectures coupées une par une depuis l'application (02/01) : seulement sur demande explicite, jamais par « ensemble » ni par prudence. */
+const LECTURES = { 'lire-campagnes': 'campagnes', 'lire-campagne': 'campagnes', 'lire-gains': 'statistiques', 'lire-publications': 'statistiques' };
+function verifierLecture(nom) {
+  const k = LECTURES[nom];
+  const d = k ? lireJSON(fichier('suspensions.json'), null) : null;
+  if (d && d.composants && d.composants[k] && d.composants[k].suspendu === true) {
+    throw new ArretDemande(`lecture « ${k} » suspendue dans l'application`);
+  }
+}
+
 function base2424(env = process.env) {
   return (env.BASE_2424 || BASE_PAR_DEFAUT).replace(/\/+$/, '');
 }
@@ -177,6 +187,6 @@ function leverVerrouSession(chemin = FICHIERS.journal()) {
 
 module.exports = {
   BASE_PAR_DEFAUT, FICHIERS, Erreur2424, ArretDemande, SessionExpiree, PageChangee, ActionBloquee,
-  lireJSON, ecrireJSON, reglages2424, enSimulation, verifierActif, verifierSuspension, suspensionsInitialisees, base2424, masquer, creerJournal, sauverJournal,
+  lireJSON, ecrireJSON, reglages2424, enSimulation, verifierActif, verifierSuspension, verifierLecture, suspensionsInitialisees, base2424, masquer, creerJournal, sauverJournal,
   verrouSession, poserVerrouSession, leverVerrouSession,
 };

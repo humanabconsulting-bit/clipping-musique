@@ -71,3 +71,21 @@ test('arrêts d\'urgence : jamais initialisés = actif, disparus après initiali
     }
   }
 });
+
+test('lectures coupées une par une : seulement sur demande explicite, aucun navigateur ouvert', async () => {
+  const dir = F.preparerDonnees({});
+  F.environnement(dir, 'http://127.0.0.1:9', {});
+  const poser = (c) => C.ecrireJSON(path.join(dir, 'data', 'suspensions.json'), { composants: c });
+  poser({ campagnes: { suspendu: true } });
+  for (const n of ['lire-campagnes', 'lire-campagne']) assert.throws(() => C.verifierLecture(n), C.ArretDemande);
+  for (const n of ['lire-gains', 'lire-publications', 'lire-essai', 'participer']) C.verifierLecture(n);
+  poser({ statistiques: { suspendu: true }, campagnes: { suspendu: false } });
+  for (const n of ['lire-gains', 'lire-publications']) assert.throws(() => C.verifierLecture(n), C.ArretDemande);
+  C.verifierLecture('lire-campagnes');
+  poser({ ensemble: { suspendu: true } });
+  C.verifierLecture('lire-gains');
+  let lance = false;
+  poser({ statistiques: { suspendu: true } });
+  const r = await require('../lancer').executer('lire-gains', async () => { lance = true; }, { argv: [], sortie: () => {}, sortir: false });
+  assert.equal(r.ok, false); assert.equal(r.erreur.code, 'ARRET'); assert.equal(lance, false);
+});
