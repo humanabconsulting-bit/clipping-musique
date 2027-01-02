@@ -340,17 +340,17 @@ def test_son_fourni_en_ressource_reste_automatique():
 
 
 def test_tolerance_erreurs_paroles():
-    """Jusqu'à 20 % d'erreurs sur les mots affichés : acceptable (signalé) ; au-delà, ou erreur grave : jamais automatique."""
-    assert validation.DEFAUT["erreurs_paroles_max"] == 0.20
+    """Jusqu'à 25 % (règle du propriétaire portée de 20 à 25 % le 02/01) d'erreurs sur les mots affichés : acceptable (signalé) ; au-delà, ou erreur grave : jamais automatique."""
+    assert validation.DEFAUT["erreurs_paroles_max"] == 0.25
     m = validation.erreurs_paroles("un deux trois quatre cinq six sept huit neuf dix".split(), "un deux troie quatre cinq six sept huit neuf dix onze".split())
     assert (m["affiches"], m["erreurs"], m["taux"]) == (10, 1, 0.1) and m["exemples"][0] == {"affiche": "trois", "reference": "troie"}
     assert validation.erreurs_paroles([], ["a"])["taux"] is None
     assert niv(clip())["niveau"] == "vert"                                      # aucune mesure : rien ne change
-    ok = niv(clip(paroles_erreurs={"taux": 0.2}))
+    ok = niv(clip(paroles_erreurs={"taux": 0.25}))
     assert ok["niveau"] == "orange" and "toléré" in ok["avertissements"][0]
     assert niv(clip(paroles_erreurs={"taux": 0.0}))["niveau"] == "vert"
-    trop = niv(clip(paroles_erreurs={"taux": 0.21}))
-    assert trop["niveau"] == "rouge" and any("21 %" in x for x in trop["motifs"])
+    trop = niv(clip(paroles_erreurs={"taux": 0.26}))
+    assert trop["niveau"] == "rouge" and any("26 %" in x for x in trop["motifs"])
     assert niv(clip(paroles_erreurs={"taux": 0.05, "graves": ["x"]}))["niveau"] == "rouge"
     assert niv(clip(paroles_erreurs={"taux": None}))["niveau"] == "rouge"
     assert not any("erreur" in x for x in niv(clip(paroles_erreurs={"taux": 0.5}), {"paroles_ok": True})["motifs"])

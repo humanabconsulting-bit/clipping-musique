@@ -20,7 +20,7 @@ ETAPES = ("production", "controle_qualite", "validation", "programmation", "publ
 DEFAUT = {"actif": False, "arret": False, "humaine_obligatoire": False,
           "production": True, "controle_qualite": True, "validation": True, "programmation": True, "publication": True,
           "correction": False, "tentatives_correction": 2, "niveaux_publiables": ["vert", "orange"],
-          "erreurs_paroles_max": 0.20,   # part d'erreurs tolérée sur les mots AFFICHÉS de l'extrait (mesure `paroles_erreurs` de la vidéo)
+          "erreurs_paroles_max": 0.25,   # part d'erreurs tolérée sur les mots AFFICHÉS de l'extrait (mesure `paroles_erreurs` de la vidéo)
           "ouverture_artiste": True,     # la vidéo doit commencer par l'artiste, preuve exigée sur le fichier exporté
           "ouverture_artiste_seul": False,   # 01/01 : 1re image non confirmée acceptée si une seule personne, sur une source du seul artiste
           # conditions strictes de cette acceptation (01/01 au soir) — planchers : on peut durcir, jamais assouplir

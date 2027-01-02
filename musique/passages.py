@@ -234,9 +234,10 @@ def passage_reference(trouve: dict, analyse: dict, duree_min: float, duree_max: 
     return p
 
 
-def passage_force(debut: float, fin: float, analyse: dict) -> dict:
-    """Passage imposé (debut/fin donnés) : recalé sur la mesure la plus proche."""
-    bornes = mesures(analyse) + [analyse["duree"]]
+def passage_force(debut: float, fin: float, analyse: dict, sur_temps: bool = False) -> dict:
+    """Passage imposé (debut/fin donnés) : recalé sur la mesure la plus proche (`sur_temps` : sur le temps le plus
+    proche, pour placer bout à bout des extraits qui ne se recouvrent jamais)."""
+    bornes = (list(analyse["beats"]) if sur_temps else mesures(analyse)) + [analyse["duree"]]
     a = min(bornes, key=lambda t: abs(t - debut))
     b = min([t for t in bornes if t > a] or [fin], key=lambda t: abs(t - fin))
     return {"debut": round(a, 2), "fin": round(b, 2), "score": 1.0, "type": "impose", "details": {"impose": True}}

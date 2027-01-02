@@ -299,7 +299,7 @@ def _passage_prioritaire(params: dict, fiche: dict, analyse: dict, audio: Path, 
     if d0 is None or d1 is None or d1 <= d0:
         (d0, d1), origine = _plage(son.get("passage_impose", "")), "campagne"
     if d0 is not None and d1 is not None and d1 > d0:
-        p = passages.passage_force(d0, d1, analyse)
+        p = passages.passage_force(d0, d1, analyse, sur_temps=origine == "impose" and bool(params.get("sur_temps")))
         p["source_passage"] = origine
         log(f"Passage {'imposé' if origine == 'impose' else 'de la campagne'} : {mmss(p['debut'])} → "
             f"{mmss(p['fin'])} (recalé sur la mesure)")
@@ -608,6 +608,12 @@ def _choix_base(c: dict, source: Path, segs: list, params: dict, cfg: dict, fich
     candidats = sorted(range(1, len(segs)), key=lambda k: -segs[k][2])
     # plans de la base dont le texte incrusté ne peut pas sortir du cadre (suivi actif seulement) : un extrait à leur place
     a_texte = _plans_base_a_texte(c, source, segs, cfg, log, fiche_base.get("centre_visage"))
+    # première image choisie à la main dans la vidéo de base : ce moment n'est jamais remontré plus loin
+    nom_ouv, _, t_ouv = str(params.get("ouverture_a") or "").rpartition("@")
+    if nom_ouv == source.name:
+        t_ouv, d_ouv = float(t_ouv), segs[0][1] - segs[0][0]
+        a_texte = set(a_texte) | {k for k, (x, y, _) in enumerate(segs)
+                                  if k and c["debut"] + x < t_ouv + d_ouv + 0.2 and t_ouv - 0.2 < c["debut"] + y}
     if a_texte:
         candidats = [k for k in candidats if k in a_texte] + [k for k in candidats if k not in a_texte]
         n_ext = max(n_ext, len(a_texte))
@@ -940,6 +946,10 @@ def _ouvrir_sur_artiste(c: dict, choix: list[dict], params: dict, cfg: dict, qmi
         t = float(t)
         p = next((p for p in plans if p["nom"].split("#")[0] == nom and float(p.get("debut") or 0) <= t
                   and t + d <= float(p.get("debut") or 0) + float(p.get("duree") or 0)), None)
+        base = next((x["plan"] for x in choix if x.get("origine") == "base" and x["nom"] == nom), None)
+        if not p and base:                # mode base : moment choisi dans la vidéo de base elle-même (elle n'est pas dans la banque)
+            p = dict(base, nom=nom, debut=0.0, duree=float(montage.infos_video(Path(visuels.chemin_plan(base)))["duree"]))
+            p = p if t + d <= p["duree"] else None
         if not p or variantes.chevauche(dedans.get(p["nom"], []), t - float(p.get("debut") or 0), d):
             raise RuntimeError(f"ouverture demandée impossible : {params['ouverture_a']} (absente, trop courte ou déjà utilisée)")
         vue = ouverture.a_cet_instant(ouverture.analyser(Path(visuels.chemin_plan(p))), t)
@@ -949,7 +959,7 @@ def _ouvrir_sur_artiste(c: dict, choix: list[dict], params: dict, cfg: dict, qmi
                           "seul": vue["seul"], "net": bool(vue["net"]), "choisie": True, "identite": "choisie", "motif": "" if vue["net"] else "vérifier que le visage est assez visible sur la première image"}
         log(f"   ouverture choisie : {nom} à {t} s (visage {vue['taille']})")
         return [{"nom": p["nom"], "plan": dict(p, centre_visage=vue["centre"]), "depart": round(t - float(p.get("debut") or 0), 2),
-                 "duree": round(d, 3), "origine": "artiste"}] + choix[1:]
+                 "duree": round(d, 3), "origine": "base" if p.get("origine") == "base" else "artiste"}] + choix[1:]
     neuf = ouverture.choisir(plans, d, visuels.chemin_plan, analyses, variantes.ouvertures(memes),
                              [(x.get("empreinte") or {}).get("debut") for x in tous], variantes.empreinte_source,
                              seul, pris=dedans, log=log, exclus=ecritures.exclus_ouverture(plans, corriges),
@@ -1398,6 +1408,8 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log, essais: list | 
     else:
         # mode base : une coupe à chaque mesure (rythme de l'exemple) ; sinon 2 mesures max
         segs = montage_beat.coupes(analyse, c["debut"], c["fin"], pas_max=1 if c["mode"] == "base" else 2)
+        if params.get("sur_temps") and len(segs) > 1 and segs[0][1] - segs[0][0] < 1.0:
+            segs[:2] = [(segs[0][0], segs[1][1], segs[1][2])]      # passage calé sur un temps : jamais un 1er plan trop court
         qmin = params.get("qualite_min")
         qmin = int(qmin if qmin not in (None, "") else cfg.get("qualite_min_px", 720))
         for essai in range(4):
@@ -1772,6 +1784,7 @@ def main() -> int:
     p.add_argument("--paroles", default="", help="fichier .txt ou .lrc (Release « entrees »)")
     p.add_argument("--debut", default="", help="forcer un passage, ex. 1:12")
     p.add_argument("--fin", default="", help="forcer un passage, ex. 1:40")
+    p.add_argument("--sur-temps", dest="sur_temps", action="store_true", help="passage forcé recalé sur le temps, pas sur la mesure")
     p.add_argument("--reference", default="", help="son TikTok / vidéo populaire (Release « entrees ») : le passage "
                    "entendu est retrouvé dans le morceau (priorité 2)")
     p.add_argument("--visuels", default="", choices=["", "banque", "artiste", "generale", "reacts", "tout", "clip_artiste", "pexels"])
