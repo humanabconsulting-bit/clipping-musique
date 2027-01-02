@@ -2085,6 +2085,12 @@ def main(argv=None) -> int:
             (etat.get("exploitation") or {}).get("videos"), lire(DATA / "reservations_extraits.json", []), now)})
         ecrire(fc, camp_fichier)
         ecrire(DECISIONS, decisions)
+        try:      # 02/01 : fiches stratégiques des campagnes, pour l'application (lecture seule, jamais bloquant)
+            from . import bilan_campagnes
+            bilan_campagnes.ecrire_bilan(cfg, camp_fichier["campagnes"], clips, decisions, lire(DATA / "banque.json", {}) or {}, reg or {}, perf or {},
+                                         (etat.get("chef") or {}).get("classement"), now)
+        except Exception as e:  # noqa: BLE001
+            print("fiches stratégiques non mises à jour :", type(e).__name__)
         ecrire(DATA / "agence.json", etat)
         try:      # chantier 3 : remontages standards demandés dans Studio (coupé par défaut : liste seulement)
             from . import releves, remontage
