@@ -173,3 +173,37 @@ Réglages nouveaux, tous facultatifs (absents = comportement d'avant) :
 Pourquoi pas une transmission automatique de tous les secrets (`toJSON(secrets)`) : elle donnerait à chaque tâche TOUS les
 secrets du dépôt (jeton des données compris), dans un dépôt dont les journaux sont publics. Des noms réservés d'avance donnent le
 même confort (aucun fichier à modifier pour un nouveau compte) sans élargir ce que chaque tâche reçoit.
+
+## 10. Stratégie hybride (02/01) — `musique/hybride.py`
+
+Ne concerne que les comptes dont `chaines[].strategie.principale` vaut `bibliotheque_native`. Aucun compte de ce type
+(cas des réglages d'aujourd'hui) = rien n'est lu ni modifié.
+
+| Situation du compte | Ce que fait le chef |
+|---|---|
+| interrupteur `comptes.bibliotheque_native.actif` absent ou coupé | aucun montage commandé, alerte « stratégie » avec le motif |
+| interrupteur ouvert, connecteur sans version « avec » (`bibliotheque_native.CONNECTEUR_AVEC` à `False`, cas actuel) | aucun montage commandé, alerte avec le motif |
+| opérationnelle, vidéos natives conformes et autorisées | natives d'abord ; aucun montage pour cette campagne |
+| bibliothèque absente, vide, durablement inaccessible, rien d'exploitable, publication directe interdite | montage de secours pour CETTE campagne seulement |
+| publication directe inconnue | bloquée, question posée (alerte), aucune bascule |
+| bibliothèque passagèrement inaccessible, version « avec » pas encore inventoriée (`inventaire_avec` absent) | on attend, aucune bascule |
+
+La couleur préférée (bleu) ne départage que des vidéos de qualité égale : elle n'écarte ni ne retarde jamais une vidéo.
+`CONNECTEUR_AVEC` passe à `True` dans le même changement que la lecture de la version « avec » par le connecteur, qui
+devra écrire l'inventaire vidéo par vidéo dans `inventaire_avec` (nom, onglet, version, taille, durée, son, texte).
+
+Réglages ajoutés sur une chaîne (tous absents = comportement d'avant) :
+
+- `reserve_jours` : réserve propre au compte (7 jours × 3 par jour = 21 créneaux). Absente : objectif commun
+  `agence.chef.objectifs.couverture_heures`. Les marges communes `disponibles` et `preparation` s'ajoutent comme pour
+  les autres comptes.
+- `priorite_nouvelles_campagnes: {"jours": N, "bonus": B}` : pour ce compte, la note d'une campagne détectée
+  (`decouverte_le`) depuis moins de N jours est multipliée par `1 + B × (1 − âge / N)`. Une campagne plus ancienne garde
+  sa note entière : elle reste servie. Sans ce réglage, le chef classe les campagnes sans tenir compte de leur date de
+  détection (potentiel, rémunération, urgence de fin, matière, historique, budget).
+- `production_apres_les_autres` (déjà décrit au § 9) : la place « découverte » du passage se calcule désormais sans le
+  besoin de ce compte, et ses montages sont rangés après ceux des autres comptes.
+
+Vidéo pilote : `--identite <profil>` pose `essai` sur la vidéo (`musique/run.py`) ; une vidéo d'essai n'est jamais
+planifiée (`exploitation.diagnostic` → « essai »), jamais envoyée à Buffer (`controles.publiable`), rattachée à aucun
+compte (`controles.compte_du_style`) et n'a donc jamais de lien à soumettre.

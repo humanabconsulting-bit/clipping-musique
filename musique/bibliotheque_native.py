@@ -11,7 +11,8 @@ sous-titres ; la version « avec » reste à lui faire lire avant toute mise en 
 
 Règles :
   - interrupteur `comptes.bibliotheque_native.actif` absent ou autre que true → le module répond toujours
-    « montage personnalisé » (comportement d'aujourd'hui) ;
+    « montage personnalisé » ; le chef, lui, ne commande alors rien pour un compte dont c'est la stratégie principale
+    (musique/hybride.py : on n'installe pas le secours à la place de la stratégie principale) ;
   - publication directe : il faut une autorisation EXPLICITE sur la campagne (`bibliotheque.publication_directe`
     à true). Inconnue = bloquée, jamais supposée ; false = interdite ;
   - seules les vidéos avec sous-titres, techniquement bonnes (mêmes seuils que musique/bibliotheque.classer) et
@@ -19,7 +20,8 @@ Règles :
   - préférence : qualité d'abord, puis paroles animées au milieu de l'image, puis couleur préférée (bleu par défaut).
     La couleur ne départage que des vidéos de qualité égale : elle n'écarte ni ne retarde jamais une vidéo ;
   - bascule vers le montage personnalisé (stratégie secondaire du compte) si la bibliothèque est absente, vide,
-    durablement inaccessible ou sans vidéo exploitable.
+    durablement inaccessible, sans vidéo exploitable, ou si la publication directe est interdite. Publication directe
+    inconnue : bloquée, question posée, aucune bascule.
 États d'une vidéo, toujours distincts : prevue → validee → programmee_buffer → publiee → soumise.
 """
 from __future__ import annotations
@@ -29,6 +31,10 @@ from datetime import datetime, timedelta
 from . import bibliotheque, fiches_comptes
 
 NATIVE, MONTAGE = fiches_comptes.NATIVE, fiches_comptes.MONTAGE
+# Le connecteur (outils/2424/bibliotheque/connecteur.js + musique/bibliotheque.py) ne liste et ne télécharge aujourd'hui que
+# la version « sans » sous-titres. Tant que ce n'est pas True, la stratégie native n'est opérationnelle pour aucun compte
+# (musique/hybride.py) : à passer à True dans le même changement que la lecture de la version « avec ».
+CONNECTEUR_AVEC = False
 ETATS = ("prevue", "validee", "programmee_buffer", "publiee", "soumise")
 DEFAUT = {
     "actif": False,
@@ -221,9 +227,12 @@ def decider(cfg: dict, compte: str, cid: str, campagne: dict, biblio: dict | Non
     if etat != "presente":
         return bascule("bibliotheque_" + etat)
     directe = publication_directe(campagne)
+    if directe == "inconnue":
+        # 02/01 (décision du propriétaire) : inconnue = bloquée + question. Rien n'est supposé et on ne bascule PAS en
+        # silence vers le montage personnalisé : la campagne attend la réponse.
+        return {**vide, "mode": None, "motif": "publication_directe_inconnue", "a_confirmer": True}
     if directe != "autorisee":
-        # inconnue : rien n'est supposé ; le compte continue avec sa stratégie secondaire et la question est posée
-        return bascule("publication_directe_" + directe, a_confirmer=directe == "inconnue")
+        return bascule("publication_directe_" + directe)
     deja = prises(registre_natif)
     ecartees, bonnes = [], []
     for v in biblio["inventaire"]:
