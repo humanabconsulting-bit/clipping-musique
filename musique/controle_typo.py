@@ -3,10 +3,20 @@ from hashlib import sha256
 from pathlib import Path
 import math
 
-REFERENCES = {"clipgamebybon4":"M0176", "clipsgamebybon1":"A6"}
+def reference_du_compte(compte, cfg=None):
+    """Référence typographique du compte, d'après son écriture dans les réglages (`identites`). None = compte à vérifier."""
+    from .comptes_regles import reference_typo
+    return reference_typo(cfg, compte)
 
-def diagnostic(compte, preuve, fichier):
-    ref = REFERENCES.get(str(compte).lower().lstrip("@"))
+
+def _bleu(ref):
+    """Teinte de l'écriture bleue (même modèle que l'orange A6) si `ref` en est une, sinon None."""
+    from .bleu_a6 import TEINTES
+    return TEINTES.get(ref)
+
+
+def diagnostic(compte, preuve, fichier, cfg=None):
+    ref = reference_du_compte(compte, cfg)
     if not ref:
         return "COMPTE_A_VERIFIER"
     if not isinstance(preuve, dict) or not preuve or not fichier:
@@ -24,8 +34,12 @@ def diagnostic(compte, preuve, fichier):
     if ref=="M0176":
         from .texte import PROFIL_CALLI_ROSE_MASTER as P   # source unique du profil MASTER
         attendu.update(police=P["police"], couleur=P["couleur"], halo=P["halo"], mots=P["mots"])
-    else:
+    elif _bleu(ref):                                       # bleu : mêmes exigences que l'orange A6, sa couleur
+        attendu.update(couleur=_bleu(ref)["coeur"],halos=2,animation=[107,100,80])
+    elif ref=="A6":
         attendu.update(couleur="#FF4D00",halos=2,animation=[107,100,80])
+    else:
+        return "COMPTE_A_VERIFIER"
     if not attendu.keys() <= preuve.keys() or "largeur_texte" not in preuve:
         return "A_VERIFIER"
     largeur = preuve["largeur_texte"]

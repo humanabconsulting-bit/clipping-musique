@@ -26,7 +26,8 @@ class Base(unittest.TestCase):
                         lien_tiktok=lien(), soumission_2424="A_SOUMETTRE")
         self.camp = dict(statut="REJOINTE", statut_site="en_cours", budget_restant=100, date_fin="2031-04-01", brief_complet=True)
         self.d = dict(clips=[dict(code="M1", id="1")], decisions={"1": self.dec}, campagnes={"campagnes": {"C": self.camp}},
-                      publications={"publications": {}}, soumissions={})
+                      publications={"publications": {}}, soumissions={},
+                      reglages={"chaines": [{"nom": "@clipgamebybon4", "service": "tiktok"}, {"nom": "@clipsgamebybon1"}]})
         self.lot = [dict(code="M1", campagne="C", lien=lien())]
         self.cmd = []
 

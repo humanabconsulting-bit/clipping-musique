@@ -41,6 +41,20 @@ def organisations() -> list[dict]:
     return gql("query { account { organizations { id name } } }")["account"]["organizations"]
 
 
+def organisation_de(buffer_id: str, client=None) -> str:
+    """Identifiant de l'organisation qui porte cette chaîne. Une seule organisation (cas de tous les comptes en place) :
+    c'est elle, sans autre appel. Plusieurs : celle où la chaîne est trouvée, sinon la première comme avant."""
+    orgs = (client.organisations if client else organisations)()
+    if len(orgs) > 1 and buffer_id:
+        for o in orgs:
+            try:
+                if any(c.get("id") == buffer_id for c in (client.canaux if client else canaux)(o["id"])):
+                    return o["id"]
+            except Exception:  # noqa: BLE001 — organisation illisible : on regarde la suivante
+                continue
+    return orgs[0]["id"]
+
+
 def canaux(org_id: str) -> list[dict]:
     q = """query C($organizationId: OrganizationId!) {
       channels(input: { organizationId: $organizationId }) { id name service }

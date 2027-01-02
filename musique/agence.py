@@ -39,6 +39,7 @@ from zoneinfo import ZoneInfo
 from . import rallonge, production, controles, recuperation, sources, strategie
 from .commun import simplifier
 
+HEURES_DEFAUT = ["15:30", "18:30", "21:00"]      # créneaux d'un compte sans `heures` (planning et publication : même défaut)
 DEFAUT = {
     "actif": False,                    # le chef d'agence écrit ses décisions
     "pause": False,                    # pause générale : plus rien de nouveau (montages, participations, approbations)
@@ -1000,7 +1001,7 @@ def proposer_horaire(c: dict, chaine: dict, decisions: dict, apres: datetime, tz
             pris.add(t.replace(second=0, microsecond=0))
             sons.setdefault(t.date(), set()).add(d.get("son") or "")
     son = f"{c['artiste']}/{c.get('titre_son', '')}"
-    heures = [str(h) if ":" in str(h) else f"{int(h):02d}:00" for h in chaine.get("heures") or ["15:30", "18:30", "21:00"]]
+    heures = [str(h) if ":" in str(h) else f"{int(h):02d}:00" for h in chaine.get("heures") or HEURES_DEFAUT]
     debut = apres.astimezone(tz) + timedelta(hours=2)
     for k in range(jours):
         jour = debut.date() + timedelta(days=k)
@@ -1060,7 +1061,7 @@ def attribuer_comptes(jobs, evals, cfg, clips, decisions, campagnes, a, en_cours
     reserve = {n: [] for n in ouverts}
     for c in clips:
         d = decisions.get(c["id"], {})
-        style = controles.compte_du_style(c)
+        style = controles.compte_du_style(c, cfg)
         nom = d.get("chaine") or d.get("chaine_prevue") or c.get("compte_cible") or (f"@{style}" if style else "")
         # seules les vidéos encore exploitables comptent (campagne ouverte, fichier présent…) : diagnostic du stock
         utile = etats[c["code"]]["etat"] in ("pret", "planifie", "buffer", "examiner", "paroles", "sans_compte") \

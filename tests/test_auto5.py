@@ -4,7 +4,7 @@ class Auto(unittest.TestCase):
     def setUp(self):
         self.now='2027-01-02T18:00:00Z'
         self.mode=dict(auto=True,par='proprietaire',source='studio',revision='R',le='2027-01-02T12:00:00Z')
-        self.d=dict(clips=[dict(code='M1',id='1')],decisions={'1':dict(chaine='@clipgamebybon4',publie_le='2027-01-02T14:00:00Z',lien_verifie_le=self.now,soumission_2424='A_SOUMETTRE')})
+        self.d=dict(clips=[dict(code='M1',id='1')],decisions={'1':dict(chaine='@clipgamebybon4',publie_le='2027-01-02T14:00:00Z',lien_verifie_le=self.now,soumission_2424='A_SOUMETTRE')},reglages={'chaines':[{'nom':'@clipgamebybon4'}]})
         self.items=[dict(code='M1',campagne='A',lien='https://www.tiktok.com/@clipgamebybon4/video/1234567890123456789')]
     def choix(self,cmd=None):
         return s.candidats_auto(self.d,self.items,cmd or [],self.mode,self.now)

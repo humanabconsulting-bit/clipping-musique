@@ -359,7 +359,13 @@ def _charger():
         "publications": lire(DATA / "publications_2424.json", {}),
         "soumissions": lire(DATA / "soumissions_2424.json", {}),
         "mode": lire(DATA / "mode_soumission.json", {}),
+        "reglages": _reglages(),          # comptes connus (chaines) : règle des soumissions automatiques
     }
+
+
+def _reglages():
+    from .commun import reglages
+    return reglages()
 
 
 def _journaliser(DATA, entrees):

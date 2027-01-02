@@ -19,6 +19,16 @@ jobs:
     env:
       BUFFER_API_KEY_MUSIQUE: ${{ secrets.BUFFER_API_KEY_MUSIQUE }}
       BUFFER_API_KEY_BON1: ${{ secrets.BUFFER_API_KEY_BON1 }}
+      # Comptes suivants : noms réservés d'avance (secret absent = vide, sans effet). Ajouter un compte = créer le secret
+      # du numéro libre suivant, sans toucher à ce fichier. Jamais affichés : variables d'environnement seulement.
+      BUFFER_API_KEY_COMPTE3: ${{ secrets.BUFFER_API_KEY_COMPTE3 }}
+      BUFFER_API_KEY_COMPTE4: ${{ secrets.BUFFER_API_KEY_COMPTE4 }}
+      BUFFER_API_KEY_COMPTE5: ${{ secrets.BUFFER_API_KEY_COMPTE5 }}
+      BUFFER_API_KEY_COMPTE6: ${{ secrets.BUFFER_API_KEY_COMPTE6 }}
+      BUFFER_API_KEY_COMPTE7: ${{ secrets.BUFFER_API_KEY_COMPTE7 }}
+      BUFFER_API_KEY_COMPTE8: ${{ secrets.BUFFER_API_KEY_COMPTE8 }}
+      BUFFER_API_KEY_COMPTE9: ${{ secrets.BUFFER_API_KEY_COMPTE9 }}
+      BUFFER_API_KEY_COMPTE10: ${{ secrets.BUFFER_API_KEY_COMPTE10 }}
       I_CMD: ${{ inputs.commande }}
     steps:
       - uses: actions/checkout@v4
@@ -28,7 +38,9 @@ jobs:
       - run: |
           pip install -q requests
           if [ "$I_CMD" = "connexion" ]; then
-            for K in BUFFER_API_KEY_MUSIQUE BUFFER_API_KEY_BON1; do
+            # tous les secrets Buffer transmis et non vides ; seuls leurs NOMS sont lus ici, jamais leur valeur
+            for K in $(env | grep -o '^BUFFER_API_KEY_[A-Z0-9_]*' | sort -u); do
+              [ -n "${!K}" ] || continue
               python -m musique.buffer --cle "$K" connexion || echo "COMPTE ${K#BUFFER_API_KEY_} : clé refusée ou absente"
             done
           else

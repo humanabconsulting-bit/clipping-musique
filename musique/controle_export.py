@@ -26,6 +26,8 @@ def part_lettres(img, identite: str) -> float:
     r, g, b = img[..., 0], img[..., 1], img[..., 2]
     if identite in ("neon_rouge", "orange_kinetic"):
         m = (r > 190) & (g < 150) & (b < 90) & (r - g > 90)
+    elif identite == "neon_bleu":                # bleu électrique (#1F9BFF) : bleu dominant et vif, rouge faible
+        m = (b > 190) & (r < 110) & (b - r > 110) & (g > 90) & (b - g > 40)
     elif identite == "calligraphie_rose":
         m = (r > 195) & (r - g > 28) & (b > g - 6) & (g > 110) & (r - b > 8)
     else:
@@ -43,7 +45,7 @@ def lettres_blanches(img) -> bool:
 
 
 def mot_visible(img, identite: str) -> bool:
-    return part_lettres(img, identite) >= 0.0012 or identite in ("neon_rouge", "orange_kinetic") and lettres_blanches(img)
+    return part_lettres(img, identite) >= 0.0012 or identite in ("neon_rouge", "orange_kinetic", "neon_bleu") and lettres_blanches(img)
 
 
 def instants(mots: list, duree: float, combien: int = 12) -> list[float]:

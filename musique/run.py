@@ -1041,11 +1041,21 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
     # 27/12 : identité visuelle du COMPTE de destination (connu avant le montage). Profil « orange_kinetic »
     # (@clipsgamebybon1) seulement si activé, ou demandé exprès (--identite) pour un essai ; sinon style habituel.
     ident = identite_du_compte(cfg, params.get("compte", ""), params.get("identite", ""))
+    if ident.get("bloque"):            # 02/01 : plus jamais de rose par défaut pour un compte sans identité active
+        raise RuntimeError(ident["bloque"])
     texte.IDENTITE, texte.ENERGIE = {}, None
+    style_note = ""
     if c["mode"] != "react" and ident.get("profil") in ("orange_kinetic", "neon_rouge"):
         style = ident["profil"]
         texte.IDENTITE = {k: v for k, v in ident.items() if k not in ("profil", "actif")}
         texte.ENERGIE = energie_voix(audio_p)
+    elif c["mode"] != "react" and ident.get("profil") == "neon_bleu":
+        # 02/01 : écriture bleue = le moteur de l'orange A6, mêmes réglages, seules les quatre couleurs changent
+        from . import bleu_a6
+        style, style_note = "neon_rouge", bleu_a6.PROFIL
+        texte.IDENTITE = bleu_a6.identite(ident.get("teinte") or bleu_a6.TEINTE_RETENUE)
+        texte.ENERGIE = energie_voix(audio_p)
+        c["teinte"] = ident.get("teinte") or bleu_a6.TEINTE_RETENUE
     c["compte_cible"] = params.get("compte", "") or c.get("compte_cible", "")
     c["identite"] = ident.get("profil", "calligraphie_rose")
     for k in ("demande", "variante"):      # 28/12 : traçabilité des variantes (identifiant unique de la demande)
@@ -1061,7 +1071,7 @@ def monter_un(c: dict, params: dict, cfg: dict, etat: dict, log) -> Path:
                                 y_paroles=react.Y_PAROLES_REACT, y_credit=react.Y_CREDIT_REACT)
     else:
         # style des paroles par mode (réglage styles_paroles) : karaoké jaune en bas, ou « deux couleurs » au milieu
-        c["style_paroles"] = style
+        c["style_paroles"] = style_note or style
         couleurs = (cfg.get("couleurs_neon") or ["#FFFFFF", "#81D8D0"]) if style == "neon" else \
             (cfg.get("couleurs_paroles") or ["#FFFFFF", "#33B5FF", "#0B3D91"])
         ass = texte.fichier_ass(d / "texte.ass", duree, c["accroche"], _credit_video(cfg, fiche), mots,
@@ -1197,7 +1207,7 @@ def _controle_typo(c: dict, cfg: dict, fini) -> None:
     try:
         from . import controle_typo
         compte = (c.get("compte_cible") or "").lower().lstrip("@")
-        ref = "A6" if "clipsgamebybon1" in compte else "M0176" if "clipgamebybon4" in compte else None
+        ref = controle_typo.reference_du_compte(compte, cfg)      # d'après l'identité du compte dans les réglages
         if not ref:
             c["typo_diag"] = "COMPTE_A_VERIFIER"
             return
@@ -1205,6 +1215,10 @@ def _controle_typo(c: dict, cfg: dict, fini) -> None:
         if profil in ("neon_rouge", "orange_kinetic"):          # style orange réellement appliqué
             reglage = {"reference": ref, "coeur": "#FF4D00", "halos": 2,
                        "animation": [107, 100, 80], "centre": True, "lettre_bord": 1.6}
+        elif profil == "neon_bleu":                              # style bleu réellement appliqué (teinte notée au rendu)
+            from . import bleu_a6
+            reglage = {"reference": c.get("teinte") or "", "coeur": (bleu_a6.TEINTES.get(c.get("teinte")) or {}).get("coeur"),
+                       "halos": 2, "animation": [107, 100, 80], "centre": True, "lettre_bord": 1.6}
         elif profil == "calligraphie_rose":                      # style rose réellement appliqué
             from .texte import PROFIL_CALLI_ROSE_MASTER as P     # SOURCE UNIQUE du profil MASTER
             reglage = {"reference": ref, "police": P["police"], "couleur": P["couleur"],
@@ -1445,8 +1459,16 @@ def identite_du_compte(cfg: dict, compte: str, force: str = "") -> dict:
     if force:      # un autre profil que celui du compte : ses propres réglages par défaut, pas ceux du compte
         return {**fiche, "profil": force} if fiche.get("profil") == force else {"profil": force}
     if fiche.get("actif") is True and fiche.get("profil"):
+        if fiche["profil"] == "neon_bleu":
+            from . import bleu_a6
+            if (fiche.get("teinte") or bleu_a6.TEINTE_RETENUE) != bleu_a6.TEINTE_RETENUE:      # seule teinte validée et contrôlée
+                return {"profil": "", "bloque": f"compte {compte} : teinte bleue non validée dans son identité, montage refusé"}
         return fiche
-    return {"profil": "calligraphie_rose"}
+    if not str(compte or "").strip():
+        return {"profil": "calligraphie_rose"}      # aucun compte demandé : style habituel, comme avant
+    # 02/01 : un compte sans identité ACTIVE ne monte plus jamais en rose par défaut
+    return {"profil": "", "bloque": f"compte {compte} sans identité visuelle active dans les réglages (« identites », "
+                                    "actif: true) : montage refusé, aucune écriture par défaut"}
 
 
 def energie_voix(audio: Path):
@@ -1499,7 +1521,7 @@ def main() -> int:
     p.add_argument("--composition", default="", choices=["", "A", "B", "C", "D", "E", "F"],
                    help="composition imposée (docs/REGLES_ARTISTIQUES.md) ; vide = choisie selon le morceau et les variantes")
     p.add_argument("--compte", default="", help="compte TikTok de destination (choisit l'identité visuelle)")
-    p.add_argument("--identite", default="", choices=["", "calligraphie_rose", "orange_kinetic", "neon_rouge"],
+    p.add_argument("--identite", default="", choices=["", "calligraphie_rose", "orange_kinetic", "neon_rouge", "neon_bleu"],
                    help="forcer un profil graphique (essais)")
     p.add_argument("--football", default="", choices=["", "A1", "A2", "B"],
                    help="format Football : A1 artiste puis joueur, A2 alternance, B football intégral (mode son)")

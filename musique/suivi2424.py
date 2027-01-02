@@ -11,7 +11,6 @@ from __future__ import annotations
 import re
 from datetime import datetime, timedelta, timezone
 
-COMPTES_MUSIQUE = ("@clipgamebybon4", "@clipsgamebybon1")
 ACTIVES = {"REJOINTE", "CONTENUS_DISPONIBLES", "MONTAGE_EN_COURS", "EN_ATTENTE_VALIDATION", "APPROUVEE",
            "PROGRAMMEE", "PUBLIEE", "SOUMISE", "SUIVIE"}
 REPRISES_H = (0, 0, 12, 22)      # attente après 0, 1, 2, 3 échecs AVANT le clic (jamais après un clic)
@@ -115,6 +114,8 @@ def candidats_auto(d: dict, lot: list[dict], commandes: list[dict], mode, mainte
     if not now or not mode_valide(mode, now):
         return {}
     exclus = {x.lower() for x in mode.get("comptes_exclus") or []}
+    from .comptes_regles import comptes_musique
+    connus = comptes_musique(d.get("reglages"))          # comptes des réglages : un compte inconnu n'est jamais soumis
     ids = {x["code"]: x["id"] for x in d["clips"]}
     camps = (d.get("campagnes") or {}).get("campagnes", {})
     out = {}
@@ -123,7 +124,7 @@ def candidats_auto(d: dict, lot: list[dict], commandes: list[dict], mode, mainte
         compte = str(dec.get("chaine") or "").lower()
         pub, verif = instant(dec.get("publie_le")), instant(dec.get("lien_verifie_le"))
         camp = camps.get(it["campagne"], {})
-        if (compte not in COMPTES_MUSIQUE or compte in exclus or compte_du_lien(it["lien"]) != compte
+        if (compte not in connus or compte in exclus or compte_du_lien(it["lien"]) != compte
                 or not pub or not verif or not pub <= verif <= now
                 or dec.get("soumission_2424") != "A_SOUMETTRE" or camp.get("brief_complet") is False
                 or any(dec.get(k) for k in ("echec_publication", "opposition", "doublon", "verification_requise",

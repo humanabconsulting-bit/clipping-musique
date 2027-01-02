@@ -224,6 +224,11 @@ def besoins_comptes(cfg: dict, tableau: dict, plan: dict, en_production: dict, n
             ouvert_prod = False
         else:
             ouvert_prod = ouvert
+        # 02/01 : un compte sans identité visuelle ACTIVE ne reçoit aucune commande (son montage serait refusé : plus
+        # jamais de rose par défaut). Ne joue que si les réglages ont des identités ; celles des comptes en place existent.
+        sans_identite = bool(cfg.get("identites")) and not run_identite(cfg, nom)
+        if sans_identite:
+            ouvert_prod = False
         out[nom] = {"operationnel": ouvert, "connexion": k.get("connexion"), "objectif_48h": obj48, "objectif_72h": obj72,
                     "attente_humaine": attente, "plafond_attente": plein,
                     "programmees": n["buffer"], "confirmees": k.get("confirmees", 0), "validees": n["planifie"] + n["pret"],
@@ -232,7 +237,15 @@ def besoins_comptes(cfg: dict, tableau: dict, plan: dict, en_production: dict, n
                     "a_valider": max(0, obj48 - validees) if ouvert else 0,
                     "objectif": total, "horizon_h": r["couverture_heures"], "bloquees": rouges,
                     "a_produire": max(0, total - couvert) if ouvert_prod else 0}
+        if sans_identite:
+            out[nom]["identite_manquante"] = True
     return out
+
+
+def run_identite(cfg: dict, nom: str) -> bool:
+    """Le compte a-t-il une identité visuelle active (réglages + modifications de Studio) ?"""
+    from .run import identite_du_compte
+    return not identite_du_compte(cfg, nom).get("bloque")
 
 
 # ---------------------------------------------------------------- classement des campagnes
@@ -386,15 +399,20 @@ def repartir(besoins: dict, lot: list[dict], camps: dict, scores: dict, stock: C
         reste[nom] -= 1
 
     limite = min(r["videos_max_par_cycle"], sum(reste.values()))
+    # 02/01 : un compte marqué `production_apres_les_autres` (nouveau compte, réserve vide) ne passe qu'une fois les autres
+    # comptes servis : son gros besoin ne retire rien aux comptes en place. Aucun compte marqué = ordre habituel.
+    apres = {str(ch.get("nom")) for ch in cfg.get("chaines") or [] if ch.get("production_apres_les_autres") is True}
     if r["decouverte"] and limite >= 4:                # découverte : le meilleur morceau jamais essayé a une place
         neufs = [(scores[p["campagne"]]["note"], -i, p) for i, p in enumerate(lot) if not total(p)]
-        nom = max(reste, key=reste.get)
+        nom = max([n for n in reste if n not in apres] or reste, key=reste.get)
         neufs = [x for x in neufs if permis(x[2], nom)]
         if neufs:
             ajouter(max(neufs, key=lambda x: x[:2])[2], nom)
             next(iter(jobs.values()))["decouverte"] = True
     while sum(faits.values()) < limite:
         choix = [(reste[n], valeur(p, n), -i, p, n) for n in reste if reste[n] > 0 for i, p in enumerate(lot) if permis(p, n)]
+        if apres:
+            choix = [x for x in choix if x[4] not in apres] or choix
         if not choix:
             break
         _, _, _, p, nom = max(choix, key=lambda x: x[:3])
@@ -483,6 +501,8 @@ def passage(cfg: dict, camps: dict, evals: dict, clips: list[dict], decisions: d
         if b["a_valider"]:
             alertes.append({"type": "validation", "compte": nom, "nombre": b["a_valider"], "disponibles": b["a_examiner"],
                             "texte": f"{nom} : il manque {b['a_valider']} vidéo(s) validée(s) pour 48 h ({b['a_examiner']} à examiner)"})
+        if b.get("identite_manquante"):
+            alertes.append({"type": "identite", "compte": nom, "texte": f"{nom} : aucune identité visuelle active, aucun montage commandé"})
         if b["a_relire"]:
             alertes.append({"type": "paroles", "compte": nom, "nombre": b["a_relire"],
                             "texte": f"{nom} : {b['a_relire']} vidéo(s) attendent la relecture des paroles"})
