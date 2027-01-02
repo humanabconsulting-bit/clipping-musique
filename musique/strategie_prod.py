@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from .commun import CONFIG, reglages
+from .commun import CONFIG, DATA, lire, reglages
 
 DEFAUT = {
     "actif": False,
@@ -30,6 +30,38 @@ DEFAUT = {
     "creneaux_verrouilles": [],            # « compte|2027-01-03T15:30 » (heure de France) ou « compte|2027-01-03 »
 }
 _cache: dict = {}
+_ordres: dict = {}
+
+
+def preferences(commandes: list, prioritaires, verrous) -> tuple[list, list]:
+    """Choix faits dans l'application, par-dessus les réglages : la commande la plus récente fait foi. Ordre mal formé : ignoré."""
+    camp, crens = {x: True for x in prioritaires or []}, {x: True for x in verrous or []}
+    for c in sorted((c for c in commandes or [] if isinstance(c, dict)), key=lambda c: str(c.get("le") or "")):
+        cible, valeur = c.get("cible"), c.get("valeur")
+        if not isinstance(cible, str) or not cible or not isinstance(valeur, bool):
+            continue
+        if c.get("action") == "campagne_prioritaire":
+            camp[cible] = valeur
+        elif c.get("action") == "verrouiller_creneau":
+            try:
+                quand = datetime.strptime(str(c.get("creneau")), "%Y-%m-%dT%H:%M")
+            except ValueError:
+                continue
+            crens[f"{cible}|{quand:%Y-%m-%dT%H:%M}"] = valeur
+    return sorted(k for k, v in camp.items() if v), sorted(k for k, v in crens.items() if v)
+
+
+def _commandes() -> list:
+    f = DATA / "commandes_studio.json"
+    try:
+        m = f.stat().st_mtime_ns
+    except OSError:
+        return []
+    if _ordres.get("m") != m:
+        brut = lire(f, {"commandes": []}) or {}
+        _ordres.update(m=m, l=[c for c in brut.get("commandes", []) if isinstance(c, dict)
+                               and c.get("action") in ("campagne_prioritaire", "verrouiller_creneau")])
+    return _ordres["l"]
 
 
 def regles(cfg: dict | None = None) -> dict:
@@ -44,7 +76,10 @@ def regles(cfg: dict | None = None) -> dict:
         cfg = _cache["cfg"]
     s = ((cfg or {}).get("agence") or {}).get("strategie")
     s = s if isinstance(s, dict) else {}
-    return {**DEFAUT, **s, "poids": {**DEFAUT["poids"], **(s.get("poids") or {})}}
+    r = {**DEFAUT, **s, "poids": {**DEFAUT["poids"], **(s.get("poids") or {})}}
+    if ordres := _commandes():
+        r["campagnes_prioritaires"], r["creneaux_verrouilles"] = preferences(ordres, r["campagnes_prioritaires"], r["creneaux_verrouilles"])
+    return r
 
 
 def active(partie: str, cfg: dict | None = None) -> bool:

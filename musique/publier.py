@@ -24,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import agence, buffer, chef, cloud, comptes, controles, envois, exploitation, registre, releves, retraits, suivi, suspensions, validation
+from . import agence, buffer, chef, cloud, comptes, controles, envois, exploitation, registre, releves, retraits, strategie_prod, suivi, suspensions, validation
 from .commun import CLIPS, DATA, DECISIONS, artiste, ecrire, lire, maintenant, reglages
 
 ALERTE_MARQUE = ("⚠ {code} : {artiste} est en « contenu de marque » : l'API Buffer ne permet pas (à notre "
@@ -553,6 +553,90 @@ def remplacer_code(nouvelle: str, ancienne: str, client=None) -> None:
     ecrire(DECISIONS, decisions)
 
 
+def reorganiser(cfg: dict, clips_l: list[dict], decisions: dict, now: datetime, echanger=None) -> tuple[list[dict], bool]:
+    """02/01 : une campagne nouvelle (ou rendue prioritaire) prend un créneau d'une campagne moins prioritaire, qui reçoit le
+    prochain créneau libre. « proposer » : noté, rien n'est modifié ; « auto » : fait. Un post déjà dans Buffer n'est échangé que par
+    `remplacer_code` (contrôles complets, retrait PROUVÉ) : un seul par passage. Rend (déplacements, fichiers réécrits)."""
+    r = strategie_prod.regles(cfg)
+    mode = r["reorganisation"]
+    if not r["actif"] or mode not in ("proposer", "auto") or not chef.actif(cfg):
+        return [], False
+    ag = agence.regl(cfg, agence.charger_commandes())
+    if agence.vrai(ag.get("pause")) or {"programmation", "publications"} & set(ag["suspendus"]):
+        return [], False
+    v = exploitation.vue(cfg, clips_l, decisions, now)
+    tz, par_code = chef.PARIS, {c["code"]: c for c in clips_l if c.get("code")}
+    dec = lambda code: decisions.get((par_code.get(code) or {}).get("id")) or {}  # noqa: E731
+    comptes_ok = {n for n, k in v["tableau"]["comptes"].items() if k["ok"] is True and not k["pause"]}
+    occupes, candidates = [], []
+    for code, x in v["tableau"]["videos"].items():
+        d, compte = dec(code), x["compte"]
+        if compte not in comptes_ok or code not in v["registre"]:
+            continue
+        q = datetime.fromisoformat(d["prevu_le"]).astimezone(tz) if d.get("prevu_le") else None
+        if x["etat"] in ("buffer", "planifie") and q:
+            occupes.append({"compte": compte, "quand": q, "code": code, "campagne": d.get("campagne"), "etat": x["etat"],
+                            "deplacee": d.get("deplacee", 0), "verrou": bool(d.get("reporte_le") or d.get("remplace"))})
+        if x["etat"] in ("pret", "planifie") and not x.get("double") and d.get("campagne") and not d.get("reporte_le"):
+            if not validation.refus_envoi(cfg, par_code[code], d, compte, "programmation", v["camps"].get(d["campagne"])) \
+                    and not controles.publiable(par_code[code], artiste(cfg, par_code[code]["artiste"]), dict(d, chaine=compte)):
+                candidates.append({"code": code, "compte": compte, "campagne": d["campagne"], "quand": q})
+    pris = {(x["compte"], x["quand"]) for x in occupes}
+    dates = {x["code"]: registre.jour(x["quand"]) for x in occupes}
+
+    def compatible(code, compte, quand):
+        fin = str((v["camps"].get(dec(code).get("campagne")) or {}).get("date_fin") or "")[:10]
+        return not (fin and quand.date().isoformat() > fin) and \
+            not registre.du_jour({**v["registre"][code], "compte": compte}, registre.jour(quand), v["registre"], dates)
+
+    def libre_apres(compte, quand, recus):
+        return next((t for t in exploitation.creneaux(v["tableau"]["comptes"][compte], now, 24 * 7)
+                     if t > quand and (compte, t) not in pris and t not in recus), None)
+    faits, buffer_fait, memoire = [], False, lire(DATA / "deplacements.json", {}) or {}
+    histo = memoire.setdefault("historique", [])
+    for x in strategie_prod.deplacements(cfg, occupes, candidates, v["camps"], now, compatible, libre_apres):
+        ligne = {"le": maintenant(), "compte": x["compte"], "nouvelle": x["nouvelle"], "ancienne": x["ancienne"],
+                 "ancien_horaire": x["quand"].astimezone(timezone.utc).isoformat(timespec="seconds"),
+                 "nouvel_horaire": x["nouvel_horaire"].astimezone(timezone.utc).isoformat(timespec="seconds"),
+                 "motif": x["motif"], "etat": "propose", "detail": ""}
+        if mode == "auto" and x["etat"] == "buffer":
+            if buffer_fait:
+                continue                      # un seul échange dans Buffer par passage : le suivant attendra
+            buffer_fait = True
+            ecrire(DECISIONS, decisions)      # remplacer_code relit les fichiers : il doit voir l'état courant
+            try:
+                (echanger or remplacer_code)(x["nouvelle"], x["ancienne"])
+                ligne["etat"] = "fait"
+            except SystemExit as e:           # refusé : rien n'a été touché, ou l'ancienne a repris sa place
+                ligne.update(etat="refuse", detail=str(e)[:200])
+            frais = lire(DECISIONS, {})
+            decisions.clear()
+            decisions.update(frais)
+            if ligne["etat"] == "fait" and not dec(x["nouvelle"]).get("buffer"):
+                ligne.update(etat="refuse", detail="la nouvelle n'est pas entrée dans Buffer : l'ancienne a repris sa place")
+            if ligne["etat"] == "fait" and dec(x["ancienne"]).get("prevu_le"):
+                ligne["nouvel_horaire"] = dec(x["ancienne"])["prevu_le"]
+        elif mode == "auto":                  # rien dans Buffer pour l'ancienne : simple échange du planning
+            dn, da = dec(x["nouvelle"]), dec(x["ancienne"])
+            son = lambda c: f"{c['artiste']}/{c.get('titre_son', '')}"  # noqa: E731
+            dn.update(chaine=x["compte"], son=son(par_code[x["nouvelle"]]), prevu_le=ligne["ancien_horaire"], maj=maintenant(),
+                      legende=dn.get("legende") or par_code[x["nouvelle"]].get("legende", ""))
+            da.update(prevu_le=ligne["nouvel_horaire"], maj=maintenant())
+            ligne["etat"] = "fait"
+        if ligne["etat"] == "fait":
+            da = dec(x["ancienne"])
+            da["deplacee"] = int(da.get("deplacee") or 0) + 1
+        faits.append(ligne)
+        print(f"{'✔' if ligne['etat'] == 'fait' else '•'} déplacement {ligne['etat']} : {x['nouvelle']} prend le créneau de {x['ancienne']}")
+    # une proposition identique n'est pas répétée à chaque passage
+    vues = {(h["nouvelle"], h["ancienne"], h["ancien_horaire"], h["etat"]) for h in histo}
+    nouvelles = [h for h in faits if (h["nouvelle"], h["ancienne"], h["ancien_horaire"], h["etat"]) not in vues]
+    if nouvelles:
+        memoire["historique"] = (histo + nouvelles)[-500:]
+        ecrire(DATA / "deplacements.json", memoire)
+    return faits, buffer_fait
+
+
 def reprendre_retraits(decisions: dict, chaines: list[dict], supprimer=None, lire_post=None) -> list[str]:
     """Retraits Buffer refusés ou en erreur (`buffer_a_retirer`) : réessayés à chaque passage, jusqu'à preuve.
     Le post est relu d'abord : déjà parti → signalé (jamais dit « retiré ») ; encore en file → supprimé. Une erreur
@@ -687,6 +771,11 @@ def main(planning_seul: bool = False) -> None:
         print(f"validation automatique non faite : {type(e).__name__}")
     n = planifier(cfg, clips_l, decisions, maintenant_utc)
     print(f"Planning : {n} nouvelle(s) vidéo(s) planifiée(s)")
+    if not planning_seul and cfg.get("publication_auto"):
+        try:      # 02/01 : campagnes nouvelles d'abord (coupé par défaut) ; un échec ne bloque jamais la publication
+            reorganiser(cfg, clips_l, decisions, maintenant_utc)
+        except Exception as e:  # noqa: BLE001
+            print(f"réorganisation du planning non faite : {type(e).__name__}")
     if not planning_seul:
         if not cfg.get("publication_auto"):
             print("Publication automatique désactivée (publication_auto = false) : planning seulement")
