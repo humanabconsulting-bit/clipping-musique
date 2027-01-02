@@ -554,7 +554,10 @@ def intervalles(ecrits: list[dict], duree: float, cadre, largeur: int, hauteur: 
         principal = max(lot, key=lambda e: (e["fin"] - e["debut"]) * (2 if e["type"] in ("titre", "paroles", "zone") else 1))
         fiche = {"debut": round(a, 2), "fin": round(b, 2), "raison": RAISONS[principal["type"]], "type": principal["type"],
                  "confiance": round(float(np.mean([e["confiance"] for e in lot])), 2),
-                 "zones": [e["zone"] for e in lot][:4]}
+                 "zones": [e["zone"] for e in lot][:4],
+                 # 02/01 : horaire propre de CHAQUE zone (marge comprise). Des sous-titres qui se suivent ne forment qu'un long
+                 # intervalle : sans cela, un texte vu une fois au milieu comptait pour tout l'intervalle
+                 "zones_datees": [dict(e["zone"], debut=round(max(a, e["debut"] - marge), 2), fin=round(min(b, e["fin"] + marge), 2)) for e in lot]}
         cadre_propre = recadrage(lot, [c for c in conservees if c["debut"] < b and a < c["fin"]], cadre, largeur, hauteur, centre, regl)
         if cadre_propre:
             fiche["recadrage"] = cadre_propre

@@ -339,9 +339,12 @@ def textes_relatifs(analyse_ecritures: dict | None, debut: float, duree: float) 
     """Analyse gardée de musique/ecritures.py → écritures du passage [debut, debut + duree], en temps relatifs."""
     out = []
     for f in (analyse_ecritures or {}).get("a_exclure") or []:
-        a, b = float(f["debut"]) - debut, float(f["fin"]) - debut
-        if b > 0 and a < duree and f.get("zones"):
-            out.append({"debut": round(max(a, 0.0), 3), "fin": round(min(b, duree), 3), "zones": f["zones"]})
+        datees = f.get("zones_datees")                     # horaire propre de chaque zone ; analyse plus ancienne : tout l'intervalle
+        lot = [(z["debut"], z["fin"], [{k: z[k] for k in ("x", "y", "l", "h")}]) for z in datees] if datees else [(f["debut"], f["fin"], f.get("zones"))]
+        for d, e, zones in lot:
+            a, b = float(d) - debut, float(e) - debut
+            if b > 0 and a < duree and zones:
+                out.append({"debut": round(max(a, 0.0), 3), "fin": round(min(b, duree), 3), "zones": zones})
     return out
 
 
