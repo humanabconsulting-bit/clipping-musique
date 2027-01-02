@@ -491,6 +491,26 @@ def annuler_codes(codes: str, raison: str = "", clips_l: list | None = None, dec
         ecrire(DECISIONS, decisions)
 
 
+def _envoi_impossible(cfg: dict, c: dict, d: dict, compte: str, creneau: datetime, now: datetime) -> list[str]:
+    """Ce qui empêcherait `programmer` d'envoyer la vidéo maintenant : vérifié AVANT de retirer l'ancienne de Buffer, sinon le
+    créneau resterait vide (ni la nouvelle ni l'ancienne ne pourraient y entrer)."""
+    ag = agence.regl(cfg, agence.charger_commandes())
+    pb = []
+    if agence.vrai(ag.get("pause")):
+        pb.append("pause générale")
+    if {"publications", "programmation"} & set(ag["suspendus"]):
+        pb.append("publications ou programmation suspendues")
+    if compte in ag["comptes_en_pause"]:
+        pb.append("compte en pause")
+    if d.get("campagne") in ag["campagnes_en_pause"] or d.get("campagne") in campagnes_finies():
+        pb.append("campagne en pause ou terminée")
+    if d.get("opposition") or suspendue(d) or d.get("envoi_a_verifier"):
+        pb.append(f"{c.get('code')} est refusée, suspendue ou a un envoi à vérifier")
+    if creneau > now + timedelta(hours=cfg.get("fenetre_heures", 6)):
+        pb.append("créneau encore trop loin pour que la nouvelle entre dans Buffer")
+    return pb
+
+
 def remplacer_code(nouvelle: str, ancienne: str, client=None) -> None:
     """La vidéo `nouvelle`, prête et conforme, prend le créneau de `ancienne`, qui reste validée et reçoit le prochain
     créneau libre. Rien n'est retiré de Buffer avant que la nouvelle ait passé TOUS les contrôles ; si elle n'entre
@@ -522,6 +542,7 @@ def remplacer_code(nouvelle: str, ancienne: str, client=None) -> None:
             lire(DATA / "medias.json", {}), lire(DATA / "empreintes_sources.json", {})))
         if registre.du_jour({**fiches[nouvelle], "compte": nom}, registre.jour(creneau), fiches):
             pb.append(f"{nouvelle} est trop proche d'une vidéo du même jour")
+        pb += _envoi_impossible(cfg, n, dn, nom, creneau, now)
     if pb:
         raise SystemExit("remplacement refusé, rien n'a été touché : " + " ; ".join(pb))
     buffer.CLE = ch.get("buffer_cle", "BUFFER_API_KEY_MUSIQUE")

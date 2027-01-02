@@ -141,3 +141,28 @@ def test_retrait_non_prouve_rien_n_est_remplace(monde):
     with pytest.raises(SystemExit):
         publier.remplacer_code("M0001", "M0002", Buffer({"p": {"status": "scheduled"}}, refuse=True))
     assert dec["a"]["buffer"] and not dec["n"].get("prevu_le")
+
+
+@pytest.mark.parametrize("regles,campagne,finies,extra", [
+    ({"pause": True}, None, set(), {}), ({"suspendus": ["publications"]}, None, set(), {}), ({"suspendus": ["programmation"]}, None, set(), {}),
+    ({"comptes_en_pause": ["@a"]}, None, set(), {}), ({"campagnes_en_pause": ["k"]}, "k", set(), {}), ({}, "k", {"k"}, {}),
+    ({}, None, set(), {"opposition": True}), ({}, None, set(), {"envoi_a_verifier": {"motif": "x"}})])
+def test_envoi_impossible_l_ancienne_reste_dans_buffer(monde, regles, campagne, finies, extra):
+    """02/01 : arrêt, pause ou doute → refusé AVANT le retrait, sinon le créneau resterait vide."""
+    dec, _, mp = monde
+    dec["n"].update(extra, campagne=campagne)
+    mp.setattr(publier.agence, "regl", lambda *a: {"pause": False, "suspendus": [], "comptes_en_pause": [], "campagnes_en_pause": [], **regles})
+    mp.setattr(publier, "campagnes_finies", lambda: finies)
+    b = Buffer({"p": {"status": "scheduled"}})
+    with pytest.raises(SystemExit, match="rien n'a été touché"):
+        publier.remplacer_code("M0001", "M0002", b)
+    assert not b.supprimes and dec["a"]["buffer"]
+
+
+def test_creneau_hors_fenetre_l_ancienne_reste_dans_buffer(monde):
+    dec, quand, mp = monde
+    dec["a"]["prevu_le"] = (quand + timedelta(hours=9)).isoformat()
+    b = Buffer({"p": {"status": "scheduled"}})
+    with pytest.raises(SystemExit, match="trop loin"):
+        publier.remplacer_code("M0001", "M0002", b)
+    assert not b.supprimes
