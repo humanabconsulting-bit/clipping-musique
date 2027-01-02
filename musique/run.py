@@ -552,6 +552,47 @@ def _choisir_libres(plans, segs, c, mots, cfg, recents, deja, autres, emp, log, 
         return choix
 
 
+_ECRITURES_BASE: dict = {}      # analyses des écritures de la vidéo de base, gardées le temps du montage
+
+
+def _ecritures_base(source: Path, cfg: dict, regl: dict) -> dict | None:
+    """Écritures connues de la vidéo de base (registre), sinon analysées si `ecritures_base` = "analyser". None = inconnues."""
+    from . import ecritures
+    if source.name not in _ECRITURES_BASE:
+        a = (ecritures._fiches_registre(lire(DATA / "medias.json", {}) or {}).get(ecritures.lieu("entrees", source.name)) or {}).get("ecritures")
+        if not a and regl["ecritures_base"] == "analyser":
+            a = ecritures.analyser(source, regl=ecritures.reglage(cfg))
+        _ECRITURES_BASE[source.name] = a if isinstance(a, dict) else None
+    return _ECRITURES_BASE[source.name]
+
+
+def _plans_base_a_texte(c: dict, source: Path, segs: list, cfg: dict, log, centre: float | None = None) -> set:
+    """Numéros des plans (hors 1er) où la base garderait un texte incrusté malgré le recadrage. Réglage coupé = aucun."""
+    from . import cadrage_intelligent
+    regl = cadrage_intelligent.reglage(cfg)
+    if not (regl["actif"] and regl["ecritures"]):
+        return set()
+    try:
+        a = _ecritures_base(source, cfg, regl)
+        if not a or not a.get("a_exclure"):
+            return set()
+        info = montage.infos_video(source)
+        suivi, out = {"reglage": regl, "ecritures": {source.name: a}}, set()
+        for k, (x, y, _) in enumerate(segs):
+            if k == 0:
+                continue
+            p = cadrage_intelligent.pour_segment(source, c["debut"] + x, y - x, suivi, centre, 9 / 16,
+                                                 info["largeur"], info["hauteur"])
+            if p and p.get("a_ecarter"):
+                out.add(k)
+        if out:
+            log(f"   texte incrusté impossible à sortir du cadre sur {len(out)} plan(s) de la base : extraits à leur place en priorité", "alerte")
+        return out
+    except Exception as e:  # noqa: BLE001 - mesure impossible : montage habituel, le bilan du rendu signalera le texte
+        log(f"   plans à texte de la base non mesurés ({type(e).__name__})", "alerte")
+        return set()
+
+
 def _choix_base(c: dict, source: Path, segs: list, params: dict, cfg: dict, fiche: dict, qmin: int, log,
                 mots: list | None = None, faits: list | None = None, autres: list | None = None, emp: dict | None = None) -> list[dict]:
     """Mode `base` : la vidéo fournie est la BASE (son et images synchronisés), avec de petits extraits
@@ -565,6 +606,11 @@ def _choix_base(c: dict, source: Path, segs: list, params: dict, cfg: dict, fich
     # extraits : pas sur le 1er plan (on accroche avec la base), surtout sur les mesures les plus énergiques…
     n_ext = int(round(len(segs) * part))
     candidats = sorted(range(1, len(segs)), key=lambda k: -segs[k][2])
+    # plans de la base dont le texte incrusté ne peut pas sortir du cadre (suivi actif seulement) : un extrait à leur place
+    a_texte = _plans_base_a_texte(c, source, segs, cfg, log, fiche_base.get("centre_visage"))
+    if a_texte:
+        candidats = [k for k in candidats if k in a_texte] + [k for k in candidats if k not in a_texte]
+        n_ext = max(n_ext, len(a_texte))
     # … SAUF si l'ouverture de la base a déjà servi pour ce son (règle 10 : jamais la même 1re image) :
     # la vidéo commence alors par un extrait
     deja = variantes.ouvertures(variantes.meme_son(faits if faits is not None else lire(CLIPS, []), c["artiste"],
@@ -757,7 +803,7 @@ def _suivi_cadrage(choix: list[dict], cfg: dict, log) -> dict | None:
                 if p.get("banque"):
                     a = ecritures.analyse_gardee(p["banque"], p.get("source") or p["nom"], index, medias, registre)
                 elif x.get("origine") == "base":
-                    a = (registre.get(ecritures.lieu("entrees", fichier)) or {}).get("ecritures")
+                    a = _ECRITURES_BASE.get(fichier) or (registre.get(ecritures.lieu("entrees", fichier)) or {}).get("ecritures")
                     if not a and regl["ecritures_base"] == "analyser":
                         a = ecritures.analyser(Path(visuels.chemin_plan(p)), regl=ecritures.reglage(cfg))
                         log(f"   cadrage intelligent : écritures de la vidéo de base analysées ({len(a.get('a_exclure') or [])} passage(s) avec texte)")

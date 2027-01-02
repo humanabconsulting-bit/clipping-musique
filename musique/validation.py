@@ -295,6 +295,11 @@ def motifs_paroles(c: dict, d: dict, r: dict) -> tuple[list[str], list[str]]:
     return rouges, oranges
 
 
+def du_proprietaire_texte(d: dict) -> bool:
+    """Vidéo approuvée par le propriétaire lui-même (ni « exception » ni « auto ») : il a vu l'image."""
+    return d.get("statut") == "approuve" and d.get("approuve_par") not in ("exception", "auto")
+
+
 def niveau(c: dict, d: dict, cfg: dict, campagne: dict | None = None, compte: str | None = None, r: dict | None = None,
            conflit: dict | None = None, jour: str | None = None, double: bool = False) -> dict:
     """{niveau, motifs (rouges), avertissements (oranges), preuves}. Aucune écriture, aucune lecture réseau."""
@@ -352,6 +357,11 @@ def niveau(c: dict, d: dict, cfg: dict, campagne: dict | None = None, compte: st
         for a in ex.get("avertissements") or []:
             if "non mesuré" not in str(a):
                 (rouges if exigee and "artiste" in str(a) else oranges).append(str(a)[:120])
+    # texte incrusté que le recadrage n'a pas pu sortir de l'image (bilan écrit par le montage quand le suivi est actif) :
+    # jamais de validation automatique, le propriétaire regarde
+    reste = (c.get("cadrage_intelligent") or {}).get("a_ecarter") if isinstance(c.get("cadrage_intelligent"), dict) else None
+    if reste and not du_proprietaire_texte(d):
+        rouges.append(f"texte incrusté encore visible sur {len(reste)} plan(s) de la vidéo")
     if c.get("format") != "1080x1920":
         rouges.append(f"format {c.get('format') or 'inconnu'} (1080x1920 exigé)")
     try:

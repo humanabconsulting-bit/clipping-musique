@@ -313,3 +313,16 @@ def test_ouverture_probable_ecrite_dans_la_decision(monkeypatch):
     r = validation.passer(corr, [sans, avec], dec, CAMP, tab, "t1", {}, "2027-01-02")
     assert r["corrections"] == ["M0952"] and "a_refaire" not in dec["M0951"]
     assert [i["code"] for i in r["interventions"]] == ["M0951"]
+
+
+def test_texte_incruste_restant_jamais_automatique():
+    """Bilan du montage : un plan garde un texte incrusté → rouge, sauf vidéo approuvée par le propriétaire lui-même."""
+    reste = {"a_ecarter": [{"source": "base.mp4", "debut": 3.0, "fin": 4.5, "motif": "texte incrusté : le retirer couperait le visage"}]}
+    assert niv(clip(cadrage_intelligent={"a_ecarter": []}))["niveau"] == "vert"
+    assert niv(clip())["niveau"] == "vert"                                       # suivi coupé : aucun bilan, rien ne change
+    n = niv(clip(cadrage_intelligent=reste))
+    assert n["niveau"] == "rouge" and any("texte incrusté" in m for m in n["motifs"])
+    vu = niv(clip(cadrage_intelligent=reste), {"statut": "approuve", "approuve_par": "proprietaire"})
+    assert not any("texte incrusté" in m for m in vu["motifs"])
+    auto = niv(clip(cadrage_intelligent=reste), {"statut": "approuve", "approuve_par": "auto"})
+    assert any("texte incrusté" in m for m in auto["motifs"])

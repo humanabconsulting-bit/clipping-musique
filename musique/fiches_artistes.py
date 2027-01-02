@@ -536,7 +536,7 @@ def morceaux(cle: str, x: dict) -> list[dict]:
 
 def ressources(cle: str, x: dict) -> dict:
     """Ressources de l'artiste, classées comme la bibliothèque (musique/bibliotheque.py) : registre + banque de l'artiste."""
-    from . import bibliotheque
+    from . import bibliotheque_ressources as bibliotheque
     out = {"permanentes": [], "ephemeres": [], "a_classer": []}
     connus = set()
     for mid, f in sorted(x["medias"].items()):

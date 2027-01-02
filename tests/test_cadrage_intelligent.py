@@ -1,5 +1,7 @@
 """Recadrage vertical intelligent (musique/cadrage_intelligent.py) : vidéos de synthèse (un carré clair = « le visage »,
 une bande jaune = « des sous-titres incrustés »), détecteur factice. Aucune vidéo réelle, aucun modèle téléchargé."""
+import unittest
+
 import pytest
 
 from musique import cadrage_intelligent as ci
@@ -331,3 +333,38 @@ def test_controle_export_general_avertit_si_visages_perdus(synth, tmp_path):
     r = controle_export.controler(centre, {"duree": 3.2, "cadrage_intelligent": {"part_visage": 1.0}}, detecteur=Detecteur())
     assert r["ok"] and r["cadrage"]["ok"] is False and any("visages perdus" in m for m in r["avertissements"])
     assert "cadrage" not in controle_export.controler(centre, {"duree": 3.2}, detecteur=Detecteur())      # réglage coupé : rien de plus
+
+
+class PlansDeLaBaseATexte(unittest.TestCase):
+    """Mode base : les plans dont le texte incrusté ne peut pas sortir du cadre reçoivent un extrait en priorité."""
+
+    def test_reglage_coupe_aucun_plan(self):
+        from pathlib import Path
+        from musique import run
+        for cfg in ({}, {"cadrage_intelligent": {"actif": False, "ecritures": True}}, {"cadrage_intelligent": {"actif": True}}):
+            self.assertEqual(run._plans_base_a_texte({"debut": 0.0}, Path("absent.mp4"), [(0, 1, 1.0), (1, 2, 1.0)], cfg, lambda *a: None), set())
+
+    def test_plans_signales_hors_premier(self):
+        from pathlib import Path
+        from unittest import mock
+        from musique import cadrage_intelligent, run
+        cfg = {"cadrage_intelligent": {"actif": True, "ecritures": True}}
+        segs = [(0.0, 1.0, 1.0), (1.0, 2.0, 0.2), (2.0, 3.0, 0.9), (3.0, 4.0, 0.1)]
+        vus = []
+
+        def faux(source, depart, duree, suivi, centre, ratio, l, h):
+            vus.append(depart)
+            return {"a_ecarter": [[0, duree, "texte"]]} if depart in (10.0, 11.0, 13.0) else {"a_ecarter": []}
+        with mock.patch.object(run, "_ecritures_base", return_value={"a_exclure": [{"debut": 0, "fin": 99, "zones": []}]}), \
+                mock.patch.object(run.montage, "infos_video", return_value={"largeur": 1920, "hauteur": 1080}), \
+                mock.patch.object(cadrage_intelligent, "pour_segment", side_effect=faux):
+            self.assertEqual(run._plans_base_a_texte({"debut": 10.0}, Path("base.mp4"), segs, cfg, lambda *a: None), {1, 3})
+        self.assertNotIn(10.0, vus)                     # le 1er plan relève de l'ouverture, pas de cette règle
+
+    def test_mesure_impossible_montage_habituel(self):
+        from pathlib import Path
+        from unittest import mock
+        from musique import run
+        cfg = {"cadrage_intelligent": {"actif": True, "ecritures": True}}
+        with mock.patch.object(run, "_ecritures_base", side_effect=OSError("x")):
+            self.assertEqual(run._plans_base_a_texte({"debut": 0.0}, Path("base.mp4"), [(0, 1, 1.0), (1, 2, 1.0)], cfg, lambda *a: None), set())
